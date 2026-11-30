@@ -4,6 +4,21 @@
 #include <stdexcept>
 
 namespace lv {
+const char* InstancingOutcomeName(InstancingOutcome outcome) noexcept {
+    switch (outcome) {
+    case InstancingOutcome::Batched: return "Batched";
+    case InstancingOutcome::Disabled: return "Instancing disabled";
+    case InstancingOutcome::PassUnavailable: return "Color batching unavailable in this view";
+    case InstancingOutcome::MaterialOverride: return "Material override";
+    case InstancingOutcome::EvaluatedPose: return "Evaluated pose";
+    case InstancingOutcome::Skinning: return "Skinning";
+    case InstancingOutcome::Morph: return "Morph targets";
+    case InstancingOutcome::AlphaBlend: return "Alpha blend";
+    case InstancingOutcome::FrustumCulled: return "Outside camera frustum";
+    case InstancingOutcome::NoMatchingInstance: return "No matching mesh, LOD and winding";
+    default: return "Unknown";
+    }
+}
 namespace {
 constexpr float Pi=3.14159265358979323846f;
 Vec3 Add(Vec3 a,Vec3 b) {return {a.X+b.X,a.Y+b.Y,a.Z+b.Z};}

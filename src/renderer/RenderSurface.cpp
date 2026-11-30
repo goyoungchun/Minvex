@@ -3,6 +3,7 @@
 #include "LocalShadowAtlas.h"
 #include "platform/FrameProfiling.h"
 #include "platform/GpuResourceError.h"
+#include "platform/GpuPoolTracking.h"
 #include "GraphicsTelemetry.h"
 #include "DebugRenderer.h"
 #include "DebugResources.h"
@@ -336,6 +337,7 @@ bool RenderSurface::Render(const Scene& scene,double now,bool force,const std::a
     frameMonitor_.Record(cpuEnd,(cpuEnd-cpuStart)*1000,(debug_.View == DebugView::ShadowMap ? 1:stats.LastDrawCalls+debugCalls_)+stats.LastShadowDrawCalls+extraDraws,(debug_.View == DebugView::ShadowMap ? 1:stats.LastTriangles)+stats.LastShadowTriangles+extraDraws);
     const auto particleDiagnostics = renderer_->ParticleDiagnostics();
     lastParticleDiagnostics_.assign(particleDiagnostics.begin(), particleDiagnostics.end());
+    lastInstancingDiagnostics_ = renderer_->InstancingDiagnostics();
     lastUiDiagnostics_ = uiDiagnostics;
     lastPanoramaDrawn_ = drawPanorama;
     scheduler_.Submitted(now,signature);dirty_=false;++frames_;return true;
@@ -362,7 +364,7 @@ TelemetrySnapshot RenderSurface::Telemetry(double now) {
     result.Resident.TotalBytes=result.Resident.TextureBytes+result.Resident.BufferBytes+result.Resident.RenderTargetBytes;
     result.PreviousQualityFrames=previousFrames_;result.PreviousQualityName=previousName_;return result;
 }
-void RenderSurface::Clear() noexcept {uiRenderer_.reset();ui_=nullptr;uiRevision_=0;lastUiDiagnostics_={};lastParticleDiagnostics_.clear();lastPanoramaDrawn_=false;panorama_.reset();debugRenderer_.reset();debugPreview_.reset();debugDraw_.Clear();debug_={};debugLines_=debugCalls_=0;targets_.reset();shadow_.reset();localShadow_.reset();renderer_.reset();meshResources_.reset();presenter_.reset();telemetry_.reset();frameMonitor_.Reset();monitoredAssets_.reset();previousFrames_.reset();previousName_.clear();state_.Effective.reset();state_.Applied=false;state_.RenderWidth=state_.RenderHeight=0;scheduler_.Invalidate();}
+void RenderSurface::Clear() noexcept {uiRenderer_.reset();ui_=nullptr;uiRevision_=0;lastUiDiagnostics_={};lastParticleDiagnostics_.clear();lastInstancingDiagnostics_.clear();lastPanoramaDrawn_=false;panorama_.reset();debugRenderer_.reset();debugPreview_.reset();debugDraw_.Clear();debug_={};debugLines_=debugCalls_=0;targets_.reset();shadow_.reset();localShadow_.reset();renderer_.reset();meshResources_.reset();presenter_.reset();telemetry_.reset();frameMonitor_.Reset();monitoredAssets_.reset();previousFrames_.reset();previousName_.clear();state_.Effective.reset();state_.Applied=false;state_.RenderWidth=state_.RenderHeight=0;scheduler_.Invalidate();}
 
 Result<void> RenderSurface::SetDebugOptions(const DebugOptions& options) {
     if (!sg_isvalid() || sg_query_pass_state() != SG_PASSSTATE_NONE) {return Result<void>::Failure({ErrorCode::InvalidState,"Change debug options outside passes on the graphics thread.","Use OnFrame or between renders.",{}});}
@@ -381,6 +383,8 @@ RenderDebugInfo RenderSurface::Inspect() const {
     if (!r.Live) {return r;}const auto stats=Stats();r.Optimization=stats.Optimization;
     r.ParticleEmitters = lastParticleDiagnostics_;
     r.Ui = lastUiDiagnostics_;
+    r.Instancing = lastInstancingDiagnostics_;
+    r.GpuPools = QueryGpuPools();
     if (panorama_) {
         if (lastPanoramaDrawn_) { r.Passes.push_back({"Environment", "panorama", "Equirectangular panorama", 1, 1}); }
         InspectImage(r.Resources, panorama_->Image, "Environment panorama");

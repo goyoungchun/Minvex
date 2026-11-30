@@ -66,9 +66,9 @@ if(WIN32)
     target_link_libraries(minvex_editor PRIVATE d3d11)
 endif()
 target_compile_definitions(minvex_editor PRIVATE
-    MINVEX_EDITOR_SAMPLE="${PROJECT_SOURCE_DIR}/examples/assets/SharedBox.glb"
-    MINVEX_EDITOR_ANIMATION_SAMPLE="${PROJECT_SOURCE_DIR}/examples/assets/AnimatedRibbon.gltf"
-    MINVEX_EDITOR_DOCUMENTATION="${PROJECT_SOURCE_DIR}/README.md"
-    MINVEX_EDITOR_ASSET_FIXTURES="${PROJECT_SOURCE_DIR}/tests/Fixtures"
-    MINVEX_EDITOR_TEST_OUTPUT="${PROJECT_BINARY_DIR}/test-output/editor")
+    MINVEX_EDITOR_SAMPLE=u8"${PROJECT_SOURCE_DIR}/examples/assets/SharedBox.glb"
+    MINVEX_EDITOR_ANIMATION_SAMPLE=u8"${PROJECT_SOURCE_DIR}/examples/assets/AnimatedRibbon.gltf"
+    MINVEX_EDITOR_DOCUMENTATION=u8"${PROJECT_SOURCE_DIR}/README.md"
+    MINVEX_EDITOR_ASSET_FIXTURES=u8"${PROJECT_SOURCE_DIR}/tests/Fixtures"
+    MINVEX_EDITOR_TEST_OUTPUT=u8"${PROJECT_BINARY_DIR}/test-output/editor")
 minvex_configure_target(minvex_editor)

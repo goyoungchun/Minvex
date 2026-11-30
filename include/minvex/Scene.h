@@ -12,6 +12,7 @@ namespace lv {
 
 class Scene;
 namespace detail {
+class ParticleColliders;
 struct SceneParticles;
 class ParticleRenderer;
 std::uint64_t SceneRenderSignature(const Scene&, std::uint64_t geometry);
@@ -146,6 +147,7 @@ struct SceneObject {
     ObjectId LeaderPose = NoObject; // Independent from transform parenting.
     std::string UserKey;
     std::map<std::string, std::string, std::less<>> UserMetadata;
+    std::uint32_t ParticleCollisionGroups = DefaultParticleCollisionGroup;
 };
 
 struct RenderItem {
@@ -217,6 +219,9 @@ public:
     // Gate outgoing routes for this event kind on the source emitter. Published events
     // and the source's own particles remain active. Events missed while off are discarded.
     void SetParticleEventRoutesEnabled(ObjectId id, std::size_t source, ParticleEventKind event, bool enabled);
+    void SetParticleCollisionGroups(ObjectId id, std::uint32_t groups); // Per model instance; zero excludes it.
+    void EnableParticleUpdateStatistics(bool enabled) noexcept;
+    std::optional<ParticleUpdateStatistics> GetParticleUpdateStatistics() const noexcept;
     void UpdateParticles(double deltaSeconds);
     ParticleEventBatch PollParticleEvents();
     bool HasParticleEffects() const noexcept { return bool(particles_); }
@@ -240,6 +245,7 @@ public:
 
 private:
     friend class EditorDocument; // Private CPU history snapshots preserve object identities.
+    friend class detail::ParticleColliders;
     friend class detail::ParticleRenderer;
     friend std::uint64_t detail::SceneRenderSignature(const Scene&, std::uint64_t);
     struct ParticleRenderTag { std::size_t Emitter; std::uint32_t Sequence; };
@@ -250,6 +256,9 @@ private:
     EnvironmentPanorama panorama_;
     std::vector<ObjectId> order_;
     std::unique_ptr<detail::SceneParticles> particles_;
+    bool measureParticleUpdates_ = false;
+    std::optional<ParticleUpdateStatistics> particleUpdateStatistics_;
+    std::vector<RenderItem> CollectRenderItems(const std::array<std::uint32_t, 2>* colliderGroups) const;
     std::uint64_t ParticleRenderSignature() const;
     bool ParticleObjectVisible(ObjectId id) const;
     void EraseParticleEffect(ObjectId id) noexcept;

@@ -50,6 +50,7 @@ public:
     void SetDebugOptions(const DebugOptions& options) noexcept {debug_=options;}
     void Inspect(std::vector<DebugResource>& resources) const;
     std::span<const ParticleEmitterDebugInfo> ParticleDiagnostics() const noexcept;
+    const std::vector<ObjectInstancingDebugInfo>& InstancingDiagnostics() const noexcept {return instancingDiagnostics_;}
     void SetViewport(float aspect,int height) noexcept {aspect_=aspect;height_=height;viewportKnown_=true;}
 
 private:
@@ -68,6 +69,7 @@ private:
     struct BatchHash {std::size_t operator()(const BatchKey& k) const noexcept {return reinterpret_cast<std::uintptr_t>(k.Mesh)^(k.Lod<<2)^(k.Mirrored ? 1:0)^(k.Shadow ? 2:0);}};
     struct Batch;
     std::unordered_map<BatchKey,std::unique_ptr<Batch>,BatchHash> batches_;
+    std::vector<ObjectInstancingDebugInfo> instancingDiagnostics_;
     float aspect_=1;int height_=720;bool viewportKnown_=false;
     void PrepareBatches(const Scene& scene);
     unsigned Lod(const Scene& scene,const Bounds& bounds,const Mat4& world,std::size_t levels) const;

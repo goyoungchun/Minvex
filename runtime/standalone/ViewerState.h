@@ -14,6 +14,8 @@ struct ViewerState {
     ViewerOptions Options;
     AssetRegistry Assets;
     Scene World;
+    struct ArchivedAsset { AssetId Id; ModelHandle Embedded; };
+    std::vector<ArchivedAsset> SceneLibrary;
     UiCanvas Ui;
     CameraController Controls;
     std::thread::id Owner = std::this_thread::get_id();

@@ -1,4 +1,5 @@
 #include "ViewerState.h"
+#include <minvex/SceneIO.h>
 
 #include <cmath>
 #include <exception>
@@ -85,6 +86,66 @@ Result<RenderDebugInfo> Viewer::GetRenderDebugInfo() const {
 Scene& Viewer::GetScene() noexcept { return state_->World; }
 const Scene& Viewer::GetScene() const noexcept { return state_->World; }
 
+Result<void> Viewer::OpenScene(const std::filesystem::path& path) {
+    if (auto ready = Ready(*state_); !ready) { return ready; }
+    try {
+        AssetRegistry registry;
+        registry.Importers() = state_->Assets.Importers();
+        auto loaded = lv::LoadScene(path, registry);
+        if (!loaded) { return Result<void>::Failure(loaded.Error()); }
+        std::vector<detail::ViewerState::ArchivedAsset> library;
+        library.reserve(loaded.Value().Assets.size());
+        for (const auto& model : loaded.Value().Assets) {
+            library.push_back({model->Id, model->Terrain ? model : nullptr});
+        }
+        AssetHotReload watcher;
+        if (state_->HotReload) { watcher.Synchronize(registry.Models()); }
+        if (state_->Loader) {
+            for (const auto& [job, options] : state_->PendingModels) {
+                (void)options;
+                (void)state_->Loader->Cancel(job);
+                (void)state_->Loader->Forget(job);
+            }
+            for (const auto& reload : state_->Reloads) {
+                (void)state_->Loader->Cancel(reload.Job);
+                (void)state_->Loader->Forget(reload.Job);
+            }
+        }
+        state_->PendingModels.clear();
+        state_->Reloads.clear();
+        state_->LastAssetError.reset();
+        state_->Watcher = std::move(watcher);
+        state_->Assets = std::move(registry);
+        state_->World = std::move(loaded.Value().World);
+        state_->SceneLibrary = std::move(library);
+        state_->AutoFrame = false;
+        state_->Controls.Reset();
+        state_->PointerCapture = ViewerMouseButton::None;
+        if (state_->Invalidate) { state_->Invalidate(); }
+        return Result<void>::Success();
+    } catch (...) {
+        auto error = detail::CurrentException(ErrorCode::InvalidData, "Check the scene and its external asset references.");
+        error.SourcePath = path;
+        return Result<void>::Failure(std::move(error));
+    }
+}
+
+Result<void> Viewer::SaveScene(const std::filesystem::path& path) const {
+    if (auto ready = Ready(*state_); !ready) { return ready; }
+    try {
+        std::vector<ModelHandle> library;
+        library.reserve(state_->SceneLibrary.size());
+        for (const auto& asset : state_->SceneLibrary) {
+            library.push_back(asset.Embedded ? asset.Embedded : state_->Assets.Find(asset.Id));
+        }
+        return lv::SaveScene(state_->World, path, library);
+    } catch (...) {
+        auto error = detail::CurrentException(ErrorCode::SceneIo, "Check the scene destination.");
+        error.SourcePath = path;
+        return Result<void>::Failure(std::move(error));
+    }
+}
+
 Result<ObjectId> Viewer::AddModel(const std::filesystem::path& path, const ModelOptions& options) {
     auto ready = Ready(*state_);
     if (!ready) { return Result<ObjectId>::Failure(ready.Error()); }
@@ -143,12 +204,13 @@ Result<std::size_t> Viewer::PollHotReload(double now) {
 Result<void> Viewer::ReimportModel(ObjectId id) {
     auto ready = ObjectReady(*state_,id); if (!ready) {return ready;}
     const auto previous = state_->World.GetObject(id).Model;
-    if (!previous || state_->Assets.Find(previous->Id) != previous) {return Result<void>::Failure({ErrorCode::InvalidHandle,"Model is not managed by this Viewer's AssetRegistry.","Use an instance created with AddModel.",{}});}
+    if (!previous || state_->Assets.Find(previous->Id) != previous) {return Result<void>::Failure({ErrorCode::InvalidHandle,"Model is not managed by this Viewer's AssetRegistry.","Use a file-backed instance from AddModel, CommitModelLoad or OpenScene.",{}});}
     try {
         auto registry = state_->Assets;
         auto replacement = registry.ReimportModel(previous->Id);
         (void)state_->World.ReplaceModel(previous,replacement);
         state_->Assets = std::move(registry);
+        if (state_->Invalidate) { state_->Invalidate(); }
         return Result<void>::Success();
     }catch (...) {auto error = detail::CurrentException(ErrorCode::InvalidArgument,"Restore compatible skeleton/clip data or clear the affected animation and pose before reimporting.");error.SourcePath = previous->SourcePath;return Result<void>::Failure(std::move(error));}
 }

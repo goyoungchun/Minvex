@@ -8,7 +8,7 @@ on:
         description: Existing release tag to build and publish
         type: string
         required: true
-        default: v1.2.1
+        default: v1.2.2
       verify_existing:
         description: Verify archives from this revision for an existing release
         type: boolean
@@ -102,19 +102,17 @@ jobs:
 
           The Windows archive filename includes the required MSVC compiler major.minor (for example, MSVC-19.51). Check your compiler with cl /Bv. If the versions differ, select the matching MSVC toolset or build the SDK from this release tag with your compiler.
 
-          New in 1.2.1
+          New in 1.2.2
 
-          - Configure Standalone Viewer GPU resource pool sizes. Compatible mesh primitives share shaders and pipelines, and consecutive draws reuse pipeline state.
-          - Inspect the actual particle path, CPU fallback reason and submitted count for each emitter. Toggle emitters and sub-emitter event routes while live particles continue their simulation.
-          - Add a camera-centered equirectangular panorama and render alpha-blended mesh materials, including glTF BLEND assets.
-          - Use persistent Scene object keys to reconnect after loading, and store application strings in object metadata.
-          - Inspect UI rasterization and upload costs. Text updates can upload only changed regions, and Standalone Viewer uses the platform's frame scheduling facilities to pace capped rendering.
+          - Open a saved scene and take ownership of its file-backed assets with Viewer::OpenScene. Find objects by their persisted keys and reimport shared assets in place after reopening.
+          - Filter particle collision targets by object group. Opt in to CPU timings for collider preparation, collision queries and events, with counts for candidate objects, triangles and tests.
+          - Bind Editor-authored UI to runtime text and button actions using persistent widget keys. Text updates can upload multiple independent glyph regions in the same frame.
+          - Inspect per-object color-pass instancing outcomes and current, peak and capacity figures for all six GPU resource pools.
+          - Use the scene handoff Quick Start to share a saved scene and UI between Standalone, Embedded and Editor. Windows Editor builds support non-ASCII source and build paths.
 
-          Build minvex_editor from the source tag to use the Editor application. The particle example is in share/minvex/examples/Particles.
+          Build minvex_editor from the source tag to use the Editor application. Build minvex_scene_handoff from share/minvex/examples/QuickStart for the scene and UI handoff.
 
-          The examples are in share/minvex/examples/QuickStart.
-
-          The SDK reads Scene v1 through v17. Scenes use v13 by default, v14 for embedded terrain, v15 for basic particle effects, v16 for advanced particle modules, and v17 for persistent object keys, metadata or alpha-blended material overrides. Scenes saved as v17 require a v17 reader. Keep referenced meshes and PNGs with the scene and rebuild C++ consumers using the headers and libraries from the same SDK package.
+          The SDK reads Scene v1 through v18 and UI v1 through v4. Scene v18 records particle collision groups and UI v4 records widget binding keys. Files using these features require a compatible reader. Keep referenced meshes and PNGs with the scene and rebuild C++ consumers using the headers and libraries from the same SDK package.
 
           Building from source requires a C++20 standard library with std::jthread and std::stop_token. Each binary SDK records its compiler and runtime in share/minvex/sdk-manifest.json.
 

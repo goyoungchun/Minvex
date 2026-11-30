@@ -18,7 +18,7 @@ file(CONFIGURE OUTPUT "${PROJECT_BINARY_DIR}/generated/WindowIconData.h" CONTENT
 if(WIN32)
     enable_language(RC)
     file(CONFIGURE OUTPUT "${PROJECT_BINARY_DIR}/generated/MinvexIcon.rc"
-        CONTENT "1 ICON \"${_minvex_brand_dir}/Minvex.ico\"\n" @ONLY)
+        CONTENT "#pragma code_page(65001)\n1 ICON \"${_minvex_brand_dir}/Minvex.ico\"\n" @ONLY)
 endif()
 
 function(minvex_brand_executable target)

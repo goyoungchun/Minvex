@@ -117,6 +117,20 @@ jobs:
         run: cmake --build out/ci --config ${{ matrix.configuration }} --parallel
       - name: CPU regression tests (desktop smoke is opt-in)
         run: ctest --test-dir out/ci --build-config ${{ matrix.configuration }} --output-on-failure
+      - uses: actions/checkout@v6
+        if: runner.os == 'Windows' && matrix.configuration == 'Debug'
+        with:
+          path: '관측소 소스'
+      - name: Build Editor and open interchange files under Korean paths
+        if: runner.os == 'Windows' && matrix.configuration == 'Debug'
+        shell: pwsh
+        run: |
+          cmake -S "관측소 소스" -B "out/편집기 빌드" -A x64 -DBUILD_TESTING=ON -DMINVEX_INSTALL=OFF
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build "out/편집기 빌드" --config Debug --target minvex_editor minvex_scene_handoff --parallel 4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir "out/편집기 빌드" -C Debug -R '^integration\.scene_handoff\.create$' --output-on-failure
+          exit $LASTEXITCODE
       - name: Install, relocate and verify an independent SDK consumer (Debug)
         if: matrix.configuration == 'Debug'
         run: cmake -DBUILD_DIR=out/ci -DCONFIG=${{ matrix.configuration }} -P cmake/VerifySdk.cmake

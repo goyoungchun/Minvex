@@ -45,6 +45,7 @@ public:
     void RequestQuit();
     bool SaveUi(const std::filesystem::path& path);
     void RequestLoadUi(const std::filesystem::path& path);
+    const std::filesystem::path& UiDocumentPath() const noexcept {return uiSavedPath_;}
     void RequestClearUi();
     void ResolveUiPending(UnsavedChoice choice);
     bool HasPendingUi() const noexcept {return uiPending_!=UiPending::None;}

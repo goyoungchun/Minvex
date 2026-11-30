@@ -172,18 +172,86 @@ unsigned SceneRenderer::Lod(const Scene& scene,const Bounds& b,const Mat4& world
     const float pixels=c.Projection == CameraProjection::Orthographic ? 2*radius*height_/c.OrthographicHeight:radius*height_/(std::tan(c.VerticalFovRadians*.5f)*distance);return std::isfinite(pixels) ? SelectMeshLod(pixels,settings_.LodBias,levels):0;
 }
 void SceneRenderer::PrepareBatches(const Scene& scene) {
-    stats_.Optimization={};if (!settings_.Instancing || debug_.View == DebugView::Wireframe || (!viewportKnown_ && settings_.FrustumCulling)) {batches_.clear();return;}
+    stats_.Optimization={};
+    instancingDiagnostics_.clear();
+    const bool batchingPass=debug_.View!=DebugView::Wireframe && (viewportKnown_ || !settings_.FrustumCulling);
+    using Outcome=InstancingOutcome;
+    const auto record=[](ObjectInstancingDebugInfo& info,Outcome result,std::size_t count=1) {
+        info.Primitives[static_cast<std::size_t>(result)]+=static_cast<std::uint32_t>(count);
+    };
+    if (!settings_.Instancing || !batchingPass) {
+        batches_.clear();
+        if (debug_.InspectInstancing) {
+            for (const auto& item:items_) {
+                auto& info=instancingDiagnostics_.emplace_back(ObjectInstancingDebugInfo{item.Object});
+                for (const auto& part:item.Model->Parts) {
+                    record(info,settings_.Instancing ? Outcome::PassUnavailable:Outcome::Disabled,
+                           item.Model->Meshes[part.MeshIndex].Primitives.size());
+                }
+            }
+        }
+        return;
+    }
     for (auto& [key,batch]:batches_) {(void)key;batch->Transforms.clear();batch->Drawn=false;}
     const auto vp=scene.MainCamera.ViewProjection(aspect_);
-    for (const auto& item:items_) {if ((item.MaterialOverrides && !item.MaterialOverrides->empty()) || bool(item.Pose)) {continue;}auto& model=*models_.at(item.Model.get());
-        for (const auto& part:item.Model->Parts) {if (part.SkinIndex) {continue;}const auto transform=item.WorldTransform*part.Transform;(void)transform.NormalMatrix();const bool visible=!settings_.FrustumCulling || IntersectsFrustum(model.MeshBounds[part.MeshIndex],transform,vp);
-            for (std::size_t i=0;i<item.Model->Meshes[part.MeshIndex].Primitives.size();++i) {const auto& primitive=item.Model->Meshes[part.MeshIndex].Primitives[i];if (primitive.HasSkinning||!primitive.MorphTargets.empty()||item.Model->Materials[primitive.MaterialIndex].AlphaBlend) {continue;}auto* mesh=model.Meshes[part.MeshIndex][i].get();
-                const auto append=[&](bool shadow,unsigned lod) {BatchKey key{mesh,lod,transform.LinearDeterminant()<0,shadow};auto& group=batches_[key];if (!group) {group=std::make_unique<Batch>();}group->Transforms.push_back(transform);};
-                if (visible && debug_.View != DebugView::ShadowMap) {append(false,Lod(scene,model.MeshBounds[part.MeshIndex],transform,primitive.Lods.size()));}if (settings_.Shadow != ShadowMode::Off) {append(true,0);}
+    std::vector<std::pair<std::size_t,BatchKey>> candidates;
+    if (debug_.InspectInstancing) {instancingDiagnostics_.reserve(items_.size());}
+    for (const auto& item:items_) {
+        const auto index=instancingDiagnostics_.size();
+        auto* info=debug_.InspectInstancing ?
+            &instancingDiagnostics_.emplace_back(ObjectInstancingDebugInfo{item.Object}):nullptr;
+        const bool overridden=item.MaterialOverrides && !item.MaterialOverrides->empty();
+        if (overridden || item.Pose) {
+            if (info) {
+                for (const auto& part:item.Model->Parts) {
+                    record(*info,overridden ? Outcome::MaterialOverride:Outcome::EvaluatedPose,
+                           item.Model->Meshes[part.MeshIndex].Primitives.size());
+                }
+            }
+            continue;
+        }
+        auto& model=*models_.at(item.Model.get());
+        for (const auto& part:item.Model->Parts) {
+            const auto& primitives=item.Model->Meshes[part.MeshIndex].Primitives;
+            if (part.SkinIndex) {
+                if (info) {record(*info,Outcome::Skinning,primitives.size());}
+                continue;
+            }
+            const auto transform=item.WorldTransform*part.Transform;
+            (void)transform.NormalMatrix();
+            const bool visible=!settings_.FrustumCulling || IntersectsFrustum(model.MeshBounds[part.MeshIndex],transform,vp);
+            for (std::size_t i=0;i<primitives.size();++i) {
+                const auto& primitive=primitives[i];
+                const bool alphaBlend=item.Model->Materials[primitive.MaterialIndex].AlphaBlend;
+                if (primitive.HasSkinning || !primitive.MorphTargets.empty() || alphaBlend) {
+                    if (info) {
+                        record(*info,primitive.HasSkinning ? Outcome::Skinning:
+                               !primitive.MorphTargets.empty() ? Outcome::Morph:Outcome::AlphaBlend);
+                    }
+                    continue;
+                }
+                auto* mesh=model.Meshes[part.MeshIndex][i].get();
+                const bool mirrored=transform.LinearDeterminant()<0;
+                const auto append=[&](BatchKey key) {
+                    auto& group=batches_[key];
+                    if (!group) {group=std::make_unique<Batch>();}
+                    group->Transforms.push_back(transform);
+                };
+                if (visible && debug_.View!=DebugView::ShadowMap) {
+                    const BatchKey key{mesh,Lod(scene,model.MeshBounds[part.MeshIndex],transform,primitive.Lods.size()),mirrored,false};
+                    append(key);
+                    if (info) {candidates.emplace_back(index,key);}
+                } else if (info) {
+                    record(*info,visible ? Outcome::PassUnavailable:Outcome::FrustumCulled);
+                }
+                if (settings_.Shadow!=ShadowMode::Off) {append({mesh,0,mirrored,true});}
             }
         }
     }
     std::erase_if(batches_,[](const auto& entry) {return entry.second->Transforms.size()<2;});
+    for (const auto& [index,key]:candidates) {
+        record(instancingDiagnostics_[index],batches_.contains(key) ? Outcome::Batched:Outcome::NoMatchingInstance);
+    }
     for (auto& [key,batch]:batches_) {
         key.Mesh->PrepareInstances();const auto bytes=batch->Transforms.size()*sizeof(Mat4);
         if (!batch->Buffer.id||batch->Uploaded.size()!=batch->Transforms.size()||std::memcmp(batch->Uploaded.data(),batch->Transforms.data(),bytes)!=0) {

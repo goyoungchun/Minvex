@@ -63,7 +63,7 @@ cmake --build quickstart-build
 
 앱 코드에서 실제 렌더 프레임 수와 제출 통계는 `Viewer::GetTelemetry()`로 확인합니다. [Viewer 실행 검사](docs/API.md#viewer-실행-검사)
 
-Minvex 1.2.1의 C++ SDK는 `ViewerOptions::GpuPools`로 Standalone Viewer의 GPU 슬롯을 설정하고, 활성 렌더 세션에서 이미터와 UI 갱신을 진단할 수 있습니다. [GPU 풀 설정](docs/API.md#standalone-viewer-gpu-풀)
+Minvex 1.2.2의 C++ SDK는 `ViewerOptions::GpuPools`로 Standalone Viewer의 GPU 슬롯을 설정하고, 활성 렌더 세션에서 이미터·UI 갱신·객체별 배치 사유와 GPU 풀 점유량을 진단할 수 있습니다. [GPU 풀 설정과 진단](docs/API.md#standalone-viewer-gpu-풀)
 
 #### GLB 정비 매뉴얼 실행
 
@@ -97,6 +97,22 @@ Editor의 **Window → Terrain**에서 평면 생성, 산악 프리셋, 브러�
 - **Window → Box Physics**에서 선택 객체를 상자 콜라이더로 추가한 뒤 받침을 검사하거나 중력과 회전을 미리 봅니다. **Apply transforms**를 누르면 장면에 반영되며, Undo 한 번으로 되돌릴 수 있습니다. 이 패널은 상자 물리 옵션을 켠 빌드에서 제공됩니다.
 - **Terrain → Edit grid sample**에서 행과 열을 지정해 한 지점의 표고를 편집합니다. **Inspector → Materials**에서는 불투명·알파 마스크·알파 블렌딩을 설정합니다.
 - **UI Designer → + Number**로 숫자 입력 필드를 추가하고 초기값·허용 범위·단위를 설정합니다. **Interact with UI in viewport**를 켜면 화면에서 직접 값을 입력해 확인할 수 있습니다.
+
+#### Standalone·Embedded·Editor에서 같은 장면 열기
+
+`minvex_scene_handoff`는 모델을 비동기로 가져와 재임포트하고, 저장한 장면을 다시 열어 사용자 키로 모델을 찾아 재임포트합니다. Standalone은 같은 UI 문서의 위젯 키에 센서 값과 버튼 동작을 연결합니다. Embedded는 호스트 텍스처에 장면과 UI를 렌더링해 PPM으로 저장합니다. 설치 SDK의 Quick Start 전체 예제에서도 같은 타깃을 빌드할 수 있습니다.
+
+```powershell
+cmake --preset windows-release
+cmake --build --preset windows-release --target minvex_scene_handoff minvex_editor
+$bin = './out/build/windows-release/bin'
+& "$bin/minvex_scene_handoff.exe" create './examples/assets/SharedBox.glb' './out/handoff'
+& "$bin/minvex_scene_handoff.exe" view './out/handoff'
+& "$bin/minvex_scene_handoff.exe" capture './out/handoff' './out/handoff/embedded.ppm'
+& "$bin/minvex_editor.exe" './out/handoff/recovery.mvxscene.json' --ui './out/handoff/screen.mvxui.json'
+```
+
+Editor의 **Window → UI Designer**에서 레이아웃이나 스타일을 편집한 뒤 **Save UI**를 눌러 저장합니다. `sensor.reading`과 `sensor.toggle` 키를 유지하면 Viewer를 다시 열었을 때 기존 동작이 연결됩니다. macOS에서는 `macos-release` 프리셋과 `.exe` 확장자 없는 실행 파일을 사용합니다. [장면 교환과 에셋 소유권](docs/API.md#standaloneembeddededitor-사이의-장면-교환)
 
 ### 기존 CMake 앱에 추가
 

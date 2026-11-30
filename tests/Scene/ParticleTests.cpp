@@ -1,4 +1,5 @@
 #include <minvex/Scene.h>
+#include <minvex/SceneIO.h>
 #include <minvex/Terrain.h>
 #include "TestHarness.h"
 
@@ -267,6 +268,57 @@ void SceneSurfaceCollisions() {
     Check(sprites.size() == 1 && Near(sprites[0].Position.Y, 0), "collider cache rebuilds after visibility changes");
 }
 
+void FilteredColliderStatistics() {
+    const auto terrain = lv::MakeTerrainModel(lv::TerrainGrid({2,2,2,2,{}}, std::array<double,4>{}));
+    lv::Scene scene;
+    const auto ignored = scene.AddModel(terrain);
+    lv::Transform below;
+    below.Position.Y = -.25f;
+    const auto target = scene.AddModel(terrain, below);
+    scene.SetUserKey(target, "target");
+    scene.SetParticleCollisionGroups(target, 0x80000000u);
+    const auto rain = scene.CreateObject();
+    scene.SetUserKey(rain, "rain");
+    lv::ParticleEmitter emitter;
+    emitter.Spawn = {0, 0, {{0, 1}}};
+    emitter.Initial.Position = {{0,1,0},{0,1,0}};
+    emitter.Initial.Velocity = {{0,-2,0},{0,-2,0}};
+    emitter.EmitEvents = true;
+    emitter.Collision = {lv::ParticleCollision::Kill, 0, 0.5f, lv::ParticleColliderSource::Terrain, 0x80000000u};
+    scene.SetParticleEffect(rain, lv::MakeParticleEffect({emitter}));
+    Check(!scene.GetParticleUpdateStatistics(), "particle statistics are opt-in");
+    scene.EnableParticleUpdateStatistics(true);
+    scene.UpdateParticles(.75);
+    const auto stats = scene.GetParticleUpdateStatistics().value();
+    const auto events = scene.PollParticleEvents();
+    Check(stats.CandidateObjects == 1 && stats.CandidateTriangles == 2 && stats.RebuiltColliders &&
+          stats.SegmentQueries > 0 && stats.TriangleTests > 0 &&
+          stats.ColliderPreparationCpuMs >= 0 && stats.CollisionQueryCpuMs >= 0 && stats.EventCpuMs >= 0 &&
+          stats.TotalCpuMs >= stats.ColliderPreparationCpuMs + stats.CollisionQueryCpuMs + stats.EventCpuMs,
+          "opt-in timings and counts isolate collider preparation, queries and events");
+    Check(events.Events.size() == 3 && Near(events.Events[1].Position.Y, -.25f),
+          "filter bypasses the closer object in the default group");
+    scene.UpdateParticles(0);
+    Check(!scene.GetParticleUpdateStatistics()->RebuiltColliders && scene.GetParticleUpdateStatistics()->CandidateObjects == 1,
+          "cached collision geometry still reports its candidate count");
+    scene.SetParticleCollisionGroups(ignored, 0x80000000u);
+    scene.UpdateParticles(0);
+    Check(scene.GetParticleUpdateStatistics()->RebuiltColliders && scene.GetParticleUpdateStatistics()->CandidateObjects == 2,
+          "changing an instance group updates the cached candidates");
+    scene.SetParticleCollisionGroups(ignored, 0);
+    TemporaryDirectory temp;
+    const auto file = temp.File("groups.mvxscene.json");
+    lv::SaveScene(scene, file).Value();
+    lv::AssetRegistry registry;
+    auto loaded = lv::LoadScene(file, registry).Value();
+    const auto& saved = loaded.World;
+    Check(saved.GetObject(saved.FindObjectByUserKey("target")).ParticleCollisionGroups == 0x80000000u &&
+          saved.GetParticleEffect(saved.FindObjectByUserKey("rain")).Effect->Emitters()[0].Collision.TargetGroups == 0x80000000u &&
+          !saved.GetParticleUpdateStatistics(), "Scene v18 retains unsigned group masks and starts with statistics disabled");
+    scene.EnableParticleUpdateStatistics(false);
+    Check(!scene.GetParticleUpdateStatistics(), "disabling statistics clears the last measurement");
+}
+
 void RuntimeEmitterGates() {
     lv::ParticleEmitter water, splash;
     water.Spawn = {0, 0, {{0, 1}, {1, 1}, {2, 1}}};
@@ -315,5 +367,6 @@ int main() {
     EventRoutesAndGraph();
     RuntimeEmitterGates();
     SceneSurfaceCollisions();
+    FilteredColliderStatistics();
     return Finish();
 }

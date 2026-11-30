@@ -20,6 +20,7 @@ constexpr std::size_t MaxBytes = 16 * 1024 * 1024, MaxObjects = 65536, MaxAssets
 constexpr std::uint64_t SceneVersion = 13, TerrainSceneVersion = 14, ParticleSceneVersion = 15;
 constexpr std::uint64_t AdvancedParticleSceneVersion = 16;
 constexpr std::uint64_t ExtendedSceneVersion = 17;
+constexpr std::uint64_t CollisionGroupsSceneVersion = 18;
 void Require(bool valid, const char* message) { if (!valid) { throw std::invalid_argument(message); } }
 std::string Utf8(const std::filesystem::path& path) {
     const auto text = path.generic_u8string(); return {text.begin(),text.end()};
@@ -366,6 +367,9 @@ Json ParticleDefinition(const ParticleEffect& effect, const std::filesystem::pat
             {"acceleration", Vector(emitter.Acceleration)},
             {"color", ParticleCurve(emitter.ColorOverLife, [](const ParticleColor& color) { return Json(color); })},
             {"size", ParticleCurve(emitter.SizeOverLife, scalar)}});
+        if (emitter.Collision.TargetGroups != AllParticleCollisionGroups) {
+            emitters.back()["collision"]["targetGroups"] = emitter.Collision.TargetGroups;
+        }
         const auto& flipbook = emitter.Flipbook;
         if (flipbook.Texture) {
             const auto& source = flipbook.Texture->Path();
@@ -440,6 +444,10 @@ ParticleEffectHandle ReadParticleDefinition(const Json& json, const std::filesys
         if (const auto collision = value.find("collision"); collision != value.end()) {
             emitter.Collision = {static_cast<ParticleCollision>(UInt(collision->at("mode"), 2)),
                 Float(collision->at("height")), Float(collision->at("restitution"))};
+            if (collision->contains("targetGroups")) {
+                Require(version >= CollisionGroupsSceneVersion, "Particle target groups require Scene v18.");
+                emitter.Collision.TargetGroups = static_cast<std::uint32_t>(UInt(collision->at("targetGroups"), AllParticleCollisionGroups));
+            }
         }
         if (const auto trail = value.find("trail"); trail != value.end()) {
             emitter.Trail = {Float(trail->at("seconds")), static_cast<std::uint16_t>(UInt(trail->at("segments"), 8)),
@@ -569,7 +577,11 @@ Result<void> SaveScene(const Scene& scene, const std::filesystem::path& path, st
             if (!object.UserKey.empty()) { root["objects"].back()["userKey"] = object.UserKey; }
             if (!object.UserMetadata.empty()) { root["objects"].back()["metadata"] = object.UserMetadata; }
             const bool blends = std::ranges::any_of(object.MaterialOverrides, [](const auto& entry) { return entry.second.AlphaBlend; });
-            if (!object.UserKey.empty() || !object.UserMetadata.empty() || blends) { version = ExtendedSceneVersion; }
+            if (!object.UserKey.empty() || !object.UserMetadata.empty() || blends) { version = std::max(version, ExtendedSceneVersion); }
+            if (object.ParticleCollisionGroups != DefaultParticleCollisionGroup) {
+                root["objects"].back()["particleCollisionGroups"] = object.ParticleCollisionGroups;
+                version = CollisionGroupsSceneVersion;
+            }
             if (hasParticles) {
                 const auto binding = scene.GetParticleEffect(id);
                 if (binding) {
@@ -577,6 +589,7 @@ Result<void> SaveScene(const Scene& scene, const std::filesystem::path& path, st
                     if (added) {
                         for (const auto& emitter : binding.Effect->Emitters()) {
                             if (HasAdvancedParticles(emitter)) { version = std::max(version, AdvancedParticleSceneVersion); }
+                            if (emitter.Collision.TargetGroups != AllParticleCollisionGroups) { version = CollisionGroupsSceneVersion; }
                             if (emitter.Geometry.Mesh) {
                                 Require(!emitter.Geometry.Mesh->SourcePath.empty() || bool(emitter.Geometry.Mesh->Terrain),
                                         "A custom particle mesh requires a Scene asset source.");
@@ -619,7 +632,7 @@ Result<void> SaveScene(const Scene& scene, const std::filesystem::path& path, st
 Result<SceneArchive> LoadScene(const std::filesystem::path& path, AssetRegistry& registry) {
     try {
         const auto root = ReadJson(path); const auto version = UInt(root.at("version"));
-        Require(detail::MatchesDocumentFormat(root.at("format"), "MinvexScene") && (version >= 1 && version <= ExtendedSceneVersion),"Unsupported scene format/version.");
+        Require(detail::MatchesDocumentFormat(root.at("format"), "MinvexScene") && (version >= 1 && version <= CollisionGroupsSceneVersion),"Unsupported scene format/version.");
         const auto& assets = root.at("assets"); const auto& objects = root.at("objects");
         Require(assets.is_array() && assets.size() <= MaxAssets,"Invalid scene asset list.");
         Require(objects.is_array() && objects.size() <= MaxObjects,"Invalid scene object list.");
@@ -647,6 +660,10 @@ Result<SceneArchive> LoadScene(const std::filesystem::path& path, AssetRegistry&
             const auto runtimeId = scene.CreateObject(String(object.at("name")));
             ids.emplace(id,runtimeId);
             if (object.contains("userKey")) { scene.SetUserKey(runtimeId, String(object.at("userKey"))); }
+            if (object.contains("particleCollisionGroups")) {
+                Require(version >= CollisionGroupsSceneVersion, "Particle collision groups require Scene v18.");
+                scene.SetParticleCollisionGroups(runtimeId, static_cast<std::uint32_t>(UInt(object.at("particleCollisionGroups"), AllParticleCollisionGroups)));
+            }
             if (object.contains("metadata")) {
                 const auto& metadata = object.at("metadata");
                 Require(metadata.is_object() && metadata.size() <= MaxSceneObjectMetadataEntries, "Invalid Scene metadata object.");

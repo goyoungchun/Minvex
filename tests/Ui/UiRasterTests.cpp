@@ -75,6 +75,33 @@ void InputAndText() {
     ui.ProcessInput({UiInputType::Down,40,40},320,240).Value();MatchesFull(ui,"pressed style invalidates retained pixels");
     ui.ProcessInput({UiInputType::Up,250,200},320,240).Value();MatchesFull(ui,"focused style restores pixels after release outside");
     ui.ProcessInput({UiInputType::Cancel},320,240).Value();MatchesFull(ui,"cancel restores normal pixels");
+    {
+        UiCanvas cached;
+        auto decorated=button;
+        decorated.Layout={25,35,230,85};
+        decorated.Layout.Rotation=.29f;
+        decorated.Normal.Shadow={0,0,0,.45f};
+        decorated.Normal.Opacity=.65f;
+        auto backdrop=Panel(5,5,250,180,{.2f,.1f,.5f,.8f});
+        cached.Add(backdrop).Value();
+        const auto label=cached.Add(decorated).Value();
+        auto cover=Panel(70,65,54,90,{.1f,.8f,.2f,.45f});
+        cached.Add(cover).Value();
+        cached.Rasterize(320,240,1.25f).Value();
+        for (const std::string_view value : {"42.125 C", "1", ""}) {
+            cached.SetRuntimeText(label,value).Value();
+            UiCanvas fresh;
+            fresh.Add(backdrop).Value();
+            auto authored=decorated;
+            authored.Text=value;
+            fresh.Add(authored).Value();
+            fresh.Add(cover).Value();
+            Check(cached.Rasterize(320,240,1.25f).Value()==fresh.Rasterize(320,240,1.25f).Value(),
+                  "changed runtime glyphs match complete affine paint with translucent overlapping widgets");
+        }
+        cached.SetRuntimeText(label,std::nullopt).Value();
+        MatchesFull(cached,"restoring authored text after independent glyph updates",320,240,1.25f);
+    }
     button.Text="I";ui.Set(id,button).Value();MatchesFull(ui,"shorter text removes old glyph pixels");
     UiTextRun a;a.Text="Rich ";a.Color=UiColor{1,0,1,1};a.Size=26.0f;
     UiTextRun b;b.Text="type";b.Size=14.0f;button.Runs={a,b};ui.Set(id,button).Value();

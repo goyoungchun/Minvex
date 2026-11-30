@@ -4,6 +4,7 @@
 #include "platform/GraphicsSession.h"
 #include "platform/FrameProfiling.h"
 #include "platform/GpuResourceError.h"
+#include "platform/GpuPoolTracking.h"
 
 #include <sokol_gfx.h>
 #include <sokol_glue.h>
@@ -150,6 +151,7 @@ void Initialize(void* user) noexcept {
         graphics.environment = sglue_environment();
         graphics.logger.func = Log; graphics.logger.user_data = &runtime;
         sg_setup(graphics);
+        StartGpuPoolTracking();
         if (!sg_isvalid()) {
             runtime.Fail(ErrorCode::GraphicsInitialization,"Sokol GFX setup failed.","Use a compatible D3D11/Metal device and current graphics driver.");
             return;

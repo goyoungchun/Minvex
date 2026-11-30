@@ -107,6 +107,10 @@ public:
     Result<ObjectId> AddModel(const std::filesystem::path& path, const ModelOptions& options = {});
     Result<void> RemoveModel(ObjectId id);
     Result<void> ReimportModel(ObjectId id); // Refresh the shared source asset across its Scene instances.
+    // Owner-thread SceneIO. Open replaces the scene and asset registry together,
+    // preserves the saved camera, remaps object IDs and invalidates pending loads on success.
+    Result<void> OpenScene(const std::filesystem::path& path);
+    Result<void> SaveScene(const std::filesystem::path& path) const;
     Result<AssetLoadId> AddModelAsync(const std::filesystem::path& path,const ModelOptions& options={});
     Result<AssetLoadSnapshot> GetAssetLoad(AssetLoadId id) const;
     Result<ObjectId> CommitModelLoad(AssetLoadId id); // Ready candidate only; owner-thread Scene publication/GPU upload next render.

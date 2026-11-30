@@ -87,11 +87,21 @@ struct ParticleFlipbook {
     std::uint16_t Columns = 1, Rows = 1, Cycles = 1;
 };
 
+inline constexpr std::uint32_t AllParticleCollisionGroups = ~std::uint32_t{0};
+inline constexpr std::uint32_t DefaultParticleCollisionGroup = 1;
 struct ParticlePlaneCollision {
     ParticleCollision Mode = ParticleCollision::Off;
     float Height = 0; // Y in simulation space.
     float Restitution = 0.5f;
     ParticleColliderSource Source = ParticleColliderSource::Plane;
+    std::uint32_t TargetGroups = AllParticleCollisionGroups; // Mesh/terrain group intersection; zero selects none.
+};
+
+// Opt-in measurements for one Scene::UpdateParticles call. Times are CPU milliseconds.
+struct ParticleUpdateStatistics {
+    double TotalCpuMs = 0, ColliderPreparationCpuMs = 0, CollisionQueryCpuMs = 0, EventCpuMs = 0;
+    std::uint64_t CandidateObjects = 0, CandidateTriangles = 0, SegmentQueries = 0, TriangleTests = 0;
+    bool RebuiltColliders = false;
 };
 
 struct ParticleTrail {

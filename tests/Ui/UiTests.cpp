@@ -84,9 +84,38 @@ void TestNumberInput() {
     }
 }
 
+void TestBindingKeys() {
+    UiCanvas ui;
+    UiElement button;
+    button.Kind=UiKind::Button;
+    button.BindingKey="sensor.재설정";
+    const auto old=ui.Add(button).Value();
+    Check(!ui.Add(button) && ui.FindByBindingKey(button.BindingKey).Value()==old,
+          "duplicate authored binding keys are rejected transactionally");
+    TemporaryDirectory temp;
+    const auto file=temp.File("bindings.mvxui.json");
+    ui.Save(file).Value();
+    ui.Load(file).Value();
+    const auto rebound=ui.FindByBindingKey(button.BindingKey).Value();
+    Check(rebound!=NoUi && rebound!=old && ui.FindByBindingKey("missing").Value()==NoUi,
+          "binding key resolves to the current runtime ID after reopen");
+    ui.ProcessInput({UiInputType::Down,40,40},320,200).Value();
+    ui.ProcessInput({UiInputType::Up,40,40},320,200).Value();
+    Check(ui.PollActivations().Value()==std::vector<UiId>{rebound},"rebound widget receives button activation");
+    button.BindingKey="sensor.other";
+    const auto second=ui.Add(button).Value();
+    button.BindingKey="sensor.재설정";
+    Check(!ui.Set(second,button),"duplicate key edit preserves the prior mapping");
+    ui.Save(file).Value();
+    Write(file,Replace(Read(file),"sensor.other","sensor.재설정"));
+    Check(!ui.Load(file) && ui.FindByBindingKey("sensor.other").Value()==second,
+          "duplicate keys in a document preserve the current canvas");
+}
+
 int main() {
     try {
         TestNumberInput();
+        TestBindingKeys();
         UiCanvas ui;UiElement e;e.Kind=UiKind::Button;e.Text="Minvex 한글";e.Layout={10,10,180,56};e.Normal.Fill.fill({.2f,.4f,.8f,1});e.Normal.Radius.fill(12);
         const auto id=ui.Add(e).Value();Check(id!=0,"ID allocated");e.Layout.Width=-1;Check(!ui.Set(id,e)&&ui.Get(id).Value().Layout.Width==180,"invalid edit is transactional");e=ui.Get(id).Value();
         e.Normal.BorderWidth=2;e.Normal.Border={1,1,1,1};e.Normal.Shadow={0,0,0,.6f};e.Hover=e.Normal;e.Pressed=e.Normal;e.Focused=e.Normal;e.Disabled=e.Normal;ui.Set(id,e).Value();

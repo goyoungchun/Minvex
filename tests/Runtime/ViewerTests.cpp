@@ -1,6 +1,7 @@
 #include "TestHarness.h"
 #include <minvex/Viewer.h>
 #include <minvex/EmbeddedRenderer.h>
+#include <minvex/EditorDocument.h>
 
 #include <atomic>
 #include <limits>
@@ -82,6 +83,60 @@ void TestFacade() {
     ErrorIs(other.SetVisible(first.Value(),false),lv::ErrorCode::InvalidHandle,"foreign Viewer ID returns InvalidHandle");
     lv::DirectionalLight light; light.Intensity = 2;
     Check(viewer.SetLight(light).HasValue() && Near(viewer.GetScene().Sun.Intensity,2),"directional light facade applies settings");
+}
+
+void TestSceneHandoff() {
+    TemporaryDirectory temp;
+    const auto model = temp.Path / u8"예비 부품.glb";
+    const auto sceneFile = temp.Path / u8"관측소.mvxscene.json";
+    Write(model, Read(Fixture("SharedBox.glb")));
+    lv::Viewer viewer;
+    const auto first = viewer.AddModel(model).Value(), second = viewer.AddModel(model).Value();
+    auto& scene = viewer.GetScene();
+    scene.SetUserKey(first, "spare");
+    scene.SetUserKey(second, "spare-copy");
+    scene.SetUserMetadata(first, "state", "calibrated");
+    const auto original = scene.GetObject(first).Model;
+    lv::Camera camera;
+    camera.Position = {9, 6, 4};
+    viewer.SetCamera(camera).Value();
+    viewer.SaveScene(sceneFile).Value();
+    viewer.SetHotReload(true).Value();
+    const auto pending = viewer.AddModelAsync(model).Value();
+
+    Write(model, "Invalid model");
+    Check(!viewer.OpenScene(sceneFile) && scene.GetObject(first).Model == original && viewer.GetAssetLoad(pending),
+          "a failed reopen preserves the scene, registry and pending jobs");
+    Write(model, Read(Fixture("SharedBox.glb")));
+    viewer.OpenScene(sceneFile).Value();
+    ErrorIs(viewer.GetAssetLoad(pending), lv::ErrorCode::InvalidHandle, "successful reopen invalidates old pending jobs");
+    const auto reopened = scene.FindObjectByUserKey("spare");
+    const auto shared = scene.FindObjectByUserKey("spare-copy");
+    Check(reopened != first && !scene.Contains(first) && Same(scene.MainCamera.Position, camera.Position) &&
+          scene.GetObject(reopened).UserMetadata.at("state") == "calibrated",
+          "Viewer preserves archived camera and application data and remaps runtime IDs");
+    const auto previous = scene.GetObject(reopened).Model;
+    viewer.ReimportModel(reopened).Value();
+    const auto refreshed = scene.GetObject(reopened).Model;
+    Check(refreshed != previous && refreshed->Id == previous->Id && refreshed == scene.GetObject(shared).Model &&
+          scene.Size() == 2, "reimport after open updates both instances without a temporary model");
+    std::filesystem::last_write_time(model, std::filesystem::last_write_time(model) + std::chrono::seconds(2));
+    bool hotReloaded = false;
+    for (int tick = 0; tick < 150 && !hotReloaded; ++tick) {
+        hotReloaded = viewer.PollHotReload(tick).Value() != 0;
+        if (!hotReloaded) { std::this_thread::sleep_for(std::chrono::milliseconds(5)); }
+    }
+    Check(hotReloaded && scene.GetObject(reopened).Model != refreshed &&
+          scene.GetObject(reopened).Model == scene.GetObject(shared).Model,
+          "hot reload watches and replaces the reopened shared asset");
+    viewer.SaveScene(sceneFile).Value();
+    lv::EditorDocument editor;
+    editor.Open(sceneFile).Value();
+    const auto editSpare = editor.GetScene().FindObjectByUserKey("spare");
+    editor.ReimportModel(editor.GetScene().GetObject(editSpare).Model->Id).Value();
+    editor.Save(sceneFile).Value();
+    viewer.OpenScene(sceneFile).Value();
+    viewer.ReimportModel(scene.FindObjectByUserKey("spare")).Value();
 }
 
 void TestFailures() {
@@ -297,7 +352,7 @@ void TestPicking() {
 
 int main() {
     try {
-        TestFacade();TestFailures();TestInput();
+        TestFacade();TestSceneHandoff();TestFailures();TestInput();
         TestDebugContracts();
         TestOptimizationContracts();
         TestOrthographicControls();

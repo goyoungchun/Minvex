@@ -5,6 +5,7 @@
 #include <minvex/WebScene.h>
 #include "renderer/RenderSurface.h"
 #include "platform/GraphicsSession.h"
+#include "platform/GpuPoolTracking.h"
 #include "CameraController.h"
 #include <json.hpp>
 #include <algorithm>
@@ -98,6 +99,7 @@ class WebHost {
         graphicsError_=false;sg_desc d{};d.environment.defaults.color_format=SG_PIXELFORMAT_RGBA8;d.environment.defaults.depth_format=SG_PIXELFORMAT_DEPTH_STENCIL;d.environment.defaults.sample_count=1;
         d.buffer_pool_size=2048;d.image_pool_size=1024;d.view_pool_size=2048;d.shader_pool_size=512;d.pipeline_pool_size=4096;d.sampler_pool_size=1024;
         d.logger.func=Log;d.logger.user_data=this;sg_setup(d);
+        lv::detail::StartGpuPoolTracking();
         if (!sg_isvalid() || graphicsError_) {Fail(lv::ErrorCode::Rendering,"Sokol WebGL2 initialization failed.");}
         try {auto candidate=std::make_unique<lv::detail::RenderSurface>();Check(candidate->ApplyQuality(profile_,world_,width_,height_));surface_=std::move(candidate);lost_=false;}
         catch (...) {surface_.reset();if (sg_isvalid()) {sg_shutdown();}lost_=true;throw;}

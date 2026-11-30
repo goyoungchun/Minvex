@@ -10,6 +10,7 @@
 #include <cctype>
 #include <deque>
 #include <cstring>
+#include <unordered_set>
 #if defined(__APPLE__)
 #include <cerrno>
 #include <xlocale.h>
@@ -78,6 +79,7 @@ void ValidateStyle(const UiStyle& s) {
     Range(s.BorderWidth,0,1024);Range(s.ShadowX,-1024,1024);Range(s.ShadowY,-1024,1024);Range(s.ShadowBlur,0,128);Range(s.Opacity,0,1);
 }
 void Validate(const UiElement& e) {
+    Require(e.BindingKey.size()<=128&&Utf8(e.BindingKey),"UI binding keys must be at most 128 UTF-8 bytes without NUL.");
     Require(e.Name.size()<=256 && e.Text.size()<=MaxText && e.Typography.Family.size()<=256,"UI name/family/text is too long.");
     Require(Utf8(e.Name)&&Utf8(e.Text)&&Utf8(e.Typography.Family),"UI strings must be valid UTF-8 without NUL.");
     Require(e.Kind>=UiKind::Text&&e.Kind<=UiKind::NumberInput,"Unknown UI kind.");
@@ -145,13 +147,22 @@ struct PaintItem {
     UiStyle Style;
     std::array<float,6> Transform;
     std::vector<PaintClip> Clips;
-    PixelRect Bounds;
+    PixelRect Bounds, TextBounds;
+    float Width=0, Height=0;
+    std::shared_ptr<const std::vector<std::uint8_t>> Glyphs;
     bool Visible=false;
-    bool operator==(const PaintItem&) const = default;
+    bool SameGeometry(const PaintItem& other) const {
+        return Element.Id==other.Element.Id&&Transform==other.Transform&&Width==other.Width&&
+            Height==other.Height&&Clips==other.Clips&&Visible==other.Visible;
+    }
+    bool SameText(const PaintItem& other) const {
+        return Element.Kind==other.Element.Kind&&Element.Typography==other.Element.Typography&&
+            Element.Text==other.Element.Text&&Element.Runs==other.Element.Runs&&Style.Text==other.Style.Text;
+    }
 };
 constexpr std::size_t RasterCacheBudget=32*1024*1024;
 std::size_t ElementBytes(const UiElement& e) {
-    std::size_t bytes=sizeof(e)+e.Name.size()+e.Text.size()+e.Typography.Family.size()+e.Typography.FontFile.native().size()*sizeof(std::filesystem::path::value_type);
+    std::size_t bytes=sizeof(e)+e.Name.size()+e.BindingKey.size()+e.Text.size()+e.Typography.Family.size()+e.Typography.FontFile.native().size()*sizeof(std::filesystem::path::value_type);
     if (e.Number) {bytes+=e.Number->Unit.size();}
     for (const auto& r:e.Runs) {bytes+=sizeof(r)+r.Text.size()+(r.Family ? r.Family->size():0)+(r.FontFile ? r.FontFile->native().size()*sizeof(std::filesystem::path::value_type):0);}
     return bytes;
@@ -176,6 +187,33 @@ PixelRect PaintBounds(const Geometry& g,const UiStyle& style,int width,int heigh
     }
     return {static_cast<int>(std::clamp(std::floor(minX),0.0f,static_cast<float>(width))),static_cast<int>(std::clamp(std::floor(minY),0.0f,static_cast<float>(height))),
         static_cast<int>(std::clamp(std::ceil(maxX),0.0f,static_cast<float>(width))),static_cast<int>(std::clamp(std::ceil(maxY),0.0f,static_cast<float>(height)))};
+}
+PixelRect GlyphBounds(const Geometry& geometry,const std::vector<std::uint8_t>& pixels,
+                      int width,int height,float scale,PixelRect bounds) {
+    if (bounds.Empty()) {return {};}
+    PixelRect ink{width,height,0,0};
+    for (int y=0;y<height;++y) {
+        for (int x=0;x<width;++x) {
+            if (!pixels[(static_cast<std::size_t>(y)*width+x)*4+3]) {continue;}
+            ink.Left=std::min(ink.Left,x);
+            ink.Top=std::min(ink.Top,y);
+            ink.Right=std::max(ink.Right,x+1);
+            ink.Bottom=std::max(ink.Bottom,y+1);
+        }
+    }
+    if (ink.Empty()) {return {};}
+    PixelRect result;
+    for (const auto x : {ink.Left,ink.Right}) {
+        for (const auto y : {ink.Top,ink.Bottom}) {
+            const auto point=geometry.World(x/scale,y/scale);
+            const auto px=static_cast<int>(std::floor(std::clamp(point[0]*scale,
+                static_cast<float>(bounds.Left),static_cast<float>(bounds.Right))));
+            const auto py=static_cast<int>(std::floor(std::clamp(point[1]*scale,
+                static_cast<float>(bounds.Top),static_cast<float>(bounds.Bottom))));
+            Include(result,{px-1,py-1,px+2,py+2});
+        }
+    }
+    return Intersect(result,bounds);
 }
 std::vector<PaintClip> PaintClips(const std::vector<detail::UiResolved>& resolved,std::size_t index) {
     std::vector<PaintClip> clips;
@@ -210,6 +248,7 @@ Json ElementJson(const UiElement& e) {
         {"typography",{{"family",t.Family},{"file",PathText(t.FontFile)},{"size",t.Size},{"lineHeight",t.LineHeight},{"letterSpacing",t.LetterSpacing},{"weight",t.Weight},{"italic",t.Italic},{"underline",t.Underline},{"strike",t.StrikeThrough},{"wrap",t.Wrap},{"horizontal",static_cast<int>(t.Horizontal)},{"vertical",static_cast<int>(t.Vertical)},{"padding",t.Padding}}},
         {"normal",StyleJson(e.Normal)},{"visible",e.Visible},{"enabled",e.Enabled},{"blocksInput",e.BlocksInput}};
     j["key"]=e.Id;j["parent"]=e.Parent;j["sizing"]={{"width",static_cast<int>(l.WidthSizing)},{"height",static_cast<int>(l.HeightSizing)},{"minWidth",l.MinWidth},{"minHeight",l.MinHeight},{"maxWidth",l.MaxWidth},{"maxHeight",l.MaxHeight},{"flex",l.Flex},{"absolute",l.Absolute},{"order",l.Order}};const auto& c=e.Container;
+    if (!e.BindingKey.empty()) {j["bindingKey"]=e.BindingKey;}
     j["container"]={{"flow",static_cast<int>(c.Flow)},{"padding",c.Padding},{"gapX",c.GapX},{"gapY",c.GapY},{"columns",c.Columns},{"justify",static_cast<int>(c.Justify)},{"align",static_cast<int>(c.Align)},{"overflow",static_cast<int>(c.Overflow)}};j["runs"]=Json::array();for (const auto& r:e.Runs) {j["runs"].push_back(RunJson(r));}
     if (e.Clip) {j["clip"]={e.Clip->X,e.Clip->Y,e.Clip->Width,e.Clip->Height};}
     if (e.Number) {
@@ -224,6 +263,7 @@ Json ElementJson(const UiElement& e) {
 }
 UiElement ReadElement(const Json& j) {
     UiElement e;e.Kind=static_cast<UiKind>(Integer(j.at("kind")));e.Name=j.at("name");e.Text=j.at("text");const auto a=j.at("layout").get<std::array<float,11>>();auto& l=e.Layout;
+    if (j.contains("bindingKey")) {e.BindingKey=j.at("bindingKey").get<std::string>();}
     l={a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8],a[9],a[10],Integer(j.at("z"))};const auto& o=j.at("typography");auto& t=e.Typography;
     t.Family=o.at("family");const auto p=o.at("file").get<std::string>();t.FontFile=std::filesystem::path(std::u8string(p.begin(),p.end()));t.Size=o.at("size");t.LineHeight=o.at("lineHeight");t.LetterSpacing=o.at("letterSpacing");t.Weight=Integer(o.at("weight"));t.Italic=o.at("italic");t.Underline=o.at("underline");t.StrikeThrough=o.at("strike");t.Wrap=o.at("wrap");t.Horizontal=static_cast<UiAlign>(Integer(o.at("horizontal")));t.Vertical=static_cast<UiAlign>(Integer(o.at("vertical")));t.Padding=o.at("padding").get<std::array<float,4>>();
     e.Normal=ReadStyle(j.at("normal"));e.Visible=j.at("visible");e.Enabled=j.at("enabled");e.BlocksInput=j.at("blocksInput");if (j.contains("clip")) {const auto c=j.at("clip").get<std::array<float,4>>();e.Clip=UiRect{c[0],c[1],c[2],c[3]};}
@@ -323,6 +363,10 @@ struct UiCanvas::Impl {
     }
     bool Apply(std::vector<UiElement> items,std::filesystem::path directory) {
         if (items==Items&&directory==Directory) {return false;}detail::ValidateUiTree(items);
+        std::unordered_set<std::string_view> keys;
+        for (const auto& item : items) {
+            Require(item.BindingKey.empty()||keys.insert(item.BindingKey).second,"Duplicate UI binding key.");
+        }
         Snapshot next{std::move(items),std::move(directory),Serial+1};if (Bytes(next)>32*1024*1024) {throw UiBudgetExceeded("UI content exceeds the 32 MiB snapshot budget.");}
         if (!Group) {Past.push_back(CaptureState());Future.clear();}
         if (Directory!=next.Directory||next.Items.empty()) {TextContext.reset();}
@@ -367,7 +411,7 @@ Result<void> UiCanvas::SetRuntimeText(UiId id,std::optional<std::string_view> te
             p.RuntimeText.insert_or_assign(id,std::string(*text));
         } else if (!p.RuntimeText.erase(id)) {return Result<void>::Success();}
         ++p.Version;
-        ++p.LayoutEpoch;
+        if (item->Layout.WidthSizing==UiSizing::Hug||item->Layout.HeightSizing==UiSizing::Hug) {++p.LayoutEpoch;}
         return Result<void>::Success();
     } catch (...) {return Result<void>::Failure(ErrorFromException());}
 }
@@ -407,6 +451,15 @@ Result<void> UiCanvas::SetNumberInputValue(UiId id,std::optional<double> value) 
     } catch (...) {return Result<void>::Failure(ErrorFromException());}
 }
 Result<std::vector<UiElement>> UiCanvas::Elements() const {if (!impl_->Ready()) {return Fail<std::vector<UiElement>>(ErrorCode::WrongThread,"UI accessed from another thread.");}return Result<std::vector<UiElement>>::Success(impl_->Items);}
+Result<UiId> UiCanvas::FindByBindingKey(std::string_view key) const {
+    if (!impl_->Ready()) {return Fail<UiId>(ErrorCode::WrongThread,"UI accessed from another thread.");}
+    if (!key.empty()) {
+        for (const auto& item : impl_->Items) {
+            if (item.BindingKey==key) {return Result<UiId>::Success(item.Id);}
+        }
+    }
+    return Result<UiId>::Success(NoUi);
+}
 Result<void> UiCanvas::Remove(UiId id) {auto& p=*impl_;if (!p.Ready()) {return Fail<void>(ErrorCode::WrongThread,"UI accessed from another thread.");}if (p.Find(id)==p.Items.end()) {return Fail<void>(ErrorCode::InvalidHandle,"Unknown UI ID.");}try {auto candidate=p.Items;std::erase_if(candidate,[&](const UiElement& e){auto parent=e.Id;while (parent) {if (parent==id) {return true;}parent=p.Find(parent)->Parent;}return false;});p.Apply(std::move(candidate),p.Directory);return Result<void>::Success();}catch (...) {return Result<void>::Failure(ErrorFromException());}}
 Result<void> UiCanvas::Clear() {auto& p=*impl_;if (!p.Ready()) {return Fail<void>(ErrorCode::WrongThread,"UI accessed from another thread.");}try {p.Apply({},p.Directory);p.ResetInput();return Result<void>::Success();}catch (...) {return Result<void>::Failure(ErrorFromException());}}
 Result<std::vector<UiLayoutBox>> UiCanvas::ResolveLayout(float width,float height) const {const auto& p=*impl_;if (!p.Ready()) {return Fail<std::vector<UiLayoutBox>>(ErrorCode::WrongThread,"UI accessed from another thread.");}try {Range(width,0,65536);Range(height,0,65536);const auto& resolved=p.Resolve(width,height);std::vector<UiLayoutBox> boxes;for (const auto& r:resolved) {boxes.push_back(r.Box);}return Result<std::vector<UiLayoutBox>>::Success(std::move(boxes));}catch (...) {return Result<std::vector<UiLayoutBox>>::Failure(ErrorFromException(ErrorCode::InvalidData));}}
@@ -467,115 +520,186 @@ Result<void> UiCanvas::RefreshFonts() {if (!impl_->Ready()) {return Fail<void>(E
 Result<void> UiCanvas::Save(const std::filesystem::path& path) const {
     if (!impl_->Ready()) {return Fail<void>(ErrorCode::WrongThread,"UI accessed from another thread.");}
     if (impl_->Group) {return Fail<void>(ErrorCode::InvalidState,"Commit or cancel the UI edit before saving.");}
-    try {Json a=Json::array();int version=2;for (const auto& e:impl_->Items) {a.push_back(ElementJson(e));if (e.Number) {version=3;}}const auto base=std::filesystem::absolute(path).parent_path();const auto folder=std::filesystem::weakly_canonical(impl_->Directory);const auto relative=std::filesystem::relative(folder,base);detail::WriteJsonFile({{"format","Minvex.UI"},{"version",version},{"fontDirectory",PathText(relative)},{"elements",a}},path,8*1024*1024);impl_->Saved=impl_->State;return Result<void>::Success();}catch (...) {return Result<void>::Failure(ErrorFromException(ErrorCode::InvalidData,path));}
+    try {Json a=Json::array();int version=2;for (const auto& e:impl_->Items) {a.push_back(ElementJson(e));if (e.Number) {version=std::max(version,3);}if (!e.BindingKey.empty()) {version=4;}}const auto base=std::filesystem::absolute(path).parent_path();const auto folder=std::filesystem::weakly_canonical(impl_->Directory);const auto relative=std::filesystem::relative(folder,base);detail::WriteJsonFile({{"format","Minvex.UI"},{"version",version},{"fontDirectory",PathText(relative)},{"elements",a}},path,8*1024*1024);impl_->Saved=impl_->State;return Result<void>::Success();}catch (...) {return Result<void>::Failure(ErrorFromException(ErrorCode::InvalidData,path));}
 }
 Result<void> UiCanvas::Load(const std::filesystem::path& path) {
     auto& p=*impl_;if (!p.Ready()) {return Fail<void>(ErrorCode::WrongThread,"UI accessed from another thread.");}
     if (p.Group) {return Fail<void>(ErrorCode::InvalidState,"Commit or cancel the UI edit before loading.");}
-    try {const auto j=detail::ReadJsonFile(path,8*1024*1024);const int version=Integer(j.at("version"));Require(j.at("format")=="Minvex.UI"&&version>=1&&version<=3,"Unsupported UI document format/version.");Require(j.at("elements").is_array()&&j.at("elements").size()<=MaxElements,"UI element limit exceeded.");auto next=p.Next;std::vector<UiElement> candidate;std::unordered_map<UiId,UiId> remap;
-        for (const auto& value:j.at("elements")) {auto e=ReadElement(value);Require(!e.Number||version>=3,"Number input requires UI document version 3.");e.Id=next++;if (version>=2) {const auto key=Identifier(value.at("key"));Require(key&&remap.emplace(key,e.Id).second,"Duplicate or zero persisted UI key.");}else {e.Parent=NoUi;e.Container={};e.Runs.clear();e.Layout.WidthSizing=e.Layout.HeightSizing=UiSizing::Fixed;}candidate.push_back(std::move(e));}
+    try {const auto j=detail::ReadJsonFile(path,8*1024*1024);const int version=Integer(j.at("version"));Require(j.at("format")=="Minvex.UI"&&version>=1&&version<=4,"Unsupported UI document format/version.");Require(j.at("elements").is_array()&&j.at("elements").size()<=MaxElements,"UI element limit exceeded.");auto next=p.Next;std::vector<UiElement> candidate;std::unordered_map<UiId,UiId> remap;
+        for (const auto& value:j.at("elements")) {Require(version>=4||!value.contains("bindingKey"),"Binding keys require UI document version 4.");auto e=ReadElement(value);Require(!e.Number||version>=3,"Number input requires UI document version 3.");e.Id=next++;if (version>=2) {const auto key=Identifier(value.at("key"));Require(key&&remap.emplace(key,e.Id).second,"Duplicate or zero persisted UI key.");}else {e.Parent=NoUi;e.Container={};e.Runs.clear();e.Layout.WidthSizing=e.Layout.HeightSizing=UiSizing::Fixed;}candidate.push_back(std::move(e));}
         for (auto& e:candidate) {if (e.Parent) {Require(remap.contains(e.Parent),"Missing persisted UI parent.");e.Parent=remap.at(e.Parent);}}
         const auto s=j.at("fontDirectory").get<std::string>();auto folder=(std::filesystem::absolute(path).parent_path()/std::filesystem::path(std::u8string(s.begin(),s.end()))).lexically_normal();
         p.Apply(std::move(candidate),std::move(folder));p.Next=next;p.ResetInput();p.Saved=p.State;return Result<void>::Success();
     }catch (...) {return Result<void>::Failure(ErrorFromException(ErrorCode::InvalidData,path));}
 }
 Result<std::vector<std::uint8_t>> UiCanvas::Rasterize(int width,int height,float scale) const {
-    auto raster=RasterizeRegion(width,height,scale,std::nullopt);
+    auto raster=RasterizeRegions(width,height,scale,std::nullopt);
     if (!raster) {return Result<std::vector<std::uint8_t>>::Failure(raster.Error());}
-    return Result<std::vector<std::uint8_t>>::Success(std::move(raster).Value().Pixels);
+    return Result<std::vector<std::uint8_t>>::Success(std::move(raster.Value().front().Pixels));
 }
-Result<UiCanvas::RasterRegion> UiCanvas::RasterizeRegion(int width,int height,float scale,
+Result<std::vector<UiCanvas::RasterRegion>> UiCanvas::RasterizeRegions(int width,int height,float scale,
     std::optional<std::uint64_t> uploadedRevision) const {
-    const auto& p=*impl_;if (!p.Ready()) {return Fail<RasterRegion>(ErrorCode::WrongThread,"UI accessed from another thread.");}
+    const auto& p=*impl_;if (!p.Ready()) {return Fail<std::vector<RasterRegion>>(ErrorCode::WrongThread,"UI accessed from another thread.");}
     try {
         Require(width>=1&&height>=1&&width<=4096&&height<=4096,"UI raster dimensions must be 1..4096.");Range(scale,.25f,4);
         const auto directory=std::filesystem::absolute(p.Directory).lexically_normal();
         const bool reuse=p.Raster&&p.Raster->Width==width&&p.Raster->Height==height&&p.Raster->Scale==scale&&p.Raster->Directory==directory;
         const bool partial=reuse&&uploadedRevision==p.Raster->Version;
         if (reuse&&p.Raster->Version==p.Version) {
-            return Result<RasterRegion>::Success(partial ? RasterRegion{} : RasterRegion{0,0,width,height,p.Raster->Pixels});
+            std::vector<RasterRegion> regions;
+            if (!partial) {regions.push_back({0,0,width,height,p.Raster->Pixels});}
+            return Result<std::vector<RasterRegion>>::Success(std::move(regions));
         }
         const auto& resolved=p.Resolve(width/scale,height/scale);
         std::vector<PaintItem> items;items.reserve(resolved.size());
         std::vector<bool> changed;changed.reserve(resolved.size());
-        PixelRect damage=reuse ? PixelRect{}:PixelRect{0,0,width,height};
+        std::vector<PixelRect> damage;
+        bool mergeAll=false;
+        const auto markDamage=[&](PixelRect area) {
+            if (area.Empty()) {return;}
+            if (mergeAll) {Include(damage.front(),area);return;}
+            for (auto it=damage.begin();it!=damage.end();) {
+                if (Intersect(area,*it).Empty()) {++it;continue;}
+                Include(area,*it);
+                damage.erase(it);
+                it=damage.begin();
+            }
+            damage.push_back(area);
+            if (damage.size()>32) {
+                for (std::size_t i=1;i<damage.size();++i) {Include(damage.front(),damage[i]);}
+                damage.resize(1);
+                mergeAll=true;
+            }
+        };
+        if (!reuse) {markDamage({0,0,width,height});}
         std::size_t cacheBytes=sizeof(RasterCache)+static_cast<std::size_t>(width)*height*4+directory.native().size()*sizeof(std::filesystem::path::value_type);
         for (std::size_t index=0;index<resolved.size();++index) {
-            const auto& r=resolved[index];PaintItem item;item.Element=r.Element;item.Element.Enabled=r.Box.Enabled;item.Style=p.Style(item.Element);item.Transform=r.Box.Transform;item.Visible=r.Box.Visible&&item.Style.Opacity>0;
-            if (item.Visible) {item.Bounds=PaintBounds(Geometry(r.Box),item.Style,width,height,scale);item.Clips=PaintClips(resolved,index);}
-            const bool different=!reuse||index>=p.Raster->Items.size()||item!=p.Raster->Items[index];
-            if (different) {Include(damage,item.Bounds);if (reuse&&index<p.Raster->Items.size()) {Include(damage,p.Raster->Items[index].Bounds);}}
+            const auto& r=resolved[index];
+            PaintItem item;
+            item.Element=r.Element;
+            item.Element.Enabled=r.Box.Enabled;
+            if (const auto runtime=p.RuntimeText.find(item.Element.Id);runtime!=p.RuntimeText.end()) {
+                item.Element.Text=runtime->second;
+                item.Element.Runs.clear();
+            }
+            item.Style=p.Style(item.Element);
+            item.Transform=r.Box.Transform;
+            item.Width=r.Box.Width;
+            item.Height=r.Box.Height;
+            item.Visible=r.Box.Visible&&item.Style.Opacity>0;
+            const Geometry geometry(r.Box);
+            if (item.Visible) {item.Bounds=PaintBounds(geometry,item.Style,width,height,scale);item.Clips=PaintClips(resolved,index);}
+            const auto* before=reuse&&index<p.Raster->Items.size() ? &p.Raster->Items[index]:nullptr;
+            const bool sameGeometry=before&&item.SameGeometry(*before);
+            const bool sameText=before&&item.SameText(*before);
+            const bool sameDecoration=sameGeometry&&item.Style==before->Style;
+            const bool different=!sameDecoration||!sameText;
             cacheBytes+=sizeof(PaintItem)-sizeof(UiElement)+ElementBytes(item.Element)+item.Clips.capacity()*sizeof(PaintClip);
+            if (item.Visible) {
+                const int tw=std::max(1,static_cast<int>(std::ceil(item.Width*scale)));
+                const int th=std::max(1,static_cast<int>(std::ceil(item.Height*scale)));
+                Require(tw<=4096&&th<=4096,"Text bitmap exceeds 4096 pixels; reduce element size or DPI.");
+                if (item.Element.Kind!=UiKind::Panel&&detail::HasText(item.Element)) {
+                    const auto bytes=static_cast<std::size_t>(tw)*th*4;
+                    if (cacheBytes+bytes<=RasterCacheBudget) {
+                        if (sameText&&item.Width==before->Width&&item.Height==before->Height&&before->Glyphs) {
+                            item.Glyphs=before->Glyphs;
+                        } else {
+                            item.Glyphs=std::make_shared<const std::vector<std::uint8_t>>(
+                                detail::NativeText(item.Element,p.Directory,tw,th,scale,item.Style.Text,&p.TextContext));
+                        }
+                        cacheBytes+=item.Glyphs->size();
+                        item.TextBounds=sameGeometry&&item.Glyphs==before->Glyphs ? before->TextBounds:
+                            GlyphBounds(geometry,*item.Glyphs,tw,th,scale,item.Bounds);
+                    } else {item.TextBounds=item.Bounds;}
+                }
+            }
+            if (different) {
+                markDamage(sameDecoration ? item.TextBounds:item.Bounds);
+                if (before) {markDamage(sameDecoration ? before->TextBounds:before->Bounds);}
+            }
             changed.push_back(different);items.push_back(std::move(item));
         }
-        if (reuse) {for (std::size_t i=items.size();i<p.Raster->Items.size();++i) {Include(damage,p.Raster->Items[i].Bounds);}}
+        if (reuse) {for (std::size_t i=items.size();i<p.Raster->Items.size();++i) {markDamage(p.Raster->Items[i].Bounds);}}
         // Repaint only the dirty rectangle into scratch storage. The existing
         // bitmap stays valid if layout or native text rasterization fails.
-        const int dirtyWidth=damage.Right-damage.Left,dirtyHeight=damage.Bottom-damage.Top;
-        const auto dirtyStride=static_cast<std::size_t>(dirtyWidth)*4;
-        RasterRegion dirty{damage.Left,damage.Top,dirtyWidth,dirtyHeight,std::vector<std::uint8_t>(dirtyStride*dirtyHeight)};
+        std::vector<RasterRegion> regions;
+        regions.reserve(damage.size());
+        for (const auto& rect:damage) {
+            const int w=rect.Right-rect.Left,h=rect.Bottom-rect.Top;
+            regions.push_back({rect.Left,rect.Top,w,h,std::vector<std::uint8_t>(static_cast<std::size_t>(w)*h*4)});
+        }
         for (std::size_t index=0;index<resolved.size();++index) {
             const auto& item=items[index];if (!item.Visible) {continue;}
             const auto& r=resolved[index];const auto& e=item.Element;const auto& s=item.Style;const Geometry g(r.Box);
             const int tw=std::max(1,static_cast<int>(std::ceil(g.W*scale))),th=std::max(1,static_cast<int>(std::ceil(g.H*scale)));
             Require(tw<=4096&&th<=4096,"Text bitmap exceeds 4096 pixels; reduce element size or DPI.");
-            const auto area=Intersect(item.Bounds,damage);
             // Changed offscreen text still validates its font and bitmap limits,
             // matching an uncached raster. Unchanged distant elements are free.
-            if (area.Empty()&&!changed[index]) {continue;}
+            if (!changed[index]&&std::ranges::none_of(damage,[&](PixelRect rect) {return !Intersect(item.Bounds,rect).Empty();})) {continue;}
 #if !defined(_WIN32) && !defined(__APPLE__)
-            if (e.Kind!=UiKind::Panel&&detail::HasText(e)) {return Fail<RasterRegion>(ErrorCode::UnsupportedFeature,"Native text requires Windows or macOS.");}
+            if (e.Kind!=UiKind::Panel&&detail::HasText(e)) {return Fail<std::vector<RasterRegion>>(ErrorCode::UnsupportedFeature,"Native text requires Windows or macOS.");}
 #endif
-            auto text=e.Kind!=UiKind::Panel&&detail::HasText(e) ? detail::NativeText(e,p.Directory,tw,th,scale,s.Text,&p.TextContext):std::vector<std::uint8_t>{};
+            const auto uncached=!item.Glyphs&&e.Kind!=UiKind::Panel&&detail::HasText(e)
+                ? detail::NativeText(e,p.Directory,tw,th,scale,s.Text,&p.TextContext):std::vector<std::uint8_t>{};
+            const auto& text=item.Glyphs ? *item.Glyphs:uncached;
             const bool fill=std::ranges::any_of(s.Fill,[](const UiColor& color){return color[3]>0;});
             const bool border=s.BorderWidth>0&&s.Border[3]>0;
             const bool shadow=s.Shadow[3]>0;
             const bool decorated=fill||border||shadow;
             if (!decorated&&text.empty()) {continue;}
             const float aa=1/(scale*std::min(g.SX,g.SY));
-            for (int y=area.Top;y<area.Bottom;++y) {
-                for (int x=area.Left;x<area.Right;++x) {
-                    const float wx=(x+.5f)/scale,wy=(y+.5f)/scale;
-                    if (detail::UiClipped(resolved,index,wx,wy)) {continue;}
-                    const auto xy=g.Local(wx,wy);
-                    const float lx=xy[0],ly=xy[1];
-                    const std::uint8_t* glyph=nullptr;
-                    if (!text.empty()&&lx>=0&&ly>=0&&lx<g.W&&ly<g.H) {
-                        const int tx=std::clamp(static_cast<int>(lx*scale),0,tw-1);
-                        const int ty=std::clamp(static_cast<int>(ly*scale),0,th-1);
-                        glyph=text.data()+(static_cast<std::size_t>(ty)*tw+tx)*4;
-                    }
-                    const bool textPixel=glyph&&glyph[3]>0;
-                    if (!decorated&&!textPixel) {continue;}
-                    std::uint8_t layer[4]{};
-                    if (shadow) {
-                        const float sd=Distance(lx-s.ShadowX,ly-s.ShadowY,g.W,g.H,s.Radius);
-                        const float coverage=s.ShadowBlur>0 ? .5f*std::erfc(sd/(s.ShadowBlur*.70710678f)):std::clamp(.5f-sd/aa,0.0f,1.0f);
-                        Blend(layer,s.Shadow,coverage);
-                    }
-                    const float distance=Distance(lx,ly,g.W,g.H,s.Radius);
-                    const float coverage=std::clamp(.5f-distance/aa,0.0f,1.0f);
-                    if (coverage>0) {
-                        if (fill) {
-                            const float u=std::clamp(lx/g.W,0.0f,1.0f),v=std::clamp(ly/g.H,0.0f,1.0f);
-                            UiColor color;
-                            for (int k=0;k<4;++k) {
-                                color[k]=std::lerp(std::lerp(s.Fill[0][k],s.Fill[1][k],u),std::lerp(s.Fill[3][k],s.Fill[2][k],u),v);
-                            }
-                            Blend(layer,color,coverage);
+            for (std::size_t regionIndex=0;regionIndex<regions.size();++regionIndex) {
+                auto& dirty=regions[regionIndex];
+                const auto area=Intersect(item.Bounds,damage[regionIndex]);
+                const auto dirtyStride=static_cast<std::size_t>(dirty.Width)*4;
+                for (int y=area.Top;y<area.Bottom;++y) {
+                    for (int x=area.Left;x<area.Right;++x) {
+                        const float wx=(x+.5f)/scale,wy=(y+.5f)/scale;
+                        if (detail::UiClipped(resolved,index,wx,wy)) {continue;}
+                        const auto xy=g.Local(wx,wy);
+                        const float lx=xy[0],ly=xy[1];
+                        const std::uint8_t* glyph=nullptr;
+                        if (!text.empty()&&lx>=0&&ly>=0&&lx<g.W&&ly<g.H) {
+                            const int tx=std::clamp(static_cast<int>(lx*scale),0,tw-1);
+                            const int ty=std::clamp(static_cast<int>(ly*scale),0,th-1);
+                            glyph=text.data()+(static_cast<std::size_t>(ty)*tw+tx)*4;
                         }
-                        if (border) {Blend(layer,s.Border,std::clamp((distance+s.BorderWidth)/aa+.5f,0.0f,1.0f)*coverage);}
-                        if (textPixel) {Composite(layer,glyph,coverage);}
+                        const bool textPixel=glyph&&glyph[3]>0;
+                        if (!decorated&&!textPixel) {continue;}
+                        std::uint8_t layer[4]{};
+                        if (shadow) {
+                            const float sd=Distance(lx-s.ShadowX,ly-s.ShadowY,g.W,g.H,s.Radius);
+                            const float coverage=s.ShadowBlur>0 ? .5f*std::erfc(sd/(s.ShadowBlur*.70710678f)):std::clamp(.5f-sd/aa,0.0f,1.0f);
+                            Blend(layer,s.Shadow,coverage);
+                        }
+                        const float distance=Distance(lx,ly,g.W,g.H,s.Radius);
+                        const float coverage=std::clamp(.5f-distance/aa,0.0f,1.0f);
+                        if (coverage>0) {
+                            if (fill) {
+                                const float u=std::clamp(lx/g.W,0.0f,1.0f),v=std::clamp(ly/g.H,0.0f,1.0f);
+                                UiColor color;
+                                for (int k=0;k<4;++k) {
+                                    color[k]=std::lerp(std::lerp(s.Fill[0][k],s.Fill[1][k],u),std::lerp(s.Fill[3][k],s.Fill[2][k],u),v);
+                                }
+                                Blend(layer,color,coverage);
+                            }
+                            if (border) {Blend(layer,s.Border,std::clamp((distance+s.BorderWidth)/aa+.5f,0.0f,1.0f)*coverage);}
+                            if (textPixel) {Composite(layer,glyph,coverage);}
+                        }
+                        auto* target=dirty.Pixels.data()+static_cast<std::size_t>(y-dirty.Y)*dirtyStride+(x-dirty.X)*4;
+                        Composite(target,layer,s.Opacity);
                     }
-                    auto* target=dirty.Pixels.data()+static_cast<std::size_t>(y-damage.Top)*dirtyStride+(x-damage.Left)*4;
-                    Composite(target,layer,s.Opacity);
                 }
             }
         }
         const auto applyDirty=[&](std::vector<std::uint8_t>& target) {
-            for (int y=0;y<dirtyHeight;++y) {
-                std::memcpy(target.data()+(static_cast<std::size_t>(damage.Top+y)*width+damage.Left)*4,
-                            dirty.Pixels.data()+static_cast<std::size_t>(y)*dirtyStride,dirtyStride);
+            for (const auto& dirty:regions) {
+                const auto stride=static_cast<std::size_t>(dirty.Width)*4;
+                for (int y=0;y<dirty.Height;++y) {
+                    std::memcpy(target.data()+(static_cast<std::size_t>(dirty.Y+y)*width+dirty.X)*4,
+                                dirty.Pixels.data()+static_cast<std::size_t>(y)*stride,stride);
+                }
             }
         };
         const bool keepCache=!items.empty()&&cacheBytes<=RasterCacheBudget;
@@ -585,16 +709,17 @@ Result<UiCanvas::RasterRegion> UiCanvas::RasterizeRegion(int width,int height,fl
                 p.Raster->Items.swap(items);
                 p.Raster->Version=p.Version;
             } else {p.Raster.reset();}
-            return Result<RasterRegion>::Success(std::move(dirty));
+            return Result<std::vector<RasterRegion>>::Success(std::move(regions));
         }
         if (reuse) {
             auto pixels=p.Raster->Pixels;
             applyDirty(pixels);
-            dirty={0,0,width,height,std::move(pixels)};
+            regions.clear();
+            regions.push_back({0,0,width,height,std::move(pixels)});
         }
-        if (keepCache) {p.Raster=RasterCache{width,height,scale,p.Version,directory,std::move(items),dirty.Pixels};}
+        if (keepCache) {p.Raster=RasterCache{width,height,scale,p.Version,directory,std::move(items),regions.front().Pixels};}
         else {p.Raster.reset();}
-        return Result<RasterRegion>::Success(std::move(dirty));
-    }catch (...) {return Result<RasterRegion>::Failure(ErrorFromException(ErrorCode::InvalidData));}
+        return Result<std::vector<RasterRegion>>::Success(std::move(regions));
+    }catch (...) {return Result<std::vector<RasterRegion>>::Failure(ErrorFromException(ErrorCode::InvalidData));}
 }
 } // namespace lv

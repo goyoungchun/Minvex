@@ -232,6 +232,10 @@ Mat4 Scene::GetWorldTransform(ObjectId id) const {
 }
 
 std::vector<RenderItem> Scene::CollectRenderItems() const {
+    return CollectRenderItems(nullptr);
+}
+
+std::vector<RenderItem> Scene::CollectRenderItems(const std::array<std::uint32_t, 2>* colliderGroups) const {
     PoseCache poses;
     struct State { Mat4 World = Mat4::Identity(); bool Visible = true; };
     std::unordered_map<ObjectId, State> parents;
@@ -251,6 +255,8 @@ std::vector<RenderItem> Scene::CollectRenderItems() const {
     // created later. Store only ancestors used by multiple evaluations.
     for (const auto id : order_) {
         const auto& object = GetObject(id);
+        if (colliderGroups && (!object.Model || !object.Visible ||
+            !(object.ParticleCollisionGroups & (*colliderGroups)[object.Model->Terrain ? 0 : 1]))) { continue; }
         State state;
         if (const auto cached = parents.find(id); cached != parents.end()) {
             state = cached->second;

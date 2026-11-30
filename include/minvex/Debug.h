@@ -12,6 +12,7 @@ struct DebugOptions {
     DebugView View=DebugView::Lit;
     bool ShowSkeleton=false, ShowBounds=false, ShowReferencePose=false, DepthTest=true;
     int WeightJoint=-1; // Skin palette index; -1 displays the strongest influence. Rigid vertices = zero.
+    bool InspectInstancing=false; // Record color-pass batch eligibility for visible model instances.
     bool operator==(const DebugOptions&) const = default;
 };
 void ValidateDebugOptions(const DebugOptions& options); // invalid_argument on invalid enum/joint.
@@ -54,6 +55,19 @@ struct UiFrameDebugInfo {
     std::uint64_t CanvasRevision = 0, UploadedBytes = 0;
     double RasterCpuMs = 0, UploadCpuMs = 0;
 };
+enum class InstancingOutcome {
+    Batched, Disabled, PassUnavailable, MaterialOverride, EvaluatedPose, Skinning, Morph,
+    AlphaBlend, FrustumCulled, NoMatchingInstance, Count
+};
+const char* InstancingOutcomeName(InstancingOutcome outcome) noexcept;
+struct ObjectInstancingDebugInfo {
+    ObjectId Object=NoObject;
+    std::array<std::uint32_t,static_cast<std::size_t>(InstancingOutcome::Count)> Primitives{};
+};
+struct GpuPoolUsage {std::uint32_t Used=0, Peak=0, Capacity=0;};
+struct GpuPoolDebugInfo {
+    GpuPoolUsage Buffers, Images, Samplers, Shaders, Pipelines, Views;
+};
 struct RenderDebugInfo {
     bool Live=false;
     DebugOptions Options;
@@ -63,6 +77,8 @@ struct RenderDebugInfo {
     OptimizationStatistics Optimization;
     std::vector<ParticleEmitterDebugInfo> ParticleEmitters; // Last submitted scene frame.
     UiFrameDebugInfo Ui; // Last submitted scene frame.
+    std::vector<ObjectInstancingDebugInfo> Instancing; // Last submitted scene frame, opt-in.
+    GpuPoolDebugInfo GpuPools; // Live session-wide Sokol slots, including Editor UI resources.
 };
 struct BoneInfluenceStatistics {
     std::size_t SkinnedVertices=0,RigidVertices=0,UnweightedVertices=0;

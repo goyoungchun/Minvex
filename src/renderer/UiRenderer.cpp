@@ -24,7 +24,15 @@ UiFrameDebugInfo UiRenderer::Composite(const UiCanvas& canvas,sg_view scene,int 
         const auto rasterStart = Clock::now();
         auto raster=[&] {
             ProfileScope profileRaster(FramePhase::UiRaster);
-            return canvas.RasterizeRegion(width,height,scale,compatible ? std::optional{revision_}:std::nullopt);
+            auto regions=canvas.RasterizeRegions(width,height,scale,compatible ? std::optional{revision_}:std::nullopt);
+            if (!regions||regions.Value().size()<=1) {return regions;}
+            std::size_t bytes=0;
+            for (const auto& region:regions.Value()) {
+                bytes+=static_cast<std::size_t>(sg_query_row_pitch(SG_PIXELFORMAT_RGBA8,region.Width,256))*region.Height;
+            }
+            const auto capacity=static_cast<std::size_t>(sg_query_row_pitch(SG_PIXELFORMAT_RGBA8,width,256))*height;
+            if (bytes>capacity) {return canvas.RasterizeRegions(width,height,scale,std::nullopt);}
+            return regions;
         }();
         if (!raster) {throw UiRasterError(raster.Error());}
         const auto uploadStart = Clock::now();
@@ -42,17 +50,34 @@ UiFrameDebugInfo UiRenderer::Composite(const UiCanvas& canvas,sg_view scene,int 
             }catch (...) {sg_destroy_view(overlayView);sg_destroy_view(outputView);sg_destroy_view(attachment);sg_destroy_image(overlay);sg_destroy_image(output);sg_destroy_buffer(upload);throw;}
             ClearImages();output_=output;overlay_=overlay;attachment_=attachment;outputView_=outputView;overlayView_=overlayView;upload_=upload;width_=width;height_=height;rowPitch_=rowPitch;
         }
-        const auto& region=raster.Value();
-        if (!region.Pixels.empty()) {
-            const int rowBytes=region.Width*4;
-            const int pitch=sg_query_row_pitch(SG_PIXELFORMAT_RGBA8,region.Width,256);
-            const auto bytes=static_cast<std::size_t>(pitch)*region.Height;
-            const void* source=region.Pixels.data();
-            if (pitch!=rowBytes) {
+        const auto& regions=raster.Value();
+        if (!regions.empty()) {
+            std::vector<sg_copy_buffer_to_image_desc> copies;
+            copies.reserve(regions.size());
+            std::size_t bytes=0;
+            for (const auto& region:regions) {
+                auto& copy=copies.emplace_back();
+                copy.src.buffer=upload_;
+                copy.src.offset=bytes;
+                copy.src.bytes_per_row=sg_query_row_pitch(SG_PIXELFORMAT_RGBA8,region.Width,256);
+                copy.src.bytes_per_slice=copy.src.bytes_per_row*region.Height;
+                copy.dst.image=overlay_;
+                copy.dst.x=region.X;
+                copy.dst.y=region.Y;
+                copy.size={region.Width,region.Height,1};
+                bytes+=copy.src.bytes_per_slice;
+            }
+            const void* source=regions.front().Pixels.data();
+            if (copies.size()!=1||copies.front().src.bytes_per_row!=regions.front().Width*4) {
                 padded_.resize(bytes);
-                for (int y=0;y<region.Height;++y) {
-                    std::memcpy(padded_.data()+static_cast<std::size_t>(y)*pitch,
-                                region.Pixels.data()+static_cast<std::size_t>(y)*rowBytes,rowBytes);
+                for (std::size_t i=0;i<copies.size();++i) {
+                    const auto& copy=copies[i];
+                    const auto& region=regions[i];
+                    const auto rowBytes=static_cast<std::size_t>(region.Width)*4;
+                    for (int y=0;y<region.Height;++y) {
+                        std::memcpy(padded_.data()+copy.src.offset+static_cast<std::size_t>(y)*copy.src.bytes_per_row,
+                                    region.Pixels.data()+static_cast<std::size_t>(y)*rowBytes,rowBytes);
+                    }
                 }
                 source=padded_.data();
             }
@@ -60,15 +85,7 @@ UiFrameDebugInfo UiRenderer::Composite(const UiCanvas& canvas,sg_view scene,int 
             write.src.data={source,bytes};
             write.dst.buffer=upload_;
             sg_write_buffer_transient(write);
-            sg_copy_buffer_to_image_desc copy{};
-            copy.src.buffer=upload_;
-            copy.src.bytes_per_row=pitch;
-            copy.src.bytes_per_slice=pitch*region.Height;
-            copy.dst.image=overlay_;
-            copy.dst.x=region.X;
-            copy.dst.y=region.Y;
-            copy.size={region.Width,region.Height,1};
-            sg_copy_buffer_to_image(copy);
+            for (const auto& copy:copies) {sg_copy_buffer_to_image(copy);}
             diagnostics.BitmapUpdated = true;
             diagnostics.UploadedBytes = bytes;
             diagnostics.UploadCpuMs = Milliseconds(Clock::now() - uploadStart).count();

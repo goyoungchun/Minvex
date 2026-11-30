@@ -6,6 +6,7 @@
 #include "HostBridge.h"
 #include "platform/GraphicsSession.h"
 #include "platform/GpuResourceError.h"
+#include "platform/GpuPoolTracking.h"
 #include "renderer/RenderSurface.h"
 #include <cstdio>
 #include <cstdlib>
@@ -120,6 +121,7 @@ Result<void> EmbeddedRenderer::Initialize(const HostGraphicsContext& context,con
         p.Bridge=std::make_unique<detail::HostBridge>(context);auto hostState=p.Bridge->Enter();
         sg_desc d{};d.environment=p.Bridge->Environment();d.logger.func=Impl::Log;d.logger.user_data=&p;
         d.metal.use_command_buffer_with_retained_references=true;sg_setup(d);
+        detail::StartGpuPoolTracking();
         if (!sg_isvalid()) {throw std::runtime_error("Cannot initialize Embedded graphics on the Host device.");}
         p.Surface=std::make_unique<detail::RenderSurface>();Scene empty;
         auto applied=p.Surface->ApplyQuality(options.Quality,empty,0,0);

@@ -11,12 +11,13 @@ struct ParticleHit {
 
 class ParticleColliders {
 public:
-    void Prepare(const Scene& scene, unsigned mask);
-    std::optional<ParticleHit> Trace(Vec3 start, Vec3 end, ParticleColliderSource source) const noexcept;
+    void Prepare(const Scene& scene, const std::array<std::uint32_t, 2>& groups, ParticleUpdateStatistics* stats);
+    std::optional<ParticleHit> Trace(Vec3 start, Vec3 end, ParticleColliderSource source,
+                                    std::uint32_t groups, ParticleUpdateStatistics* stats) const noexcept;
 
 private:
-    struct Triangle { Vec3 A, B, C; Bounds Box; unsigned Mask; };
-    struct Node { Bounds Box; std::size_t First, Count, Right; unsigned Mask; };
+    struct Triangle { Vec3 A, B, C; Bounds Box; unsigned Category; std::uint32_t Groups; };
+    struct Node { Bounds Box; std::size_t First, Count, Right; std::array<std::uint32_t, 2> Groups; };
     std::size_t Build(std::size_t first, std::size_t last);
     std::vector<Triangle> triangles_;
     std::vector<Node> nodes_;

@@ -1,6 +1,7 @@
 #include "EditorUI.h"
 #include "RuntimePlatform.h"
 #include "core/Utf8Path.h"
+#include "platform/GpuPoolTracking.h"
 
 #include <sokol_gfx.h>
 #include <sokol_glue.h>
@@ -25,7 +26,7 @@
 namespace {
 struct Application {
     std::unique_ptr<lv::editor::EditorUI> UI;
-    std::filesystem::path Initial, Directory = std::filesystem::current_path();
+    std::filesystem::path Initial, InitialUi, Directory = std::filesystem::current_path();
     std::filesystem::path Preferences = std::filesystem::current_path()/".minvex-editor.json";
     bool DirectoryExplicit = false;
     std::uint64_t Frames = 0, Limit = 0;
@@ -155,6 +156,7 @@ void Init(void* user) noexcept {
     try {
         sg_desc desc{}; desc.environment = sglue_environment(); desc.logger.func = Log; desc.logger.user_data = &app;
         sg_setup(desc); Require(sg_isvalid(),"Cannot initialize Editor graphics.");
+        lv::detail::StartGpuPoolTracking();
         simgui_desc_t gui{}; gui.logger.func = Log; gui.logger.user_data = &app;
         simgui_setup(gui); app.Gui = true;
         auto& io = ImGui::GetIO(); io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
@@ -182,8 +184,15 @@ void Init(void* user) noexcept {
         if (app.Smoke) {CheckEditorFileWorkflows();}
         if (app.DirectoryExplicit) {app.UI->SetDirectory(app.Directory);}
         if (!app.Initial.empty()) {
-            if (app.Initial.extension() == ".json") { app.UI->RequestOpen(app.Initial); }
+            if (app.Initial.extension() == ".json") {
+                app.UI->RequestOpen(app.Initial);
+                Require(app.UI->Document.Path()==std::filesystem::absolute(app.Initial).lexically_normal(),"Cannot open startup scene.");
+            }
             else { app.UI->RequestQuickOpen(app.Initial); }
+        }
+        if (!app.InitialUi.empty()) {
+            app.UI->RequestLoadUi(app.InitialUi);
+            Require(app.UI->UiDocumentPath()==app.InitialUi,"Cannot open startup UI document.");
         }
         if (app.Smoke) {
             auto& doc = app.UI->Document;
@@ -520,13 +529,14 @@ int Run(const std::vector<std::string>& args) {
             else if (args[i] == "--telemetry-smoke-test") {app.Smoke=app.AnimationSmoke=app.TelemetrySmoke=true;app.Limit=10;}
             else if (args[i] == "--integration-smoke-test") {app.Smoke=app.AnimationSmoke=app.QualitySmoke=app.TelemetrySmoke=true;app.Limit=10;}
             else if (args[i] == "--quality" && i+1 < args.size()) {auto profile=lv::LoadQuality(lv::detail::PathFromUtf8(args[++i]));Require(profile);app.InitialQuality=std::move(profile).Value();}
+            else if (args[i] == "--ui" && i+1 < args.size()) {app.InitialUi=lv::detail::PathFromUtf8(args[++i]);}
             else if (args[i] == "--frames" && i+1 < args.size()) {
                 const auto& value = args[++i]; auto [end,error] = std::from_chars(value.data(),value.data()+value.size(),app.Limit);
                 Require(error == std::errc{} && end == value.data()+value.size() && app.Limit > 0,"--frames requires a positive integer.");
             } else if (args[i] == "--assets" && i+1 < args.size()) { app.Directory = std::filesystem::absolute(lv::detail::PathFromUtf8(args[++i]));app.DirectoryExplicit=true; }
             else if (args[i] == "--preferences" && i+1 < args.size()) {app.Preferences=std::filesystem::absolute(lv::detail::PathFromUtf8(args[++i]));}
             else if (!args[i].starts_with("--") && app.Initial.empty()) { app.Initial = lv::detail::PathFromUtf8(args[i]); }
-            else { throw std::invalid_argument("Usage: minvex_editor [model.glb | scene.mvxscene.json] [--assets directory] [--preferences file.json] [--frames N] [--smoke-test]"); }
+            else { throw std::invalid_argument("Usage: minvex_editor [model.glb | scene.mvxscene.json] [--ui screen.mvxui.json] [--assets directory] [--preferences file.json] [--frames N] [--smoke-test]"); }
         }
         if (app.Smoke) {app.Limit=std::max<std::uint64_t>(19,app.Limit);}
         Require(lv::detail::StandaloneMainThread() && lv::detail::StandaloneApplicationAvailable(),"Editor requires a standalone main-thread application.");

@@ -42,7 +42,9 @@ void Correctness() {
     h.Clear();h.Scene.AddModel(Model(grid,lods));lv::DebugOptions debug;debug.View=lv::DebugView::Wireframe;h.Renderer.SetDebugOptions(debug).Value();h.Render();const auto withLods=h.Pixels();
     h.Clear();h.Scene.AddModel(Model(grid));h.Render();
     Check(withLods==h.Pixels(),"wireframe uses uploaded vertex remap with coarsest-first LOD vertex order");
-    h.Renderer.SetDebugOptions({}).Value();h.Clear();const auto cube=Model(lv::MakeCube());h.Scene.AddModel(cube);lv::Transform transform;transform.Position={1,0,0};const auto moving=h.Scene.AddModel(cube,transform);
+    debug.View=lv::DebugView::Lit;debug.InspectInstancing=true;h.Renderer.SetDebugOptions(debug).Value();
+    h.Clear();const auto cube=Model(lv::MakeCube());const auto stationary=h.Scene.AddModel(cube);
+    lv::Transform transform;transform.Position={1,0,0};const auto moving=h.Scene.AddModel(cube,transform);
     h.Render();const auto first=h.Resource("Static instance transforms");const auto initial=h.Pixels();h.Render();
     Check(h.Resource("Static instance transforms").Id==first.Id&&h.Pixels()==initial,"unchanged static instance buffer and pixels are reused");
     transform.Position={-1,0,0};h.Scene.SetTransform(moving,transform);h.Render();
@@ -51,6 +53,28 @@ void Correctness() {
     const auto bitmap=h.Resource("UI bitmap").Id,upload=h.Resource("UI upload staging").Id;
     label.Text="Updated";ui.Set(id,label).Value();h.Render();
     Check(h.Resource("UI bitmap").Id==bitmap&&h.Resource("UI upload staging").Id==upload,"UI updates reuse persistent texture and staging buffer");
+    const auto withUi=h.Renderer.GetRenderDebugInfo().Value().GpuPools;
+    for (const auto pool : {withUi.Buffers,withUi.Images,withUi.Samplers,withUi.Shaders,withUi.Pipelines,withUi.Views}) {
+        Check(pool.Used>0&&pool.Used<=pool.Peak&&pool.Peak<=pool.Capacity,"all six GPU pools expose slot counts");
+    }
+    ui.Clear().Value();h.Render();
+    const auto withoutUi=h.Renderer.GetRenderDebugInfo().Value().GpuPools;
+    Check(withoutUi.Views.Used<withUi.Views.Used&&withoutUi.Views.Peak>=withUi.Views.Used&&
+          withoutUi.Samplers.Used<withUi.Samplers.Used&&withoutUi.Samplers.Peak>=withUi.Samplers.Used,
+          "destroyed UI views and samplers release slots while their peak remains recorded");
+    const auto overridden=h.Scene.AddModel(cube);
+    h.Scene.SetMaterial(overridden,0,cube->Materials[0]);
+    lv::Transform reflected;reflected.Scale.X=-1;
+    const auto mirrored=h.Scene.AddModel(cube,reflected);
+    h.Render();
+    const auto diagnostics=h.Renderer.GetRenderDebugInfo().Value().Instancing;
+    const auto count=[&](lv::ObjectId object,lv::InstancingOutcome outcome) {
+        const auto found=std::ranges::find(diagnostics,object,&lv::ObjectInstancingDebugInfo::Object);
+        return found==diagnostics.end() ? 0u:found->Primitives[static_cast<std::size_t>(outcome)];
+    };
+    Check(count(stationary,lv::InstancingOutcome::Batched)==1&&count(moving,lv::InstancingOutcome::Batched)==1&&
+          count(overridden,lv::InstancingOutcome::MaterialOverride)==1&&count(mirrored,lv::InstancingOutcome::NoMatchingInstance)==1,
+          "instancing diagnostics distinguish a shared batch, material override and unmatched winding");
     h.Renderer.Shutdown().Value();
     Harness odd(317,239);lv::UiElement panel;panel.Kind=lv::UiKind::Panel;panel.Layout={0,0,317,239};panel.Normal.Fill.fill({1,0,0,1});odd.Renderer.GetUi().Add(panel).Value();odd.Render();
     const auto oddPixels=odd.Pixels();

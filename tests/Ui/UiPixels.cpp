@@ -34,7 +34,25 @@ int RunUiPixels() {
             const auto current = renderer.GetRenderDebugInfo().Value().Ui;
             Check(current.BitmapUpdated == (reading || tick == 4) && (current.UploadedBytes > 0) == current.BitmapUpdated,
                 "UI diagnostics distinguish 5 Hz sensor updates and an immediate alarm in a 30 Hz update schedule");
+            if (tick == 6) {
+                Check(current.UploadedBytes < partial.UploadedBytes / 4,
+                      "a short sensor reading updates glyph damage inside the decorated widget");
+            }
         }
+        lv::UiElement distant;
+        distant.Layout={420,260,190,50};
+        const auto distantId=renderer.GetUi().Add(distant).Value();
+        renderer.Render(scene,output,frame).Value();
+        renderer.GetUi().SetRuntimeText(id,"14 C").Value();
+        renderer.GetUi().SetRuntimeText(distantId,"27 C").Value();
+        renderer.Render(scene,output,frame).Value();
+        const auto disjoint=read();
+        const auto disjointBytes=renderer.GetRenderDebugInfo().Value().Ui.UploadedBytes;
+        renderer.GetUi().RefreshFonts().Value();
+        renderer.Render(scene,output,frame).Value();
+        Check(disjoint==read()&&disjointBytes>0&&disjointBytes<dirty.UploadedBytes/12,
+              "two distant glyph rectangles upload separately and match a full GPU repaint");
+        renderer.GetUi().Remove(distantId).Value();
         renderer.GetUi().SetRuntimeText(id, std::nullopt).Value();
         renderer.GetUi().Remove(alarmId).Value();
         frame.ForceRedraw = false;

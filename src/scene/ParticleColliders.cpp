@@ -46,28 +46,38 @@ bool Intersects(Bounds box, Vec3 start, Vec3 direction, float last) {
 }
 } // namespace
 
-void ParticleColliders::Prepare(const Scene& scene, unsigned mask) {
-    auto items = scene.CollectRenderItems();
-    std::uint64_t signature = (14695981039346656037ull ^ mask) * 1099511628211ull;
+void ParticleColliders::Prepare(const Scene& scene, const std::array<std::uint32_t, 2>& groups,
+                                ParticleUpdateStatistics* stats) {
+    auto items = scene.CollectRenderItems(&groups);
+    std::uint64_t signature = 14695981039346656037ull;
     const auto mix = [&](std::uint64_t value) { signature = (signature ^ value) * 1099511628211ull; };
+    mix(groups[0]);
+    mix(groups[1]);
     const auto world = [](const RenderItem& item, const ModelPart& part) {
         return item.WorldTransform * (item.Pose && part.Node != NoJoint ? item.Pose->Global.at(part.Node) : part.Transform);
     };
     for (const auto& item : items) {
-        if (!(mask & (item.Model->Terrain ? 1u : 2u))) { continue; }
         mix(item.Object);
+        mix(scene.GetObject(item.Object).ParticleCollisionGroups);
         mix(reinterpret_cast<std::uintptr_t>(item.Model.get()));
         for (const auto& part : item.Model->Parts) {
             if (part.SkinIndex) { continue; }
             for (auto value : world(item, part).Elements) { mix(std::bit_cast<std::uint32_t>(value)); }
         }
     }
-    if (signature_ == signature) { return; }
+    if (stats) {
+        stats->CandidateObjects = items.size();
+        stats->RebuiltColliders = signature_ != signature;
+    }
+    if (signature_ == signature) {
+        if (stats) { stats->CandidateTriangles = triangles_.size(); }
+        return;
+    }
 
     ParticleColliders next;
     for (const auto& item : items) {
-        const unsigned category = item.Model->Terrain ? 1u : 2u;
-        if (!(mask & category)) { continue; }
+        const unsigned category = item.Model->Terrain ? 0u : 1u;
+        const auto objectGroups = scene.GetObject(item.Object).ParticleCollisionGroups;
         next.models_.push_back(item.Model);
         for (const auto& part : item.Model->Parts) {
             if (part.SkinIndex) { continue; }
@@ -85,7 +95,7 @@ void ParticleColliders::Prepare(const Scene& scene, unsigned mask) {
                 for (std::size_t i = 0; i + 2 < mesh.Indices.size(); i += 3) {
                     const auto a = points.at(mesh.Indices[i]), b = points.at(mesh.Indices[i + 1]), c = points.at(mesh.Indices[i + 2]);
                     if (!ValidPoint(a) || !ValidPoint(b) || !ValidPoint(c)) { continue; }
-                    next.triangles_.push_back({a, b, c, {Min(a, Min(b,c)), Max(a, Max(b,c))}, category});
+                    next.triangles_.push_back({a, b, c, {Min(a, Min(b,c)), Max(a, Max(b,c))}, category, objectGroups});
                 }
             }
         }
@@ -93,18 +103,19 @@ void ParticleColliders::Prepare(const Scene& scene, unsigned mask) {
     if (!next.triangles_.empty()) { next.Build(0, next.triangles_.size()); }
     next.signature_ = signature;
     *this = std::move(next);
+    if (stats) { stats->CandidateTriangles = triangles_.size(); }
 }
 
 std::size_t ParticleColliders::Build(std::size_t first, std::size_t last) {
     Bounds bounds = triangles_[first].Box;
-    unsigned mask = 0;
+    std::array<std::uint32_t, 2> groups{};
     for (std::size_t i = first; i < last; ++i) {
         bounds.Min = Min(bounds.Min, triangles_[i].Box.Min);
         bounds.Max = Max(bounds.Max, triangles_[i].Box.Max);
-        mask |= triangles_[i].Mask;
+        groups[triangles_[i].Category] |= triangles_[i].Groups;
     }
     const auto index = nodes_.size();
-    nodes_.push_back({bounds, first, last - first, 0, mask});
+    nodes_.push_back({bounds, first, last - first, 0, groups});
     if (last - first <= 8) { return index; }
     const auto extent = ParticleSubtract(bounds.Max, bounds.Min);
     const unsigned axis = extent.X >= extent.Y && extent.X >= extent.Z ? 0 : extent.Y >= extent.Z ? 1 : 2;
@@ -120,7 +131,9 @@ std::size_t ParticleColliders::Build(std::size_t first, std::size_t last) {
     return index;
 }
 
-std::optional<ParticleHit> ParticleColliders::Trace(Vec3 start, Vec3 end, ParticleColliderSource source) const noexcept {
+std::optional<ParticleHit> ParticleColliders::Trace(Vec3 start, Vec3 end, ParticleColliderSource source,
+                                                   std::uint32_t groups, ParticleUpdateStatistics* stats) const noexcept {
+    if (stats) { ++stats->SegmentQueries; }
     if (nodes_.empty() || !ValidPoint(start) || !ValidPoint(end)) { return {}; }
     const auto direction = ParticleSubtract(end, start);
     const auto mask = ParticleColliderMask(source);
@@ -128,11 +141,13 @@ std::optional<ParticleHit> ParticleColliders::Trace(Vec3 start, Vec3 end, Partic
     std::optional<ParticleHit> hit;
     const auto visit = [&](auto&& self, std::size_t index) -> void {
         const auto& node = nodes_[index];
-        if (!(node.Mask & mask) || !Intersects(node.Box, start, direction, closest)) { return; }
+        const bool matches = ((mask & 1u) && (groups & node.Groups[0])) || ((mask & 2u) && (groups & node.Groups[1]));
+        if (!matches || !Intersects(node.Box, start, direction, closest)) { return; }
         if (!node.Count) { self(self, index + 1); self(self, node.Right); return; }
         for (std::size_t i = node.First; i < node.First + node.Count; ++i) {
             const auto& tri = triangles_[i];
-            if (!(tri.Mask & mask)) { continue; }
+            if (!(mask & (1u << tri.Category)) || !(tri.Groups & groups)) { continue; }
+            if (stats) { ++stats->TriangleTests; }
             const auto ab = ParticleSubtract(tri.B, tri.A), ac = ParticleSubtract(tri.C, tri.A);
             const auto p = Cross(direction, ac);
             const auto determinant = ParticleDot(ab, p);

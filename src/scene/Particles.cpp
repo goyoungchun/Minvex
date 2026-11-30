@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -19,6 +20,16 @@ namespace lv {
 namespace {
 constexpr float MaxRate = 100000, MaxLifetime = 3600, MaxModuleValue = 1000000;
 std::atomic<std::uint64_t> nextRevision{1};
+
+struct ParticleTimer {
+    using Clock = std::chrono::steady_clock;
+    double* Target;
+    Clock::time_point Start;
+    explicit ParticleTimer(double* target) : Target(target), Start(target ? Clock::now() : Clock::time_point{}) {}
+    ~ParticleTimer() {
+        if (Target) { *Target += std::chrono::duration<double, std::milli>(Clock::now() - Start).count(); }
+    }
+};
 
 bool Finite(Vec3 v) { return std::isfinite(v.X) && std::isfinite(v.Y) && std::isfinite(v.Z); }
 
@@ -330,6 +341,7 @@ struct EmitterContext {
     std::vector<EmitterState>& States;
     const ParticleColliders* Colliders;
     ParticleEventBatch* Published;
+    ParticleUpdateStatistics* Statistics;
     ObjectId Object;
     std::uint8_t Index;
     double EndTime, Delta;
@@ -392,6 +404,7 @@ bool EmitterContext::Observed() const {
 }
 
 void EmitterContext::Notify(ParticleEventKind kind, const Particle& particle, double age, Vec3 position) const {
+    const ParticleTimer timer(Statistics ? &Statistics->EventCpuMs : nullptr);
     const auto& emitter = Effect.Emitters()[Index];
     if (emitter.Space == ParticleSpace::Local) { position = World.TransformPoint(position); }
     if (!Finite(position)) { return; }
@@ -422,7 +435,7 @@ void EmitterContext::Collide(Particle& p, double age, double previousAge) const 
         }
         return;
     }
-    if (!Colliders) { return; }
+    if (!Colliders || !emitter.Collision.TargetGroups) { return; }
     const auto endAge = static_cast<float>(std::min<double>(p.Death, age));
     auto startAge = static_cast<float>(std::max<double>(p.MotionAge, previousAge));
     if (endAge <= startAge) { return; }
@@ -436,7 +449,11 @@ void EmitterContext::Collide(Particle& p, double age, double previousAge) const 
     for (int i = 1; i <= segments; ++i) {
         const auto next = std::lerp(first, endAge, static_cast<float>(i) / static_cast<float>(segments));
         const auto a = point(startAge), b = point(next);
-        if (const auto hit = Colliders->Trace(a, b, emitter.Collision.Source)) {
+        const auto hit = [&] {
+            const ParticleTimer timer(Statistics ? &Statistics->CollisionQueryCpuMs : nullptr);
+            return Colliders->Trace(a, b, emitter.Collision.Source, emitter.Collision.TargetGroups, Statistics);
+        }();
+        if (hit) {
             const auto at = std::lerp(startAge, next, hit->Fraction);
             const auto worldPoint = ParticleAdd(a, ParticleScale(ParticleSubtract(b,a),hit->Fraction));
             const auto simulationPoint = local ? Inverse.TransformPoint(worldPoint) : worldPoint;
@@ -566,6 +583,7 @@ void EmitterState::Advance(const EmitterContext& context, bool emitting) {
                        Sample(initial.Rotation, random), Sample(initial.AngularVelocity, random), sequence};
             if (emitter.Collision.Source == ParticleColliderSource::Plane && emitter.Collision.Mode != ParticleCollision::Off &&
                 (observe || emitter.Collision.Mode == ParticleCollision::Kill) && Finite(position) && Finite(velocity)) {
+                const ParticleTimer timer(context.Statistics ? &context.Statistics->CollisionQueryCpuMs : nullptr);
                 const auto hit = TimeToPlane(static_cast<double>(position.Y) - emitter.Collision.Height,
                     velocity.Y, emitter.Acceleration.Y, emitter.Drag, lifetime);
                 p.ContactAge = static_cast<float>(hit);
@@ -609,7 +627,7 @@ struct ParticleInstance {
     std::uint32_t Seed;
     Mat4 SpawnWorld;
     Mat4 SpawnInverse;
-    unsigned ColliderMask = 0;
+    std::array<std::uint32_t, 2> ColliderGroups{};
     bool PublishesEvents = false, HasRoutes = false, NeedsInverse = false, NeedsEventTransform = false;
     double PlaybackTime = 0;
     bool Emitting = true, Prepared = false;
@@ -620,8 +638,11 @@ struct ParticleInstance {
         for (const auto& emitter : Effect->Emitters()) {
             Capacity += emitter.Capacity;
             if (!emitter.Enabled) { continue; }
-            const auto mask = emitter.Collision.Mode == ParticleCollision::Off ? 0 : ParticleColliderMask(emitter.Collision.Source);
-            ColliderMask |= mask;
+            const auto mask = emitter.Collision.Mode == ParticleCollision::Off || !emitter.Collision.TargetGroups
+                ? 0 : ParticleColliderMask(emitter.Collision.Source);
+            for (unsigned category = 0; category < ColliderGroups.size(); ++category) {
+                if (mask & (1u << category)) { ColliderGroups[category] |= emitter.Collision.TargetGroups; }
+            }
             PublishesEvents |= emitter.EmitEvents;
             HasRoutes |= !emitter.EventRoutes.empty();
             const auto local = emitter.Space == ParticleSpace::Local;
@@ -665,12 +686,13 @@ struct ParticleInstance {
         if (NeedsInverse) { SpawnInverse = SpawnWorld.InverseAffine(); }
     }
 
-    void Advance(ObjectId id, double delta, const ParticleColliders* colliders, ParticleEventBatch* events) {
+    void Advance(ObjectId id, double delta, const ParticleColliders* colliders, ParticleEventBatch* events,
+                 ParticleUpdateStatistics* stats = nullptr) {
         PlaybackTime += delta;
         Live = 0;
         for (const auto i : Effect->EmitterOrder()) {
             auto& state = States[i];
-            state.Advance({*Effect, States, colliders, events, id, i, PlaybackTime, delta, SpawnWorld, SpawnInverse,
+            state.Advance({*Effect, States, colliders, events, stats, id, i, PlaybackTime, delta, SpawnWorld, SpawnInverse,
                            Mix(Seed + i)}, Emitting && state.EmissionEnabled);
             Live += state.Live.size();
         }
@@ -799,9 +821,10 @@ void Scene::SeekParticles(ObjectId id, double seconds) {
     auto& instance = RequireInstance(particles_.get(), id);
     instance.Reserve();
     instance.PrepareTransform(*this, id, seconds, true);
-    if (instance.ColliderMask) { particles_->Colliders.Prepare(*this, instance.ColliderMask); }
+    const bool collides = instance.ColliderGroups[0] || instance.ColliderGroups[1];
+    if (collides) { particles_->Colliders.Prepare(*this, instance.ColliderGroups, nullptr); }
     RestartParticles(id);
-    instance.Advance(id, seconds, instance.ColliderMask ? &particles_->Colliders : nullptr, nullptr);
+    instance.Advance(id, seconds, collides ? &particles_->Colliders : nullptr, nullptr);
     if (instance.Live) { instance.Revision = nextRevision.fetch_add(1, std::memory_order_relaxed); }
     particles_->Live += instance.Live;
 }
@@ -828,40 +851,76 @@ void Scene::SetParticleEventRoutesEnabled(ObjectId id, std::size_t source, Parti
     else { routes |= mask; }
 }
 
+void Scene::SetParticleCollisionGroups(ObjectId id, std::uint32_t groups) {
+    (void)GetObject(id);
+    objects_.at(id).ParticleCollisionGroups = groups;
+}
+
+void Scene::EnableParticleUpdateStatistics(bool enabled) noexcept {
+    measureParticleUpdates_ = enabled;
+    if (!enabled) { particleUpdateStatistics_.reset(); }
+}
+
+std::optional<ParticleUpdateStatistics> Scene::GetParticleUpdateStatistics() const noexcept {
+    return particleUpdateStatistics_;
+}
+
 void Scene::UpdateParticles(double delta) {
     if (!InRange(delta, 0, MaxParticleStepSeconds)) {
         throw std::invalid_argument("Particle delta must be finite and in [0,86400] seconds.");
     }
-    if (!particles_) { return; }
+    if (!particles_) {
+        if (measureParticleUpdates_) { particleUpdateStatistics_ = ParticleUpdateStatistics{}; }
+        return;
+    }
+    ParticleUpdateStatistics statistics;
+    auto* stats = measureParticleUpdates_ ? &statistics : nullptr;
+    const auto start = stats ? ParticleTimer::Clock::now() : ParticleTimer::Clock::time_point{};
     auto& system = *particles_;
-    unsigned colliders = 0;
+    std::array<std::uint32_t, 2> groups{};
     bool publish = false;
     for (auto& [id, instance] : system.Instances) {
         instance.Reserve();
         instance.PrepareTransform(*this, id, delta, false);
-        colliders |= instance.ColliderMask;
+        for (unsigned category = 0; category < groups.size(); ++category) {
+            groups[category] |= instance.ColliderGroups[category];
+        }
         publish |= instance.PublishesEvents;
     }
-    if (colliders) { system.Colliders.Prepare(*this, colliders); }
-    else { system.Colliders = {}; }
-    if (publish) { system.Events.Events.reserve(MaxParticleEvents); }
+    const bool colliders = groups[0] || groups[1];
+    {
+        const ParticleTimer timer(stats ? &stats->ColliderPreparationCpuMs : nullptr);
+        if (colliders) { system.Colliders.Prepare(*this, groups, stats); }
+        else { system.Colliders = {}; }
+    }
+    if (publish) {
+        const ParticleTimer timer(stats ? &stats->EventCpuMs : nullptr);
+        system.Events.Events.reserve(MaxParticleEvents);
+    }
     std::size_t total = 0;
     std::uint64_t revision = 0;
     const auto firstEvent = system.Events.Events.size();
     for (auto& [id, instance] : system.Instances) {
         const auto previous = instance.Live;
-        instance.Advance(id, delta, colliders ? &system.Colliders : nullptr, publish ? &system.Events : nullptr);
+        instance.Advance(id, delta, colliders ? &system.Colliders : nullptr, publish ? &system.Events : nullptr, stats);
         if (instance.Live && (delta > 0 || instance.Live != previous)) {
             if (!revision) { revision = nextRevision.fetch_add(1, std::memory_order_relaxed); }
             instance.Revision = revision;
         }
         total += instance.Live;
     }
-    std::stable_sort(system.Events.Events.begin() + static_cast<std::ptrdiff_t>(firstEvent), system.Events.Events.end(),
-        [](const SceneParticleEvent& a, const SceneParticleEvent& b) {
-            return std::tie(a.Object,a.Time) < std::tie(b.Object,b.Time);
-        });
+    if (firstEvent < system.Events.Events.size()) {
+        const ParticleTimer timer(stats ? &stats->EventCpuMs : nullptr);
+        std::stable_sort(system.Events.Events.begin() + static_cast<std::ptrdiff_t>(firstEvent), system.Events.Events.end(),
+            [](const SceneParticleEvent& a, const SceneParticleEvent& b) {
+                return std::tie(a.Object,a.Time) < std::tie(b.Object,b.Time);
+            });
+    }
     system.Live = total;
+    if (stats) {
+        stats->TotalCpuMs = std::chrono::duration<double, std::milli>(ParticleTimer::Clock::now() - start).count();
+        particleUpdateStatistics_ = statistics;
+    }
 }
 
 ParticleEventBatch Scene::PollParticleEvents() {

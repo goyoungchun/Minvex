@@ -104,7 +104,8 @@ class LayoutEngine {
         }
         slots.insert(slots.end(),absolute.begin(),absolute.end());float extentW=iw,extentH=ih;for (const auto& s:slots) {if (!items_[s.Index].Visible) {continue;}extentW=std::max(extentW,s.X+s.W);extentH=std::max(extentH,s.Y+s.H);}r.Box.ContentWidth=extentW;r.Box.ContentHeight=extentH;
         if (c.Overflow==UiOverflow::Scroll) {if (const auto it=scroll_.find(e.Id);it!=scroll_.end()) {r.Box.ScrollX=std::clamp(it->second[0],0.0f,extentW-iw);r.Box.ScrollY=std::clamp(it->second[1],0.0f,extentH-ih);}}
-        const auto outIndex=static_cast<int>(result_.size());result_.push_back(r);ApplyRuntimeText(result_.back().Element);
+        const auto outIndex=static_cast<int>(result_.size());result_.push_back(r);
+        if (e.Number) {ApplyRuntimeText(result_.back().Element);}
         std::stable_sort(slots.begin(),slots.end(),[&](const auto& a,const auto& b){const int za=items_[a.Index].Layout.Z,zb=items_[b.Index].Layout.Z;return za==zb ? a.Index<b.Index:za<zb;});
         for (const auto& s:slots) {Place(s.Index,s.W,s.H,c.Padding[0]+s.X-r.Box.ScrollX,c.Padding[1]+s.Y-r.Box.ScrollY,r.Box.Transform,outIndex,r.Box.Visible,r.Box.Enabled,true);}
     }

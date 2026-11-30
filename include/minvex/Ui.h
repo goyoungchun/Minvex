@@ -98,6 +98,7 @@ struct UiElement {
     UiContainer Container;
     std::vector<UiTextRun> Runs; // When nonempty, replaces Text for display.
     std::optional<UiNumberInput> Number; // Required for NumberInput; Text is its empty placeholder.
+    std::string BindingKey; // Optional unique, case-sensitive UTF-8 (up to 128 bytes); persisted.
     bool operator==(const UiElement&) const = default;
 };
 struct UiLayoutBox {
@@ -135,6 +136,7 @@ public:
     // Updates the runtime buffer. nullopt clears it; invalid numbers leave it unchanged.
     Result<void> SetNumberInputValue(UiId id,std::optional<double> value);
     Result<UiElement> Get(UiId id) const; // Independent copy.
+    Result<UiId> FindByBindingKey(std::string_view key) const; // NoUi when absent.
     Result<std::vector<UiElement>> Elements() const;
     Result<void> Remove(UiId id);
     Result<void> Clear();
@@ -167,9 +169,9 @@ private:
         int X=0,Y=0,Width=0,Height=0;
         std::vector<std::uint8_t> Pixels;
     };
-    // The renderer can apply a partial upload when its bitmap matches the CPU
+    // The renderer can apply a partial uploads when its bitmap matches the CPU
     // cache revision. Other consumers get the complete, independent bitmap.
-    Result<RasterRegion> RasterizeRegion(int width,int height,float scale,
+    Result<std::vector<RasterRegion>> RasterizeRegions(int width,int height,float scale,
         std::optional<std::uint64_t> uploadedRevision) const;
     struct Impl;
     std::unique_ptr<Impl> impl_;

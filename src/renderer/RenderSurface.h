@@ -56,6 +56,7 @@ private:
     std::shared_ptr<MeshResourceCache> meshResources_;
     std::unique_ptr<SceneRenderer> renderer_;
     std::vector<ParticleEmitterDebugInfo> lastParticleDiagnostics_;
+    std::vector<ObjectInstancingDebugInfo> lastInstancingDiagnostics_;
     UiFrameDebugInfo lastUiDiagnostics_;
     bool lastPanoramaDrawn_ = false;
     char applyingPoolError_[128]{};

@@ -1,6 +1,6 @@
 # Minvex API
 
-**C++20 Graphics SDK · Version 1.2.1 · Namespace `lv`**
+**C++20 Graphics SDK · Version 1.2.2 · Namespace `lv`**
 
 모듈별 주요 타입과 API를 정리한 사용 안내임. 전체 선언은 연결된 공개 헤더에서 확인할 수 있음.
 
@@ -81,6 +81,7 @@ run.OnFrame = [](lv::Viewer& v, const lv::ViewerFrameInfo&) {
 |---|---|
 | `Add / Set / Get / Elements / Remove / Clear` | 텍스트·버튼·패널·숫자 필드 작성, 독립 복사본 조회. Set은 ID를 유지하고 전체 description을 교체함. Add는 입력의 ID를 무시함. 실패한 검증/로드는 기존 요소를 유지함 |
 | `SetRuntimeText(id, text)` | `Text`/`Button`의 표시 문자열과 `Hug` 측정을 plain text로 덮어씀. 문자열은 복사되며 최대 16,384바이트의 NUL 없는 UTF-8을 허용함. 빈 문자열은 문구를 숨기고 `std::nullopt`는 authored `Text`/`Runs`를 복원함 |
+| `UiElement::BindingKey / FindByBindingKey(key)` | 선택적이며 캔버스 내에서 고유한 대소문자 구분 UTF-8 키. 최대 128바이트이며 NUL은 허용되지 않음. 빈 키는 바인딩 없음. 조회 결과는 현재 `UiId`이며 없는 키는 `NoUi`. 중복 작성·편집·로드는 전체 변경을 거부함 |
 | `UiLayout` | 좌상단 원점 logical pixel. 절대 배치에서 pivot 위치 = 부모 content 크기 × anchor + X/Y. 루트의 부모 영역은 viewport임. Width/Height·Fixed/Fill/Hug·Min/Max·Flex, pivot·회전 radians·ScaleX/Y·형제 Z 지원. 부모의 affine transform을 상속함 |
 | `Parent / UiContainer` | 부모 Panel의 Row·Column·균등 Grid·Absolute, L/T/R/B padding, gap, justify·cross align, Visible/Clip/Scroll overflow. 부모 삭제는 subtree 삭제임. cycle·없는/비 Panel 부모·깊이 초과를 거부함 |
 | `ResolveLayout / SetScroll` | authored 값을 바꾸지 않는 paint 순서의 `UiLayoutBox` 복사본. 최종 크기·local→viewport 2D affine matrix·content extent·실제 scroll·상속된 Visible/Enabled를 제공함. 스크롤은 런타임 상태이며 저장/Undo 대상이 아님 |
@@ -90,7 +91,7 @@ run.OnFrame = [](lv::Viewer& v, const lv::ViewerFrameInfo&) {
 | `Clip / Visible / Enabled / BlocksInput` | clip은 viewport logical rectangle이며 글자·도형·그림자·hit test에 적용함. disabled 버튼은 입력을 차단하지만 활성화하지 않음. BlocksInput=false인 요소는 입력을 통과시킴 |
 | `ProcessInput / PollActivations` | 계층 paint 순서·ancestor clip·동일 affine transform으로 rounded hit-test. 같은 버튼에서 down/release해야 활성화함. Cancel/삭제/상위 비활성화는 capture를 해제함. Tab/Shift+Tab으로 버튼과 숫자 필드에 생성 순서대로 포커스를 이동하고 Enter/Space로 포커스된 버튼을 활성화함. ScrollX/Y는 logical pixel delta(오른쪽/아래 양수)이며 가장 안쪽 scroll ancestor부터 처리함 |
 | `SetFontDirectory / FontDirectory / Fonts / RefreshFonts` | Font 폴더는 기본 CWD/Font이며 create=true로 생성 가능. `Fonts()`는 OS와 폴더의 TTF/OTF/TTC family를 조회하고 `Fonts(false)`는 폴더만 조회함. FontFile은 폴더 상대 경로이며 경로 탈출을 거부함. 파일을 바꾼 뒤 RefreshFonts를 명시적으로 호출함 |
-| `Save / Load` | `Minvex.UI` reader v1~v3, 권장 `.mvxui.json`, atomic 저장. 숫자 필드가 있는 문서는 v3으로 저장하고 그 외에는 v2를 사용함. 계층·배치·rich run·숫자 필드 설정·상대 FontDirectory를 저장함. Load는 전체 검증 후 ID/parent를 재매핑하고 입력을 초기화함. 성공한 Save/Load는 현재 상태를 clean으로 표시함. Load 자체도 Undo 가능함. UI는 별도 파일로 저장함 |
+| `Save / Load` | `Minvex.UI` reader v1~v4, 권장 `.mvxui.json`, atomic 저장. 바인딩 키가 있는 문서는 v4, 숫자 필드가 있는 문서는 v3, 그 외에는 v2로 저장함. 계층·배치·rich run·숫자 필드 설정·상대 FontDirectory를 저장함. Load는 전체 검증 후 ID/parent를 재매핑하고 입력을 초기화함. 성공한 Save/Load는 현재 상태를 clean으로 표시함. Load 자체도 Undo 가능함. UI는 별도 파일로 저장함 |
 | `BeginEdit / CommitEdit / CancelEdit` | 여러 속성/요소 변경을 하나의 Undo로 묶거나 시작 상태로 취소함. 중첩 편집을 지원하지 않으며 활성 편집 중 Save/Load/Undo/Redo/ClearHistory는 InvalidState임. 빈 묶음은 이력을 추가하지 않음 |
 | `Undo / Redo / History / ClearHistory` | UI 전용 content snapshot과 dirty/saved 상태를 복원함. History는 CanUndo/CanRedo/Editing/Dirty와 이력 수를 반환함. no-op·검증 실패는 redo를 지우지 않으며 새 성공 편집은 redo를 지움. ClearHistory는 content·dirty를 유지함 |
 | `Rasterize` | native shaping, top-left origin의 premultiplied sRGB RGBA8 복사본. UI 변경·DPI·resize 때만 viewer bitmap을 갱신하고 Scene 품질 축소 뒤의 full-resolution pass에서 합성함. UI 합성 자원은 telemetry와 render debugger에 포함함 |
@@ -260,7 +261,25 @@ scene.UpdateParticles(1.0 / 60.0); // 수동 시뮬레이션 예
 
 **Play scene particles**, **Restart**, **Step**, **Speed**, **Preview time**은 Viewport 미리보기를 제어합니다. `SeekParticles()`는 시드와 현재 객체 변환을 기준으로 선택 효과의 생성을 다시 평가합니다. 재생·일시정지·시간 이동은 씬의 저장 상태에 영향을 주지 않습니다. **Frame emitter**는 씬 카메라를 편집합니다.
 
-Scene v16 이상은 이벤트·루트, 지형·메시 충돌, 렌더러, GPU 설정, 그래프와 v15의 기본 파티클 정보를 저장합니다. 공유 효과와 메시 모델은 한 번만 기록하며 파일 기반 메시와 PNG는 Scene에 대한 상대 경로를 사용합니다. 프로젝트 이동 시 외부 에셋도 함께 이동합니다. 다시 열면 효과 설정을 복원하고 시뮬레이션은 처음부터 시작합니다. reader는 v1~v17이며, 기본 파티클 효과는 v15부터 저장합니다.
+Scene v16 이상은 이벤트·루트, 지형·메시 충돌, 렌더러, GPU 설정, 그래프와 v15의 기본 파티클 정보를 저장합니다. 공유 효과와 메시 모델은 한 번만 기록하며 파일 기반 메시와 PNG는 Scene에 대한 상대 경로를 사용합니다. 프로젝트 이동 시 외부 에셋도 함께 이동합니다. 다시 열면 효과 설정을 복원하고 시뮬레이션은 처음부터 시작합니다. reader는 v1~v18이며, 기본 파티클 효과는 v15부터 저장합니다.
+
+### 충돌 그룹과 CPU 계측
+
+`Scene::SetParticleCollisionGroups(id, groups)`로 모델 인스턴스에 32비트 그룹 마스크를 지정합니다. 기본 그룹은 1입니다. `ParticlePlaneCollision::TargetGroups` 기본값은 모든 비트가 켜진 값이며, 지형·메시·Scene 충돌에서 소스 종류와 그룹이 모두 일치하는 표시 모델을 검사합니다. 마스크 0은 검사 대상에서 제외합니다. 객체의 그룹은 자식에게 상속되지 않으며 평면 충돌은 독립적인 높이 설정을 따릅니다. 변경한 그룹은 다음 `UpdateParticles`와 `SeekParticles`에 적용됩니다. 파일에 기본값과 다른 그룹을 저장할 때 Scene v18을 사용합니다. [Particles.h](../include/minvex/Particles.h) · [Scene.h](../include/minvex/Scene.h)
+
+```cpp
+constexpr std::uint32_t rainTarget = 1u << 1;
+scene.SetParticleCollisionGroups(terrainId, rainTarget);
+rain.Collision.Source = lv::ParticleColliderSource::Scene;
+rain.Collision.Mode = lv::ParticleCollision::Kill;
+rain.Collision.TargetGroups = rainTarget;
+scene.SetParticleEffect(rainId, lv::MakeParticleEffect({rain}));
+scene.EnableParticleUpdateStatistics(true);
+scene.UpdateParticles(1.0 / 60.0);
+auto stats = scene.GetParticleUpdateStatistics();
+```
+
+계측은 Scene을 갱신하는 스레드에서 켭니다. 마지막 성공한 `UpdateParticles`의 전체 CPU 시간, 충돌 후보 수집·BVH 준비, 충돌 쿼리, 이벤트 게시·라우팅·정렬 시간을 밀리초로 조회합니다. 후보 객체는 소스·그룹·표시 필터를 통과한 모델 인스턴스이며, 후보 삼각형은 BVH에 들어간 강체 삼각형입니다. 세그먼트 쿼리와 실제 삼각형 테스트를 따로 집계합니다. `RebuiltColliders`로 캐시 재사용을 구분합니다. 계측이 꺼졌거나 측정 전이면 조회 결과는 `std::nullopt`입니다. `SeekParticles`와 앱의 이벤트 소비 시간은 별도입니다.
 
 ## 카메라·품질·진단
 
@@ -401,6 +420,8 @@ Standalone·Editor의 기본 창 아이콘은 실행 파일에 포함되며 별�
 
 `GetRenderDebugInfo().Value().Ui`는 마지막 제출 프레임의 UI 합성 여부, 캔버스 리비전, 비트맵 갱신 여부, 래스터화와 업로드 준비·제출의 CPU 밀리초, 행 패딩을 포함한 전송 바이트를 반환합니다. 렌더러의 비트맵과 CPU 캐시의 리비전이 일치하면 변경된 영역만 래스터화하고 전송합니다. `BitmapUpdated`는 실제 픽셀 업로드가 있을 때 참입니다. 캔버스 리비전과 크기·배율이 그대로면 기존 비트맵으로 합성하고 래스터화·전송 비용은 0입니다. On-Demand가 프레임을 생략하면 마지막 제출의 스냅샷을 유지합니다.
 
+고정 크기 또는 Fill 위젯의 `SetRuntimeText`는 배치를 재계산하지 않습니다. 글리프 캐시를 사용할 수 있고 위젯의 배치와 장식이 같으면 이전·새 글리프가 차지한 영역을 다시 합성합니다. 동일 영역에 겹친 위젯과 클리핑도 적용됩니다. Hug 크기, 배율, 해상도 또는 장식이 바뀌면 해당 변경 범위에 맞춰 다시 계산합니다. 캐시 한도는 32 MiB입니다.
+
 ### Standalone Viewer GPU 풀
 
 `ViewerOptions::GpuPools`에서 전체 그래픽 세션의 Buffer, Image, Sampler, Shader, Pipeline, View 슬롯을 Viewer 생성 전에 지정할 수 있습니다. 각 값은 0 또는 1–65535입니다. 0은 네이티브 기본값이며 리소스별 기본 슬롯 수는 순서대로 128, 128, 64, 32, 64, 256입니다. 범위를 벗어난 값에는 `Run()`이 창 생성 전에 `InvalidArgument`를 반환합니다.
@@ -415,6 +436,16 @@ lv::Viewer viewer(options);
 ```
 
 메시 프리미티브는 동일한 셰이더와 렌더 상태의 파이프라인을 공유합니다. 품질 변경 중에는 기존 장면과 후보 장면의 지오메트리·텍스처가 함께 메모리에 올라갈 수 있습니다. 풀 한도에 도달하면 `SetQuality()`는 `InsufficientResource`를 반환하고 기존 품질을 유지합니다. 슬롯 수와 GPU 바이트 사용량은 각각 별도 지표입니다. [Viewer.h](../include/minvex/Viewer.h)
+
+활성 Viewer 또는 Embedded 세션이 소유한 스레드에서 `GetRenderDebugInfo().Value().GpuPools`를 조회하면 여섯 풀의 현재 점유 슬롯, 세션 최대 점유 슬롯, 용량을 확인할 수 있습니다. Editor의 **Render Debugger → GPU pool slots**에는 Editor UI가 같은 세션에서 사용한 슬롯도 포함됩니다. 최대값은 그래픽 세션을 새로 초기화할 때 재설정합니다.
+
+`DebugOptions::InspectInstancing = true`를 적용하면 `RenderDebugInfo::Instancing`에 마지막 제출의 컬러 패스 기준 객체별 프리미티브 수가 결과별로 표시됩니다. `InstancingOutcome`은 배치됨, 재질 오버라이드, 포즈·스킨·Morph, 블렌딩, 절두체 제외, 같은 메시·LOD·와인딩을 가진 다른 배치 후보 없음 등을 구분합니다. Editor에서는 **Inspect instancing**을 켜고 **Object instancing**을 펼칩니다. [Debug.h](../include/minvex/Debug.h)
+
+### Standalone·Embedded·Editor 사이의 장면 교환
+
+`Viewer::OpenScene(path)`는 호출 스레드에서 장면과 외부 에셋을 검증한 뒤 Viewer의 Scene과 에셋 레지스트리를 함께 교체합니다. 성공하면 저장된 카메라를 사용하고 진행 중인 이전 비동기 가져오기·Hot Reload 작업을 취소합니다. Hot Reload가 켜져 있으면 새 장면의 파일 참조를 감시합니다. 객체 ID는 재할당되므로 `FindObjectByUserKey`로 다시 찾습니다. 파일 기반 모델 인스턴스에는 `Viewer::ReimportModel`을 바로 호출할 수 있으며 같은 에셋을 공유하는 인스턴스에 함께 적용됩니다. 실패하면 기존 장면과 에셋을 유지합니다. `Viewer::SaveScene(path)`는 현재 장면과 열었던 에셋 라이브러리를 SceneIO 형식으로 저장합니다.
+
+Standalone은 Viewer가 에셋 레지스트리를 소유합니다. Embedded 앱은 자신의 `AssetRegistry`로 `LoadScene`을 호출하고 반환된 `SceneArchive::World`를 렌더러에 전달합니다. Editor 앱은 `EditorDocument::Open/Save`로 같은 장면의 에셋 라이브러리와 편집 상태를 관리합니다. UI는 별도 `.mvxui.json` 파일이며 `UiCanvas::Load` 후 키를 조회하고 `SetRuntimeText`와 `PollActivations`에 현재 ID를 사용합니다. Editor에서 `--ui`로 문서를 함께 열거나 UI Designer에서 열 수 있습니다. [장면 교환 Quick Start](../examples/QuickStart/SceneHandoff.cpp)
 
 ### 파일 없이 스켈레탈 메시 만들기
 
@@ -497,7 +528,7 @@ Blend1D는 X 오름차순·Y=0인 1~64개 sample을 요구하며 인접 두 Clip
 
 `SetBlendParameter(name, value)`·`SeekBlendTree(phase)`·`BlendTreeDuration()`을 제공함. 파라미터는 유한한 값, phase는 [0,1]임. 파라미터 편집은 phase를 유지하며 Pause·속도·Loop·역재생은 기존 제어를 따름. Stop은 Tree·파라미터를 유지하고 phase=0, ResetPose는 Tree도 해제함. Play는 단일 Clip으로 전환하고 Tree에서 CrossFade하면 현재 base TRS/Morph를 frozen source로 사용함.
 
-Viewer·EditorDocument도 `PlayBlendTree/SetBlendParameter/SeekBlendTree` Result Facade를 제공함. Editor Animation Controls에서 이름·파라미터·Clip·threshold/좌표 편집과 Apply/Play, 현재 weight·2D 삼각분할 보기를 제공하며 편집은 Undo/Redo 대상임. Scene v13는 최대 1024개 공유 Tree 정의와 독립 phase/파라미터/재생 상태를 저장하며 reader는 v1~v17임. Reimport는 실제 Skeleton/Morph layout과 모든 참조 Clip index/name·Scale 호환성을 검사함.
+Viewer·EditorDocument도 `PlayBlendTree/SetBlendParameter/SeekBlendTree` Result Facade를 제공함. Editor Animation Controls에서 이름·파라미터·Clip·threshold/좌표 편집과 Apply/Play, 현재 weight·2D 삼각분할 보기를 제공하며 편집은 Undo/Redo 대상임. Scene v13는 최대 1024개 공유 Tree 정의와 독립 phase/파라미터/재생 상태를 저장하며 reader는 v1~v18임. Reimport는 실제 Skeleton/Morph layout과 모든 참조 Clip index/name·Scale 호환성을 검사함.
 
 잘못된 입력/호환성은 low-level API에서 `std::invalid_argument`임. 반환한 handle은 정의의 수명을 유지하며 `Tree()` 참조는 Player/Scene 편집 후 다시 조회함. immutable 정의의 동시 조회·서로 다른 Player 사용은 가능하고 같은 Player의 동시 수정/평가는 금지임. SDK 1.0.0 소비자는 함께 재빌드해야 하며 Pose v1·ImportVersion 6은 유지함.
 
@@ -520,7 +551,7 @@ Player는 TRS Additive 레이어 1개를 보유함. `SetAdditiveAnimation(clip, 
 
 `Additive()`의 상태는 Clip·Time·Speed·Loop·Weight·State·Reference·JointMask임. 레이어 속도는 Player 속도와 곱해지고 playhead/loop는 base와 독립임. `RestoreAdditiveAnimation(state)`로 전체 설정을 검증·교체하며 `SetAdditiveWeight/SetAdditiveMask/SeekAdditive()`로 개별 편집함. Seek는 duration까지 clamp함. Pause/Resume은 base와 레이어를 함께 제어하고 Stop은 두 시간을 0으로 되돌리며 설정은 유지함. Play/PlayBlendTree/CrossFade는 레이어를 유지하고 ResetPose는 해제함. `ClearAdditiveAnimation()`은 base를 유지하며 레이어만 제거함.
 
-Viewer·EditorDocument에도 같은 제어의 Result Facade를 제공함. Editor는 Clip·Skeleton/현재 base/Clip sample 기준 선택, weight·시간·속도·loop, Joint/Subtree mask, Base/Delta/Final 비교를 제공함. 편집은 Undo/Redo 대상이며 Scene v13는 레이어 reference·mask·재생 상태를 저장하고 reader는 v1~v17임. Reimport는 Skeleton·레이어 Clip index/name·시간과 reference/Scale 호환성을 검사함. Pose v1은 최종 TRS snapshot만 저장함.
+Viewer·EditorDocument에도 같은 제어의 Result Facade를 제공함. Editor는 Clip·Skeleton/현재 base/Clip sample 기준 선택, weight·시간·속도·loop, Joint/Subtree mask, Base/Delta/Final 비교를 제공함. 편집은 Undo/Redo 대상이며 Scene v13는 레이어 reference·mask·재생 상태를 저장하고 reader는 v1~v18임. Reimport는 Skeleton·레이어 Clip index/name·시간과 reference/Scale 호환성을 검사함. Pose v1은 최종 TRS snapshot만 저장함.
 
 공유 Model/Clip은 수정하지 않으며 레이어·기준 Pose·mask는 Player별로 소유함. 상태 참조는 Player/Scene 편집 후 다시 조회하고 같은 Player의 동시 수정/평가는 금지임. weight 0 또는 전체 mask 0인 레이어의 시간 변화는 정적인 base의 On-Demand 이미지를 무효화하지 않음. SDK 1.0.0 소비자는 함께 재빌드해야 하며 ImportVersion 6은 유지함.
 
@@ -547,7 +578,7 @@ Player 큐는 최대 1024개임. 초과 시 `AnimationEventOverflow`를 던지�
 
 track당 최대 1024개, overlay 최대 256 track, 기본 track별·인스턴스 전체 overlay별 이름/페이로드 합계는 각각 1 MiB임. 이름은 1~256 bytes, payload는 최대 4096 bytes의 NUL 없는 UTF-8이며 시간은 유한한 [0,duration] 오름차순임. 잘못된 데이터는 `std::invalid_argument`임. Player/Scene의 동시 수정·평가는 금지이고 Viewer는 생성한 owner thread에서 사용함. callback은 명시적 Dispatch를 호출한 스레드에서 실행하며 전달된 참조는 해당 호출 동안만 유효함.
 
-Editor는 Timeline marker, 추가·삭제·시간·이름·payload 편집, 수집 Seek 선택과 발생 로그를 제공함. marker 편집은 Undo/Redo 대상이며 큐 배출·로그는 문서를 dirty로 만들지 않음. Scene v13는 overlay와 Clip identity를 저장하고 reader는 v1~v17임. 발생 큐·callback·로그는 저장하지 않으며 Undo/Redo는 과거 큐를 재발송하지 않음. Reimport는 overlay Clip identity/duration을 검사함. SDK 1.0.0 소비자는 함께 재빌드해야 하며 Pose v1·ImportVersion 6은 유지함.
+Editor는 Timeline marker, 추가·삭제·시간·이름·payload 편집, 수집 Seek 선택과 발생 로그를 제공함. marker 편집은 Undo/Redo 대상이며 큐 배출·로그는 문서를 dirty로 만들지 않음. Scene v13는 overlay와 Clip identity를 저장하고 reader는 v1~v18임. 발생 큐·callback·로그는 저장하지 않으며 Undo/Redo는 과거 큐를 재발송하지 않음. Reimport는 overlay Clip identity/duration을 검사함. SDK 1.0.0 소비자는 함께 재빌드해야 하며 Pose v1·ImportVersion 6은 유지함.
 
 ### Shared Skeleton / Leader Pose / Socket (SDK 1.0)
 
@@ -605,7 +636,7 @@ Follower는 자체 애니메이션 Player의 TRS·Morph 재생과 이벤트 수�
 
 잘못된 입력·누락된 소켓/본·호환성·순환·singular TRS는 `std::invalid_argument`임. world-preserving detach 또는 SetWorldTransform 결과에 shear가 있으면 TRS로 저장할 수 없어 변경 전에 거부함. `EditorDocument`는 공유 Skeleton·Leader·소켓·부착 API를 같은 인수로 제공하고 Result 오류 및 Undo/Redo를 적용함. 전체 Pose 저장은 Follower의 표시되는 최종 local TRS를 저장하며 local shear는 거부함. overrides-only 저장은 dormant 독립 Player의 override임. Viewer는 owner thread에서 `GetScene()`을 통해 사용함.
 
-Scene writer는 기본 v13, 지형 v14, 기본 파티클 v15, 고급 파티클 v16, 사용자 키·메타데이터·알파 블렌딩 override v17을 사용함. reader는 v1~v17임. 최대 1024개의 공유 Skeleton 정의와 본·기준 자세·공유 소켓을 저장하고 인스턴스 소켓 override, Leader·Transform 부모·부착 소켓을 복원함. 런타임 ObjectId는 새로 할당하고 모순된 참조·순환·256단계 초과 계층은 거부함. 16 MiB JSON·65536 객체·4096 모델 제한과 Pose v1·ImportVersion 6을 유지함. v17을 사용한 파일을 열려면 v17 reader가 필요함. 정적 SDK의 헤더와 라이브러리를 함께 교체하고 소비자를 재빌드함.
+Scene writer는 기본 v13, 지형 v14, 기본 파티클 v15, 고급 파티클 v16, 사용자 키·메타데이터·알파 블렌딩 override v17, 파티클 충돌 그룹 v18을 사용함. reader는 v1~v18임. 최대 1024개의 공유 Skeleton 정의와 본·기준 자세·공유 소켓을 저장하고 인스턴스 소켓 override, Leader·Transform 부모·부착 소켓을 복원함. 런타임 ObjectId는 새로 할당하고 모순된 참조·순환·256단계 초과 계층은 거부함. 16 MiB JSON·65536 객체·4096 모델 제한과 Pose v1·ImportVersion 6을 유지함. v17을 사용한 파일을 열려면 v17 reader가 필요함. 정적 SDK의 헤더와 라이브러리를 함께 교체하고 소비자를 재빌드함.
 
 ### Scene 사용자 키와 메타데이터
 
@@ -746,7 +777,7 @@ auto changed = viewer.SetQuality(quality); // Result<void> 확인 필요
 
 ```sh
 python -m pip wheel . --wheel-dir out/wheels
-python -m pip install --force-reinstall out/wheels/minvex-1.2.1-cp312-cp312-win_amd64.whl
+python -m pip install --force-reinstall out/wheels/minvex-1.2.2-cp312-cp312-win_amd64.whl
 python python/examples/viewer.py examples/assets/MorphRibbon.gltf --frames 60
 ```
 
@@ -899,7 +930,7 @@ Facade·IO는 Result를 사용하고, low-level Asset/Scene/Animation API는 `Im
 
 | 항목 | 현재 규칙 |
 |---|---|
-| **Scene** | writer v13(지형 v14, 기본 파티클 v15, 고급 파티클 v16, 사용자 데이터·알파 블렌딩 override v17) / reader v1~v17. 외부 모델 참조·계층·카메라·조명·Pose·Clip/Cross-fade·Blend Tree·Additive·Event overlay·재질/Morph override·Shared Skeleton·Leader Pose·Socket·파티클 효과와 시드·사용자 데이터 저장. 로드 시 runtime ID 재매핑 |
+| **Scene** | writer v13(지형 v14, 기본 파티클 v15, 고급 파티클 v16, 사용자 데이터·알파 블렌딩 override v17, 파티클 충돌 그룹 v18) / reader v1~v18. 외부 모델 참조·계층·카메라·조명·Pose·Clip/Cross-fade·Blend Tree·Additive·Event overlay·재질/Morph override·Shared Skeleton·Leader Pose·Socket·파티클 효과와 시드·사용자 데이터 저장. 로드 시 runtime ID 재매핑 |
 | **Pose / Quality / Import** | Pose v1, Quality writer v2 / reader v1~v2, ImportVersion 6. Pose는 skeleton signature 호환 필요 |
 | **Quality** | Low·Medium·High, Overrides가 있으면 Custom. 기본 `AllowFallback=false`; 미지원 설정 대체는 명시적으로 허용 |
 | **SDK** | 정적 라이브러리. 소비자는 같은 architecture·compiler/toolset·configuration·C++ runtime을 사용함. MSVC로 빌드한 패키지는 ZIP 이름과 manifest의 `msvcToolset`에 컴파일러 `major.minor`를 표시하며 C++ 소비자의 컴파일러 ID와 `major.minor`를 `find_package`에서 검사함. 전체 컴파일러 버전은 `compiler`와 CMake의 `Minvex_COMPILER`에 기록함 |
@@ -914,7 +945,7 @@ Minvex 자체 코드는 Apache-2.0을 적용함. SDK 설치 접두사 최상위�
 
 ## 지원 범위
 
-이 문서는 SDK 1.2.1의 공개 API를 설명합니다. 플랫폼별 실행 요구사항은 [README](../README.md#실행-요구사항)를 참고합니다.
+이 문서는 SDK 1.2.2의 공개 API를 설명합니다. 플랫폼별 실행 요구사항은 [README](../README.md#실행-요구사항)를 참고합니다.
 
 CPU-only 구성의 native 초기화·실행은 `UnsupportedFeature`를 반환함.
 
