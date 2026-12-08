@@ -16,6 +16,7 @@ const char* InstancingOutcomeName(InstancingOutcome outcome) noexcept {
     case InstancingOutcome::AlphaBlend: return "Alpha blend";
     case InstancingOutcome::FrustumCulled: return "Outside camera frustum";
     case InstancingOutcome::NoMatchingInstance: return "No matching mesh, LOD and winding";
+    case InstancingOutcome::Cloth: return "Cloth deformation";
     default: return "Unknown";
     }
 }

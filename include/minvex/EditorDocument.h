@@ -2,6 +2,8 @@
 
 #include <minvex/SceneIO.h>
 #include <minvex/PoseIO.h>
+#include <minvex/Human.h>
+#include <minvex/Garment.h>
 
 namespace lv {
 
@@ -38,6 +40,11 @@ public:
     Result<void> SetModel(ObjectId object, AssetId asset = 0); // From the library. Zero detaches the model.
     Result<ObjectId> CreateTerrain(const TerrainGrid& grid);
     Result<void> SetTerrain(ObjectId object, const TerrainGrid& grid);
+    Result<ObjectId> CreateHuman(HumanPreset preset, const HumanMeasurements& measurements = {});
+    Result<void> SetHumanMeasurements(ObjectId object, const HumanMeasurements& measurements);
+    Result<ObjectId> WearGarment(ObjectId human, const GarmentSpec& spec);
+    Result<void> SetGarment(ObjectId object, const GarmentSpec& spec);
+    Result<void> UpdateGarmentPreview(double deltaSeconds);
     Result<ObjectId> CreateObject(std::string name = "Object", ObjectId parent = NoObject);
     Result<ObjectId> CreateParticleObject(ParticleEffectHandle effect, std::uint32_t seed = 0, ObjectId parent = NoObject);
     Result<void> SetParticleEffect(ObjectId object, ParticleEffectHandle effect, std::uint32_t seed = 0);

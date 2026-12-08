@@ -1,6 +1,8 @@
 #include <minvex/SceneIO.h>
 #include <minvex/PoseIO.h>
 #include <minvex/Terrain.h>
+#include <minvex/Garment.h>
+#include "assets/HumanFields.h"
 #include "core/Utf8Path.h"
 #include "core/JsonFile.h"
 
@@ -23,6 +25,8 @@ constexpr std::uint64_t ExtendedSceneVersion = 17;
 constexpr std::uint64_t CollisionGroupsSceneVersion = 18;
 constexpr std::uint64_t PbrMaterialSceneVersion = 19;
 constexpr std::uint64_t CinematicCameraSceneVersion = 20;
+constexpr std::uint64_t HumanSceneVersion = 21;
+constexpr std::uint64_t GarmentSceneVersion = 22;
 void Require(bool valid, const char* message) { if (!valid) { throw std::invalid_argument(message); } }
 std::string Utf8(const std::filesystem::path& path) {
     const auto text = path.generic_u8string(); return {text.begin(),text.end()};
@@ -95,6 +99,27 @@ TerrainGrid Terrain(const Json& json) {
     for (const auto& height : heights) { samples.push_back(Number(height)); }
     return TerrainGrid({columns,rows,Number(json.at("spacingX")),Number(json.at("spacingZ")),
                         {Number(origin[0]),Number(origin[1]),Number(origin[2])}},samples);
+}
+Json Human(const HumanBody& body) {
+    Json measurements = Json::object();
+    for (const auto& field : detail::HumanFields) {
+        if (const auto value = body.Requested.*field.Value; value != 0.f) { measurements[field.Key] = value; }
+    }
+    return {{"preset", body.Preset == HumanPreset::Male ? "male" : "female"}, {"measurements", measurements}};
+}
+ModelHandle Human(const Json& value) {
+    const auto preset = String(value.at("preset"));
+    Require(preset == "male" || preset == "female", "Unknown embedded human preset.");
+    const auto& fields = value.at("measurements");
+    Require(fields.is_object() && fields.size() <= std::size(detail::HumanFields), "Invalid human measurements.");
+    HumanMeasurements request;
+    for (const auto& [key, v] : fields.items()) {
+        const auto field = std::find_if(std::begin(detail::HumanFields), std::end(detail::HumanFields),
+            [&](const auto& entry) { return key == entry.Key; });
+        Require(field != std::end(detail::HumanFields), "Unknown human measurement.");
+        request.*(field->Value) = Float(v);
+    }
+    return MakeHumanModel(preset == "male" ? HumanPreset::Male : HumanPreset::Female, request);
 }
 Vec3 Vector(const Json& value) {
     Require(value.is_array() && value.size() == 3,"Expected a three-component vector.");
@@ -324,6 +349,53 @@ ImportSettings Settings(const Json& j) {
     if (j.contains("textureDirectory")) {s.TextureDirectory=detail::PathFromUtf8(String(j.at("textureDirectory")));}
     return s;
 }
+Json SaveGarment(const GarmentData& garment,std::size_t body,std::size_t source) {
+    const auto& spec = garment.Spec;
+    const auto& fit = spec.Fit;
+    Json result{{"style",static_cast<unsigned>(spec.Style)},{"body",body},
+        {"size",fit.Size},{"shoeLengthMm",fit.ShoeLengthMm},{"widthPercent",fit.WidthPercent},
+        {"lengthPercent",fit.LengthPercent},{"followBody",fit.FollowBody},{"simulateCloth",fit.SimulateCloth}};
+    if (source) {
+        const auto& m = spec.CustomFabric;
+        result["custom"] = {{"asset",source},{"reference",static_cast<unsigned>(spec.ReferenceBody)},
+            {"region",static_cast<unsigned>(spec.Region)},{"pins",spec.CustomPins},
+            {"offset",spec.OffsetMeters},{"rotation",spec.RotationDegrees},{"scale",spec.SourceScale},
+            {"fabric",{{"density",m.SurfaceDensity},{"stretch",m.StretchCompliance},{"bend",m.BendCompliance},
+                {"damping",m.Damping},{"airDrag",m.AirDrag},{"thickness",m.Thickness},{"friction",m.Friction},
+                {"iterations",m.SolverIterations},{"weld",m.WeldSeams}}}};
+    }
+    return result;
+}
+ModelHandle ReadGarment(const Json& recipe,const std::unordered_map<std::uint64_t,ModelHandle>& models) {
+    const auto body = UInt(recipe.at("body"));
+    Require(models.contains(body) && models.at(body)->Human,"Unknown garment human reference.");
+    GarmentSpec spec;
+    spec.Style = static_cast<GarmentStyle>(UInt(recipe.at("style"),static_cast<unsigned>(GarmentStyle::Custom)));
+    spec.Fit = {Float(recipe.at("size")),Float(recipe.at("shoeLengthMm")),Float(recipe.at("widthPercent")),
+        Float(recipe.at("lengthPercent")),recipe.at("followBody").get<bool>(),recipe.at("simulateCloth").get<bool>()};
+    Require(recipe.contains("custom") == (spec.Style == GarmentStyle::Custom),"Invalid custom garment recipe.");
+    if (spec.Style == GarmentStyle::Custom) {
+        const auto& custom = recipe.at("custom");
+        const auto source = UInt(custom.at("asset"));
+        Require(models.contains(source) && !models.at(source)->Garment,"Unknown garment source reference.");
+        spec.Source = models.at(source);
+        spec.ReferenceBody = static_cast<HumanPreset>(UInt(custom.at("reference"),static_cast<unsigned>(HumanPreset::Female)));
+        spec.Region = static_cast<GarmentRegion>(UInt(custom.at("region"),static_cast<unsigned>(GarmentRegion::Hand)));
+        const auto offset = Vector(custom.at("offset")), rotation = Vector(custom.at("rotation"));
+        spec.OffsetMeters = {offset.X,offset.Y,offset.Z};
+        spec.RotationDegrees = {rotation.X,rotation.Y,rotation.Z};
+        spec.SourceScale = Float(custom.at("scale"));
+        const auto& pins = custom.at("pins");
+        Require(pins.is_array() && pins.size() <= MaxClothVertices,"Invalid garment pin list.");
+        for (const auto& pin : pins) { spec.CustomPins.push_back(static_cast<std::uint32_t>(UInt(pin,MaxClothVertices-1))); }
+        const auto& m = custom.at("fabric");
+        spec.CustomFabric = {Float(m.at("density")),Float(m.at("stretch")),Float(m.at("bend")),Float(m.at("damping")),
+            Float(m.at("airDrag")),Float(m.at("thickness")),Float(m.at("friction")),
+            static_cast<unsigned>(UInt(m.at("iterations"),16)),m.at("weld").get<bool>()};
+    }
+    return MakeGarmentModel(models.at(body),spec);
+}
+
 void ValidateScene(const Scene& scene) {
     Require(scene.Size() <= MaxObjects,"Scene object limit exceeded.");
     (void)scene.MainCamera.ViewProjection(1); scene.ValidateLighting();
@@ -589,14 +661,43 @@ Result<void> SaveScene(const Scene& scene, const std::filesystem::path& path, st
         std::unordered_map<const ParticleEffect*,std::size_t> particleEffects;
         std::unordered_map<const SharedSkeletonAsset*, std::size_t> skeletons;
         std::unordered_map<const ModelAsset*,std::size_t> assetIds;
-        const auto addAsset = [&](const ModelHandle& model) {
+        const std::function<void(const ModelHandle&)> addAsset = [&](const ModelHandle& model) {
             Require(bool(model),"Asset library contains an empty model handle.");
             if (assetIds.contains(model.get())) { return; }
+            if (const auto& garment = model->Garment) {
+                Require(garment->Body && garment->Body->Human,"Invalid garment wearer asset.");
+                addAsset(garment->Body);
+                if (const auto& source = garment->Spec.Source) {
+                    Require(!source->SourcePath.empty() && !source->Garment,"Save custom garment source geometry as an importable asset.");
+                    const auto protect = [&](const std::filesystem::path& assetPath) {
+                        std::error_code error;
+                        const auto destination = base/path.filename();
+                        Require(destination != assetPath && !std::filesystem::equivalent(destination,assetPath,error),
+                                "A Scene cannot overwrite a custom garment source or dependency.");
+                    };
+                    protect(source->SourcePath);
+                    for (const auto& dependency : source->Dependencies) { protect(dependency); }
+                    addAsset(source);
+                }
+            }
             Require(assetIds.size() < MaxAssets,"Scene asset limit exceeded.");
             const auto id = assetIds.size()+1;
+            if (const auto& garment = model->Garment) {
+                version = std::max(version,GarmentSceneVersion);
+                const auto source = garment->Spec.Source ? assetIds.at(garment->Spec.Source.get()) : 0;
+                root["assets"].push_back({{"id",id},{"garment",SaveGarment(*garment,assetIds.at(garment->Body.get()),source)}});
+                assetIds.emplace(model.get(),id);
+                return;
+            }
             if (model->Terrain) {
                 version = std::max(version, TerrainSceneVersion);
                 root["assets"].push_back({{"id",id},{"terrain",Terrain(*model->Terrain)}});
+                assetIds.emplace(model.get(),id);
+                return;
+            }
+            if (model->Human) {
+                version = std::max(version, HumanSceneVersion);
+                root["assets"].push_back({{"id",id},{"human",Human(*model->Human)}});
                 assetIds.emplace(model.get(),id);
                 return;
             }
@@ -647,7 +748,7 @@ Result<void> SaveScene(const Scene& scene, const std::filesystem::path& path, st
                             if (HasAdvancedParticles(emitter)) { version = std::max(version, AdvancedParticleSceneVersion); }
                             if (emitter.Collision.TargetGroups != AllParticleCollisionGroups) { version = std::max(version, CollisionGroupsSceneVersion); }
                             if (emitter.Geometry.Mesh) {
-                                Require(!emitter.Geometry.Mesh->SourcePath.empty() || bool(emitter.Geometry.Mesh->Terrain),
+                                Require(!emitter.Geometry.Mesh->SourcePath.empty() || emitter.Geometry.Mesh->Terrain || emitter.Geometry.Mesh->Human,
                                         "A custom particle mesh requires a Scene asset source.");
                                 const auto protect = [&](const std::filesystem::path& source) {
                                     if (source.empty()) { return; }
@@ -670,12 +771,12 @@ Result<void> SaveScene(const Scene& scene, const std::filesystem::path& path, st
         }
         const auto& c = scene.MainCamera; const auto& l = scene.Sun;
         const bool cinematic = c.Cinematic != CinematicCameraSettings{};
-        if (cinematic) { version = CinematicCameraSceneVersion; }
+        if (cinematic) { version = std::max(version, CinematicCameraSceneVersion); }
         root["version"] = version;
         if (version >= ParticleSceneVersion && !hasParticles) { root["particleEffects"] = Json::array(); }
         root["camera"] = {{"position",Vector(c.Position)},{"target",Vector(c.Target)},{"up",Vector(c.Up)},
             {"fov",c.VerticalFovRadians},{"near",c.NearPlane},{"far",c.FarPlane},{"projection",c.Projection == CameraProjection::Orthographic ? "orthographic":"perspective"},{"orthographicHeight",c.OrthographicHeight}};
-        if (cinematic) { root["camera"]["cinematic"] = WriteCinematicCamera(c.Cinematic); }
+        if (version >= CinematicCameraSceneVersion) { root["camera"]["cinematic"] = WriteCinematicCamera(c.Cinematic); }
         root["light"] = {{"direction",Vector(l.Direction)},{"color",Vector(l.Color)},{"intensity",l.Intensity},{"ambient",l.Ambient}};
         root["ambientLight"]={{"color",Vector(scene.Ambient.Color)},{"intensity",scene.Ambient.Intensity}};root["localShadowResolution"]=scene.LocalShadowResolution;
         root["pointLights"]=Json::array();for (const auto& light:scene.PointLights) {root["pointLights"].push_back({{"position",Vector(light.Position)},{"color",Vector(light.Color)},{"intensity",light.Intensity},{"range",light.Range},{"shadow",Shadow(light.Shadow)}});}
@@ -691,7 +792,7 @@ Result<void> SaveScene(const Scene& scene, const std::filesystem::path& path, st
 Result<SceneArchive> LoadScene(const std::filesystem::path& path, AssetRegistry& registry) {
     try {
         const auto root = ReadJson(path); const auto version = UInt(root.at("version"));
-        Require(detail::MatchesDocumentFormat(root.at("format"), "MinvexScene") && (version >= 1 && version <= CinematicCameraSceneVersion),"Unsupported scene format/version.");
+        Require(detail::MatchesDocumentFormat(root.at("format"), "MinvexScene") && (version >= 1 && version <= GarmentSceneVersion),"Unsupported scene format/version.");
         const auto& assets = root.at("assets"); const auto& objects = root.at("objects");
         Require(assets.is_array() && assets.size() <= MaxAssets,"Invalid scene asset list.");
         Require(objects.is_array() && objects.size() <= MaxObjects,"Invalid scene object list.");
@@ -703,8 +804,11 @@ Result<SceneArchive> LoadScene(const std::filesystem::path& path, AssetRegistry&
         for (std::size_t i = 0; i < assets.size(); ++i) {
             const auto id = UInt(assets[i].at("id"));
             Require(id && assetIndices.emplace(id,i).second,"Duplicate/zero asset ID.");
-            if (assets[i].contains("terrain")) {
-                Require(version >= TerrainSceneVersion && !assets[i].contains("path") && !assets[i].contains("import"),"Invalid embedded terrain asset.");
+            const bool terrain = assets[i].contains("terrain"), human = assets[i].contains("human"), garment = assets[i].contains("garment");
+            if (terrain || human || garment) {
+                Require(unsigned(terrain)+unsigned(human)+unsigned(garment) == 1 &&
+                    version >= (garment ? GarmentSceneVersion : human ? HumanSceneVersion : TerrainSceneVersion) &&
+                    !assets[i].contains("path") && !assets[i].contains("import"),"Invalid embedded Scene asset.");
                 continue;
             }
             (void)String(assets[i].at("path")); (void)Settings(assets[i].at("import"));
@@ -750,7 +854,7 @@ Result<SceneArchive> LoadScene(const std::filesystem::path& path, AssetRegistry&
         const auto& c = root.at("camera");
         scene.MainCamera = {Vector(c.at("position")),Vector(c.at("target")),Vector(c.at("up")),Float(c.at("fov")),Float(c.at("near")),Float(c.at("far"))};
         if (version >= 5) {const auto projection=String(c.at("projection"));Require(projection == "perspective" || projection == "orthographic","Unknown camera projection.");scene.MainCamera.Projection=projection == "orthographic" ? CameraProjection::Orthographic:CameraProjection::Perspective;scene.MainCamera.OrthographicHeight=Float(c.at("orthographicHeight"));}
-        Require(c.contains("cinematic") == (version >= CinematicCameraSceneVersion), "Cinematic camera settings require Scene v20.");
+        Require(c.contains("cinematic") == (version >= CinematicCameraSceneVersion), "Cinematic camera settings require Scene v20 or later.");
         if (version >= CinematicCameraSceneVersion) {
             scene.MainCamera.Cinematic = ReadCinematicCamera(c.at("cinematic"));
         }
@@ -771,8 +875,9 @@ Result<SceneArchive> LoadScene(const std::filesystem::path& path, AssetRegistry&
         ValidateScene(scene);
         const auto base = std::filesystem::weakly_canonical(std::filesystem::absolute(path).parent_path());
         for (const auto& asset : assets) {
-            if (asset.contains("terrain")) {
-                auto model = MakeTerrainModel(Terrain(asset.at("terrain")));
+            if (asset.contains("garment")) { continue; }
+            if (asset.contains("terrain") || asset.contains("human")) {
+                auto model = asset.contains("human") ? Human(asset.at("human")) : MakeTerrainModel(Terrain(asset.at("terrain")));
                 models.emplace(UInt(asset.at("id")),model);
                 archive.Assets.push_back(std::move(model));
                 continue;
@@ -784,11 +889,21 @@ Result<SceneArchive> LoadScene(const std::filesystem::path& path, AssetRegistry&
             models.emplace(UInt(asset.at("id")),model);
             if (std::find(archive.Assets.begin(),archive.Assets.end(),model) == archive.Assets.end()) { archive.Assets.push_back(std::move(model)); }
         }
+        for (const auto& asset : assets) {
+            if (!asset.contains("garment")) { continue; }
+            auto model = ReadGarment(asset.at("garment"),models);
+            models.emplace(UInt(asset.at("id")),model);
+            archive.Assets.push_back(std::move(model));
+        }
         Trees trees;
         if (version>=9) {const auto& saved=root.at("blendTrees");Require(saved.is_array() && saved.size()<=1024,"Invalid scene tree list.");for (const auto& entry:saved) {const auto id=UInt(entry.at("id")),asset=UInt(entry.at("model"));Require(id && !trees.contains(id) && models.contains(asset),"Invalid/duplicate tree ID or model reference.");trees.emplace(id,TreeDefinition(entry.at("definition"),*models.at(asset)));}}
         for (const auto& object : objects) {
             const auto asset = UInt(object.at("asset"));
-            if (asset) { scene.SetModel(ids.at(UInt(object.at("id"))),models.at(asset)); }
+            if (asset && !models.at(asset)->Garment) { scene.SetModel(ids.at(UInt(object.at("id"))),models.at(asset)); }
+        }
+        for (const auto& object : objects) {
+            const auto asset = UInt(object.at("asset"));
+            if (asset && models.at(asset)->Garment) { scene.SetModel(ids.at(UInt(object.at("id"))),models.at(asset)); }
             if (version >= 2) { Animation(object.at("animation"),scene,ids.at(UInt(object.at("id"))),version>=6,version>=8,version>=9 ? &trees:nullptr,version>=10,version>=11); }
             if (version>=7) {Materials(object.at("materials"),scene,ids.at(UInt(object.at("id"))),version);}
         }

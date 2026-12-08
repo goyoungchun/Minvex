@@ -58,12 +58,15 @@ public:
 private:
     struct GpuModel;
     struct AreaLookup;
+    struct ClothStream;
     std::shared_ptr<MeshResourceCache> meshResources_;
     std::unique_ptr<AreaLookup> area_;
     std::unique_ptr<ParticleRenderer> particles_;
     std::vector<RenderItem> items_; // One pose/world snapshot shared by every pass of this frame.
     bool extendedLighting_=false;
     std::unordered_map<const ModelAsset*, std::unique_ptr<GpuModel>> models_;
+    std::unordered_map<ObjectId, std::unique_ptr<ClothStream>> clothStreams_;
+    std::vector<Vertex> clothUpload_;
     SceneRenderStats stats_;
     RenderSettings settings_;
     DebugOptions debug_;

@@ -8,3 +8,10 @@ Third-party components and externally sourced assets retain their respective
 copyrights and licenses. This notice does not relicense those works. Refer to
 their source notices, third_party/versions.json in the source tree, and the
 dependency license files included with each distribution.
+
+Built-in human meshes and rigs are adapted from "Rigged low poly male &
+female figures. (Blender)" by Drazen (@drazenk), licensed under CC BY 4.0.
+Source: https://sketchfab.com/3d-models/rigged-low-poly-male-female-figures-blender-ce0604608f96477a875569ff28e15889
+License: https://creativecommons.org/licenses/by/4.0/
+Minvex converted the rest meshes, packed the geometry and skin weights,
+reparented the feet for FK posing, and added parameterized proportions.

@@ -175,6 +175,16 @@ private:
     bool contoursApplied_ = false;
     std::vector<std::array<double,2>> markersApplied_;
     void TerrainPanel();
+    lv::ObjectId humanDraftObject_ = lv::NoObject;
+    std::weak_ptr<const lv::ModelAsset> humanDraftSource_;
+    lv::HumanMeasurements humanDraft_;
+    void HumanControls(lv::ObjectId id, lv::ModelHandle model);
+    lv::ObjectId garmentDraftObject_ = lv::NoObject;
+    std::weak_ptr<const lv::ModelAsset> garmentDraftSource_;
+    lv::GarmentSpec garmentDraft_;
+    lv::GarmentSpec customGarmentDraft_;
+    void GarmentMenu(lv::ObjectId human);
+    void GarmentControls(lv::ObjectId id, lv::ModelHandle model);
     void ImportTerrain(bool png);
     void FinishTerrainStroke(bool cancel);
     bool TerrainInput(float x,float y,ViewportSize size,bool hovered,bool cancel);

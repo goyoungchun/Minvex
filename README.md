@@ -23,6 +23,7 @@ Offers Standalone, Embedded, and Editor modes with Low, Medium, High, and Custom
 | Minvex가 관리하는 창에 3D 표시 | `minvex::viewer` | `<minvex/Viewer.h>` |
 | 앱의 D3D11 또는 Metal 타깃에 렌더링 | `minvex::embedded` | `<minvex/EmbeddedRenderer.h>` |
 | 창 없이 모델 로드·검사 | `minvex::assets` | `<minvex/Asset.h>` |
+| 망토·티셔츠의 천 움직임 시뮬레이션 | `minvex::scene` | `<minvex/Scene.h>` |
 | 장면을 구성하고 저장·불러오기 | `minvex::scene_io` | `<minvex/SceneIO.h>` |
 
 ### 설치 SDK로 첫 장면 실행
@@ -76,6 +77,18 @@ cmake --build --preset windows-release-examples --target minvex_maintenance
 ```
 
 macOS에서는 위 Ninja 구성에서 `MINVEX_QUICKSTART_BUILD_EXTRAS=ON`을 지정하고 `minvex_maintenance` 타깃을 빌드합니다. 실행 파일에 SDK의 `share/minvex/examples/assets`에 있는 GLB 경로를 전달합니다. 자체 GLB를 연결하는 기준은 API 문서에서 확인할 수 있습니다. [정비 매뉴얼 Quick Start](docs/API.md#glb-정비-매뉴얼-quick-start)
+
+#### 천 시뮬레이션 실행
+
+`minvex_cloth`는 마네킹에 고정한 망토가 몸의 움직임, 중력과 돌풍에 반응하는 예제입니다. **W**로 바람, **Space**로 마네킹 움직임을 전환하고 **R**로 망토를 초기화합니다. C++ SDK에서 의상 메시의 정점을 고정하고 천의 밀도·늘어남·휘어짐, 몸통 캡슐과 바닥을 설정할 수 있습니다. [천 시뮬레이션 API](docs/API.md#천-시뮬레이션)
+
+```powershell
+cmake --preset windows-release
+cmake --build --preset windows-release --target minvex_cloth
+& .\out\build\windows-release\bin\minvex_cloth.exe
+```
+
+설치 SDK의 Quick Start 전체 예제에서도 `minvex_cloth` 타깃을 빌드할 수 있습니다.
 
 #### 지형 측량·적재 미리보기
 
@@ -201,6 +214,10 @@ macOS에서는 `out/build/macos-release`를 사용합니다. 설치한 SDK의 `o
 | **Platform**             | Windows x64 / D3D11, macOS Apple Silicon arm64 / Metal, Browser WebGL2                                                                        |
 
 Editor의 **Window → Particles**에서 객체에 효과를 만들고, 이미터와 모듈을 바꾸면서 Viewport에서 확인할 수 있습니다. 고급 파티클 기능을 사용하는 씬은 v16으로 저장합니다. GPU 모션은 컴퓨트를 지원하는 네이티브 장치에서 동작하며 지원 범위를 벗어나는 구성은 CPU로 미리 봅니다. `minvex_particles`는 연기와 불꽃을 보여 주는 C++ 예제입니다. Windows x64/D3D11에서 검증했으며 macOS Metal 실행 검증이 남아 있습니다. [파티클 사용 계약](docs/API.md#파티클-효과)
+
+Editor의 **Hierarchy → + Human**에서 남성·여성 기본 인체 모델을 추가합니다. **Inspector → Body measurements**에서 키, 몸무게, 가슴·허리·엉덩이 둘레, 팔다리와 몸통 길이 등 13개 치수를 조절할 수 있습니다. C++에서는 `minvex::assets`의 `MakeHumanModel()`로 생성하며, 장면에는 모델의 프리셋과 입력 치수가 저장됩니다. [기본 인체 모델 API](docs/API.md#기본-인체-모델) · [원본 모델 및 라이선스](NOTICE)
+
+인체를 선택하고 **Inspector → Add garment**에서 상의, 하의, 신발, 모자·안경·헤드폰·가방을 입힐 수 있습니다. 기본 13종은 Minvex가 저폴리 메시로 생성합니다. 의상 객체의 **Garment fitting**에서 S–XXL, 신발 230–290mm, 너비·길이와 체형 반영을 조절합니다. 상의·하의에는 원단 변형 미리보기를 켤 수 있습니다. 직접 제작한 의상은 기준 자세에 맞춰 가져온 뒤 **Add garment → Fit imported asset**에서 치수 조절을 적용합니다. [의상 제작 및 피팅 API](docs/API.md#의상-제작-및-피팅)
 
 ## 실행 요구사항
 

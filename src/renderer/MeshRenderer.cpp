@@ -140,6 +140,12 @@ MeshRenderer::~MeshRenderer() {
     Shutdown();
 }
 
+void MeshRenderer::RemapVertices(std::span<const Vertex> vertices, std::vector<Vertex>& output) const {
+    if (vertices.size() != vertexRemap_.size()) { throw std::logic_error("Deformed vertex count differs from the source mesh."); }
+    output.resize(vertices.size());
+    for (std::size_t i=0; i<vertices.size(); ++i) { output[vertexRemap_[i]] = vertices[i]; }
+}
+
 const sg_shader_desc* MeshRenderer::ColorShader(bool instanced) const {
     using Shader = decltype(&mesh_shader_desc);
     struct Variants {
@@ -350,7 +356,7 @@ void MeshRenderer::DrawPrepared(const Mat4& model,const Mat4& viewProjection,mat
     }
     fragment.normal_options={material.NormalScale,lighting.Advanced && lighting.NormalTexture.id ? 1.0f:0.0f,blended ? 1.0f:0.0f,0};
     sg_bindings bindings{};
-    bindings.vertex_buffers[0] = vertices_;
+    bindings.vertex_buffers[0] = lighting.VertexOverride.id ? lighting.VertexOverride : vertices_;
     bindings.index_buffer = lighting.Lod && lighting.Lod<=lodBuffers_.size() ? lodBuffers_[lighting.Lod-1]:indices_;
     bindings.views[VIEW_base_texture] = texture.id ? texture : fallback_->View;
     bindings.samplers[SMP_base_sampler] = sampler.id ? sampler : fallback_->Linear;
@@ -381,7 +387,7 @@ void MeshRenderer::DrawPrepared(const Mat4& model,const Mat4& viewProjection,mat
     const bool wire=lighting.Debug.View == DebugView::Wireframe;
     if (wire) {bindings.index_buffer=edges_;}
     const bool instanced=lighting.InstanceCount>0;if (instanced) {bindings.vertex_buffers[1]=lighting.Instances;}
-    const auto winding = model.LinearDeterminant() < 0 ? 1 : 0;
+    const auto winding = lighting.VertexOverride.id ? lighting.Mirrored : model.LinearDeterminant() < 0;
     const auto& normalPipelines = material.DoubleSided ? doubleSidedPipelines_ : pipelines_;
     const auto& drawPipelines = wire ? wirePipelines_ : blended ? blendPipelines_[material.DoubleSided] : normalPipelines;
     ApplyMeshPipeline(instanced ? instancePipelines_[lighting.Mirrored] : drawPipelines[winding],activePipeline);
@@ -510,15 +516,16 @@ void MeshRenderer::Inspect(std::vector<DebugResource>& r) const {
 
 void MeshRenderer::DrawShadow(const Mat4& model,const Mat4& lightViewProjection,const MaterialAsset& material,sg_view texture,sg_sampler sampler,std::span<const Mat4> palette,const MeshLighting& instances,ShaderVec4 radial,sg_pipeline& activePipeline) const {
     if (!shadowShader_.id) {throw std::logic_error("Shadow pipeline was not prepared.");}
-    sg_bindings b{};b.vertex_buffers[0]=vertices_;b.index_buffer=indices_;b.views[VIEW_mask_texture]=texture.id ? texture:fallback_->View;b.samplers[SMP_mask_sampler]=sampler.id ? sampler:fallback_->Linear;
+    sg_bindings b{};b.vertex_buffers[0]=instances.VertexOverride.id ? instances.VertexOverride : vertices_;b.index_buffer=indices_;b.views[VIEW_mask_texture]=texture.id ? texture:fallback_->View;b.samplers[SMP_mask_sampler]=sampler.id ? sampler:fallback_->Linear;
     shadow_params_t params{};params.light_mvp=lightViewProjection*model;params.shadow_world=model;shadow_material_t mask{};mask.shadow_mask={material.AlphaCutoff,material.BaseColor[3],0,0};mask.shadow_origin_range=radial;
 #if !defined(__EMSCRIPTEN__)
     if (morphCount_) {b.views[VIEW_morph_data]=morphView_;}
 #endif
     const bool instanced=instances.InstanceCount>0;
     if (instanced) {b.vertex_buffers[1]=instances.Instances;}
+    const auto winding = instances.VertexOverride.id ? instances.Mirrored : model.LinearDeterminant() < 0;
     const auto pipeline = instanced ? shadowInstancePipelines_[instances.Mirrored] :
-        (material.DoubleSided ? doubleSidedShadowPipelines_:shadowPipelines_)[model.LinearDeterminant() < 0 ? 1:0];
+        (material.DoubleSided ? doubleSidedShadowPipelines_:shadowPipelines_)[winding];
     ApplyMeshPipeline(pipeline,activePipeline);
     sg_apply_bindings(b);sg_apply_uniforms(UB_shadow_params,SG_RANGE(params));sg_apply_uniforms(UB_shadow_material,SG_RANGE(mask));
 #if !defined(__EMSCRIPTEN__)

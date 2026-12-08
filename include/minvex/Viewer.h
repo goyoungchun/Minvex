@@ -91,6 +91,7 @@ struct ViewerRunOptions {
     bool AdvanceAnimations = true; // Advance before OnFrame; disable for manual Scene updates.
     bool AdvanceParticles = true; // Advance after OnFrame; disable for manual Scene updates.
     bool AdvanceCameraEffects = true; // Advance before OnFrame.
+    bool AdvanceCloth = true; // Advance after OnFrame, using its updated pins and forces.
 };
 
 // Synchronous standalone facade. Construct/use on the owning thread, run on the

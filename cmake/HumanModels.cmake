@@ -1,0 +1,12 @@
+# Embed the compact source tables so installed consumers need no Blender or asset lookup.
+set(_human_data_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/humans")
+file(MAKE_DIRECTORY "${_human_data_dir}")
+string(REPEAT "[0-9a-f][0-9a-f]" 20 _human_row)
+foreach(_preset IN ITEMS Male Female)
+    set(_payload "${PROJECT_SOURCE_DIR}/assets/humans/${_preset}.bin")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_payload}")
+    file(READ "${_payload}" _hex HEX)
+    string(REGEX REPLACE "(${_human_row})" "\\1\n" _hex "${_hex}")
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," _bytes "${_hex}")
+    file(CONFIGURE OUTPUT "${_human_data_dir}/${_preset}.inc" CONTENT "${_bytes}\n" @ONLY)
+endforeach()

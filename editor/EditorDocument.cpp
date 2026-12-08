@@ -37,6 +37,7 @@ std::unique_ptr<EditorDocument::Snapshot> EditorDocument::Capture() const {
     s->World.objects_=world_.objects_;s->World.userKeys_=world_.userKeys_;s->World.order_=world_.order_;s->World.MainCamera=world_.MainCamera;s->World.Sun=world_.Sun;s->World.Ambient=world_.Ambient;s->World.LocalShadowResolution=world_.LocalShadowResolution;s->World.PointLights=world_.PointLights;s->World.SpotLights=world_.SpotLights;s->World.RectLights=world_.RectLights;
     s->World.panorama_=world_.panorama_;
     world_.CopyParticleEffectsTo(s->World);
+    world_.CopyGarmentClothTo(s->World);
     return s;
 }
 void EditorDocument::Restore(std::unique_ptr<Snapshot> s) noexcept {
@@ -75,7 +76,7 @@ Result<void> EditorDocument::Open(const std::filesystem::path& path) {
     AssetRegistry registry;
     auto loaded = LoadScene(path,registry);
     if (!loaded) { return Result<void>::Failure(loaded.Error()); }
-    std::erase_if(loaded.Value().Assets,[](const ModelHandle& model) { return bool(model->Terrain); });
+    std::erase_if(loaded.Value().Assets,[](const ModelHandle& model) { return model->Terrain || model->Human || model->Garment; });
     world_ = std::move(loaded.Value().World); library_ = std::move(loaded.Value().Assets);
     registry_ = std::move(registry); path_ = std::move(absolute).Value(); selection_ = NoObject; dirty_ = false;
     ClearHistory();
@@ -171,6 +172,38 @@ Result<void> EditorDocument::SetTerrain(ObjectId object, const TerrainGrid& grid
         world_.objects_.at(object).MaterialOverrides.swap(overrides);
         MarkChanged();
     });
+}
+Result<ObjectId> EditorDocument::CreateHuman(HumanPreset preset, const HumanMeasurements& measurements) {
+    return Change([&] {
+        const auto id = world_.AddModel(MakeHumanModel(preset, measurements));
+        selection_ = id;
+        MarkChanged();
+        return id;
+    });
+}
+Result<void> EditorDocument::SetHumanMeasurements(ObjectId object, const HumanMeasurements& measurements) {
+    return Change([&] {
+        const auto previous = world_.GetObject(object).Model;
+        world_.SetHumanMeasurements(object, measurements);
+        if (world_.GetObject(object).Model != previous) { MarkChanged(); }
+    });
+}
+Result<ObjectId> EditorDocument::WearGarment(ObjectId human,const GarmentSpec& spec) {
+    return Change([&] {
+        selection_ = world_.WearGarment(human,spec);
+        MarkChanged();
+        return selection_;
+    });
+}
+Result<void> EditorDocument::SetGarment(ObjectId object,const GarmentSpec& spec) {
+    return Change([&] {
+        const auto before = world_.GetObject(object).Model;
+        world_.SetGarment(object,spec);
+        if (before != world_.GetObject(object).Model) { MarkChanged(); }
+    });
+}
+Result<void> EditorDocument::UpdateGarmentPreview(double deltaSeconds) {
+    return Edit([&] { if (world_.HasCloth()) { world_.UpdateCloth(deltaSeconds); } });
 }
 Result<void> EditorDocument::ReimportModel(AssetId asset) {
     auto previous = registry_.Find(asset);

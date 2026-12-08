@@ -105,6 +105,7 @@ std::optional<SurfaceHit> Scene::PickSurface(const Ray& ray, ObjectId object) co
             const auto& mesh = item.Model->Meshes.at(part.MeshIndex);
             const auto weights = mesh.MorphWeights.empty() ? std::vector<float>{} : item.Animation->EvaluateMorphWeights(part.Node);
             auto transform = item.WorldTransform * (item.Pose && part.Node != NoJoint ? item.Pose->Global.at(part.Node) : part.Transform);
+            if (item.Cloth) { transform = Mat4::Identity(); }
             std::vector<Mat4> palette;
             if (part.SkinIndex) {
                 if (!item.Pose) { throw std::logic_error("Skinned instances require evaluated pose state."); }
@@ -120,8 +121,9 @@ std::optional<SurfaceHit> Scene::PickSurface(const Ray& ray, ObjectId object) co
                 const auto& geometry = weights.empty() ? primitive.Geometry : morph;
                 if (geometry.Indices.size()%3 != 0) { throw std::invalid_argument("Surface picking requires a triangle list."); }
                 points.clear();
-                points.reserve(geometry.Vertices.size());
-                for (const auto& vertex : geometry.Vertices) {
+                const auto& vertices = item.Cloth ? item.Cloth->Vertices : geometry.Vertices;
+                points.reserve(vertices.size());
+                for (const auto& vertex : vertices) {
                     Vec3 position{vertex.Position[0],vertex.Position[1],vertex.Position[2]};
                     if (!palette.empty()) {
                         Vector skinned{};

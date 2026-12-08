@@ -22,7 +22,10 @@ void DebugRenderer::Prepare(const Scene& scene,std::span<const RenderItem> items
         for (const auto& item:items) {
             if (o.ShowSkeleton || o.View == DebugView::Skeleton) {const auto pose=item.Pose ? *item.Pose : scene.EvaluatePose(item.Object);draw.DrawSkeleton(item.Model->Skeleton,pose,item.WorldTransform,{1,.8f,0,1});for (std::size_t i=0;i<item.Model->Skeleton.Joints.size();++i) {if (item.Model->Skeleton.Joints[i].IsJoint) {draw.DrawAxis(item.WorldTransform*pose.Global[i],.05f);}}}
             if (o.ShowReferencePose) {AnimationPlayer reference;reference.Bind(item.Model);draw.DrawSkeleton(item.Model->Skeleton,reference.Evaluate(),item.WorldTransform,{0,1,1,1});}
-            if (o.ShowBounds || o.View == DebugView::BoundingBox) {draw.DrawBoundingBox(scene.GetModelBounds(item.Object),{0,1,0,1},item.WorldTransform);}
+            if (o.ShowBounds || o.View == DebugView::BoundingBox) {
+                if (item.Cloth) { draw.DrawBoundingBox(item.Cloth->WorldBounds, {0,1,0,1}, Mat4::Identity()); }
+                else { draw.DrawBoundingBox(scene.GetModelBounds(item.Object), {0,1,0,1}, item.WorldTransform); }
+            }
         }
     }
     std::vector<Vertex> vertices;vertices.reserve(draw.Lines().size()*2);for (const auto& l:draw.Lines()) {vertices.push_back({l.Start,l.Color});vertices.push_back({l.End,l.Color});}

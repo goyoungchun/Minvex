@@ -86,6 +86,10 @@ std::uint64_t SceneGeometrySignature(std::span<const RenderItem> items,std::uint
                 }
             }
         }
+        if (item.Cloth) {
+            integer(item.Cloth->Revision);
+            continue;
+        }
         for (auto value:item.WorldTransform.Elements) {scalar(value);}
         if (item.Pose) { for (const auto& matrix : item.Pose->Global) { for (auto value : matrix.Elements) { scalar(value); } } }
         if (item.Animation) {

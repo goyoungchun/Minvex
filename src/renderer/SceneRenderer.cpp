@@ -166,6 +166,45 @@ struct SceneRenderer::Batch {
     std::vector<Mat4> Transforms,Uploaded;sg_buffer Buffer{};bool Drawn=false;
     ~Batch() {if (Buffer.id && sg_isvalid()) {sg_destroy_buffer(Buffer);}}
 };
+struct SceneRenderer::ClothStream {
+    sg_buffer Buffer{};
+    std::size_t Bytes = 0;
+    std::uint32_t Frame = 0;
+    std::uint64_t Revision = 0;
+
+    ~ClothStream() {
+        if (Buffer.id && sg_isvalid()) { sg_destroy_buffer(Buffer); }
+    }
+
+    void Update(const ClothSurface& surface, const MeshRenderer& mesh, std::vector<Vertex>& scratch, std::uint32_t frame) {
+        if (Buffer.id && Frame == frame && Revision == surface.Revision) { return; }
+        mesh.RemapVertices(surface.Vertices, scratch);
+        const auto bytes = scratch.size()*sizeof(Vertex);
+        // Sokol forbids rewriting a transient buffer after binding it in the same frame.
+        if (!Buffer.id || Bytes != bytes || Frame == frame) {
+            sg_buffer_desc desc{};
+            desc.size = bytes;
+            desc.usage.write_transient = true;
+            desc.label = "minvex-cloth-vertices";
+            const auto candidate = sg_make_buffer(desc);
+            try {
+                RequireGpuResource(sg_query_buffer_state(candidate), candidate.id, BufferPool, "cloth vertex stream");
+            } catch (...) {
+                sg_destroy_buffer(candidate);
+                throw;
+            }
+            sg_destroy_buffer(Buffer);
+            Buffer = candidate;
+        }
+        sg_write_buffer_desc write{};
+        write.src.data = {scratch.data(), bytes};
+        write.dst.buffer = Buffer;
+        sg_write_buffer_transient(write);
+        Bytes = bytes;
+        Frame = frame;
+        Revision = surface.Revision;
+    }
+};
 SceneRenderer::SceneRenderer(RenderSettings settings, std::shared_ptr<MeshResourceCache> cache)
     : meshResources_(cache ? std::move(cache) : CreateMeshResourceCache()), settings_(settings) {}
 SceneRenderer::~SceneRenderer() = default;
@@ -207,10 +246,10 @@ void SceneRenderer::PrepareBatches(const Camera& camera) {
         auto* info=debug_.InspectInstancing ?
             &instancingDiagnostics_.emplace_back(ObjectInstancingDebugInfo{item.Object}):nullptr;
         const bool overridden=item.MaterialOverrides && !item.MaterialOverrides->empty();
-        if (overridden || item.Pose) {
+        if (overridden || item.Pose || item.Cloth) {
             if (info) {
                 for (const auto& part:item.Model->Parts) {
-                    record(*info,overridden ? Outcome::MaterialOverride:Outcome::EvaluatedPose,
+                    record(*info,item.Cloth ? Outcome::Cloth : overridden ? Outcome::MaterialOverride : Outcome::EvaluatedPose,
                            item.Model->Meshes[part.MeshIndex].Primitives.size());
                 }
             }
@@ -299,6 +338,22 @@ void SceneRenderer::Prepare(const Scene& scene, std::vector<RenderItem> items, c
             models_.emplace(item.Model.get(), std::move(model));
         }
     }
+    if (!clothStreams_.empty()) {
+        std::erase_if(clothStreams_, [&](const auto& entry) {
+            return std::none_of(items_.begin(), items_.end(), [&](const RenderItem& item) {
+                return item.Object == entry.first && bool(item.Cloth);
+            });
+        });
+    }
+    std::uint64_t clothBytes = 0;
+    for (const auto& item : items_) {
+        if (!item.Cloth) { continue; }
+        auto& stream = clothStreams_[item.Object];
+        if (!stream) { stream = std::make_unique<ClothStream>(); }
+        const auto& mesh = *models_.at(item.Model.get())->Meshes[item.Model->Parts.front().MeshIndex].front();
+        stream->Update(*item.Cloth, mesh, clothUpload_, sg_query_stats().prev_frame.frame_index);
+        clothBytes += stream->Bytes;
+    }
     for (auto& [key,model]:models_) {(void)key;model->BeginMaterials();}
     for (const auto& item : items_) {
         auto& gpu = *models_.at(item.Model.get());
@@ -325,7 +380,8 @@ void SceneRenderer::Prepare(const Scene& scene, std::vector<RenderItem> items, c
     HashMaterialResources(signature,items_);HashLightAllocations(signature,scene,settings_.Lighting==LightingMode::Advanced,settings_.Shadow!=ShadowMode::Off);stats_.ResidentAssetSignature=signature;
     stats_.ResidentPrimitives = stats_.ResidentImages = 0;
     stats_.MaxResidentTextureSize=0;
-    stats_.LogicalTextureBytes=stats_.LogicalBufferBytes=0;
+    stats_.LogicalTextureBytes=0;
+    stats_.LogicalBufferBytes=clothBytes;
     for (const auto& [key, model] : models_) {
         (void)key;
         stats_.LogicalTextureBytes+=model->TextureBytes;stats_.LogicalBufferBytes+=model->BufferBytes;
@@ -418,6 +474,10 @@ void SceneRenderer::DrawImpl(const Scene& scene,const Camera& camera,const Mat4&
         const auto& mesh = item.Model->Meshes[part.MeshIndex];
         auto lighting = frameLighting;
         lighting.MorphWeights=weights;lighting.Object=item.Object;lighting.Node=part.Node;
+        if (item.Cloth) {
+            lighting.VertexOverride = clothStreams_.at(item.Object)->Buffer;
+            lighting.Mirrored = item.Cloth->Mirrored;
+        }
         const auto textures = SelectMaterialTextures(material,settings_);
         const auto bindMap = [&](std::optional<std::size_t> textureIndex, bool linear, sg_view& view, sg_sampler& mapSampler) {
             if (!textureIndex) { return; }
@@ -432,8 +492,8 @@ void SceneRenderer::DrawImpl(const Scene& scene,const Camera& camera,const Mat4&
             lighting.PackedOcclusion = textures.Occlusion && textures.Occlusion == textures.MetallicRoughness;
             if (!lighting.PackedOcclusion) { bindMap(textures.Occlusion,true,lighting.OcclusionTexture,lighting.OcclusionSampler); }
         }
-        auto* renderer=model.Meshes.at(part.MeshIndex).at(i).get();const auto level=part.SkinIndex || !weights.empty() ? 0:Lod(camera,model.MeshBounds[part.MeshIndex],transform,mesh.Primitives[i].Lods.size());lighting.Lod=level;
-        const bool eligible=!batches_.empty() && !material.AlphaBlend && (!item.MaterialOverrides || item.MaterialOverrides->empty()) && !mesh.Primitives[i].HasSkinning && !item.Pose;
+        auto* renderer=model.Meshes.at(part.MeshIndex).at(i).get();const auto level=item.Cloth || part.SkinIndex || !weights.empty() ? 0:Lod(camera,model.MeshBounds[part.MeshIndex],transform,mesh.Primitives[i].Lods.size());lighting.Lod=level;
+        const bool eligible=!batches_.empty() && !material.AlphaBlend && (!item.MaterialOverrides || item.MaterialOverrides->empty()) && !mesh.Primitives[i].HasSkinning && !item.Pose && !item.Cloth;
         std::size_t count=1;Mat4 drawTransform=transform;
         if (eligible) {
             const BatchKey key{renderer,level,transform.LinearDeterminant()<0,false};
@@ -455,8 +515,9 @@ void SceneRenderer::DrawImpl(const Scene& scene,const Camera& camera,const Mat4&
         const auto& pose = item.Pose;
         for (const auto& part : item.Model->Parts) {
             const auto weights=item.Model->Meshes.at(part.MeshIndex).MorphWeights.empty() ? std::vector<float>{}:item.Animation->EvaluateMorphWeights(part.Node);
-            const auto meshBounds=model.BoundsFor(part.MeshIndex,weights);
-            auto transform = item.WorldTransform * (pose && part.Node != NoJoint ? pose->Global.at(part.Node) : part.Transform);
+            const auto meshBounds=item.Cloth ? item.Cloth->WorldBounds : model.BoundsFor(part.MeshIndex,weights);
+            auto transform = item.Cloth ? Mat4::Identity() :
+                item.WorldTransform * (pose && part.Node != NoJoint ? pose->Global.at(part.Node) : part.Transform);
             std::vector<Mat4> palette;
             if (part.SkinIndex) {
                 if (!pose) { throw std::logic_error("Skinned instances require evaluated pose state."); }
@@ -498,10 +559,14 @@ void SceneRenderer::DrawImpl(const Scene& scene,const Camera& camera,const Mat4&
                     auto* renderer = model.Meshes.at(part.MeshIndex).at(i).get();
                     MeshLighting instances;
                     instances.MorphWeights = weights;
+                    if (item.Cloth) {
+                        instances.VertexOverride = clothStreams_.at(item.Object)->Buffer;
+                        instances.Mirrored = item.Cloth->Mirrored;
+                    }
                     auto drawTransform = transform;
                     std::size_t count = 1;
                     const bool eligible = !batches_.empty() && (!item.MaterialOverrides || item.MaterialOverrides->empty()) &&
-                        !mesh.Primitives[i].HasSkinning && !item.Pose;
+                        !mesh.Primitives[i].HasSkinning && !item.Pose && !item.Cloth;
                     if (eligible) {
                         const BatchKey key{renderer,0,transform.LinearDeterminant()<0,true};
                         if (const auto group=batches_.find(key); group!=batches_.end()) {
@@ -522,7 +587,9 @@ void SceneRenderer::DrawImpl(const Scene& scene,const Camera& camera,const Mat4&
                     stats_.LastShadowTriangles += mesh.Primitives[i].Geometry.Indices.size()/3*count;
                 } else if (sortBlended && material.AlphaBlend) {
                     if (!view) { view = Mat4::LookAt(camera.Position, camera.Target, camera.Up); }
-                    const auto center = transform.TransformPoint(model.PrimitiveCenters[part.MeshIndex][i]);
+                    const auto center = item.Cloth ? Vec3{(meshBounds.Min.X+meshBounds.Max.X)*.5f,
+                        (meshBounds.Min.Y+meshBounds.Max.Y)*.5f, (meshBounds.Min.Z+meshBounds.Max.Z)*.5f} :
+                        transform.TransformPoint(model.PrimitiveCenters[part.MeshIndex][i]);
                     const auto& m = view->Elements;
                     const auto depth = double(m[2]) * center.X + double(m[6]) * center.Y + double(m[10]) * center.Z + m[14];
                     if (std::isfinite(depth)) {
@@ -553,9 +620,10 @@ Mat4 SceneRenderer::ShadowViewProjection(const Scene& scene,Vec3* extent) const 
         const auto& pose = item.Pose;
         for (const auto& part:item.Model->Parts) {
             const auto weights=item.Model->Meshes.at(part.MeshIndex).MorphWeights.empty() ? std::vector<float>{}:item.Animation->EvaluateMorphWeights(part.Node);
-            const auto bounds=found->second->BoundsFor(part.MeshIndex,weights);
+            const auto bounds=item.Cloth ? item.Cloth->WorldBounds : found->second->BoundsFor(part.MeshIndex,weights);
             const auto corners=[&](const Mat4& m) {for (unsigned mask=0;mask<8;++mask) {add(m.TransformPoint({mask&1?bounds.Max.X:bounds.Min.X,mask&2?bounds.Max.Y:bounds.Min.Y,mask&4?bounds.Max.Z:bounds.Min.Z}));}};
-            if (part.SkinIndex && pose) {const auto& skin=item.Model->Skins.at(*part.SkinIndex);for (std::size_t i=0;i<skin.Joints.size();++i) {corners(item.WorldTransform*pose->Global.at(skin.Joints[i])*skin.InverseBindMatrices.at(i));}}
+            if (item.Cloth) {corners(Mat4::Identity());}
+            else if (part.SkinIndex && pose) {const auto& skin=item.Model->Skins.at(*part.SkinIndex);for (std::size_t i=0;i<skin.Joints.size();++i) {corners(item.WorldTransform*pose->Global.at(skin.Joints[i])*skin.InverseBindMatrices.at(i));}}
             else {corners(item.WorldTransform*(pose && part.Node != NoJoint ? pose->Global.at(part.Node):part.Transform));}
         }
     }
@@ -575,6 +643,8 @@ void SceneRenderer::Clear() noexcept {
     area_.reset();
     items_.clear();
     batches_.clear();
+    clothStreams_.clear();
+    clothUpload_.clear();
     models_.clear();
     stats_ = {};
 }
@@ -585,6 +655,10 @@ std::span<const ParticleEmitterDebugInfo> SceneRenderer::ParticleDiagnostics() c
 }
 
 void SceneRenderer::Inspect(std::vector<DebugResource>& resources) const {
+    for (const auto& [key, stream] : clothStreams_) {
+        (void)key;
+        InspectBuffer(resources, stream->Buffer, "Cloth vertices");
+    }
     if (particles_) { particles_->Inspect(resources); }
     if (area_) {
         InspectImage(resources, area_->Matrix, "Rect LTC matrix");

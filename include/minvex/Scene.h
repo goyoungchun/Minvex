@@ -2,6 +2,7 @@
 
 #include <minvex/Asset.h>
 #include <minvex/CinematicCamera.h>
+#include <minvex/Cloth.h>
 #include <minvex/Particles.h>
 #include <minvex/Skeleton.h>
 
@@ -11,11 +12,15 @@
 
 namespace lv {
 
+struct HumanMeasurements;
+struct GarmentSpec;
+
 class Scene;
 struct Camera;
 namespace detail {
 class ParticleColliders;
 struct SceneParticles;
+struct ClothInstance;
 class ParticleRenderer;
 std::uint64_t SceneRenderSignature(const Scene&, const Camera&, std::uint64_t geometry);
 }
@@ -166,6 +171,7 @@ struct RenderItem {
     const AnimationPlayer* Animation = nullptr; // Valid until the owning Scene object is removed.
     const std::unordered_map<std::size_t,MaterialAsset>* MaterialOverrides = nullptr;
     std::shared_ptr<const EvaluatedPose> Pose; // Owned snapshot, model-node index order. Shared during collection.
+    std::shared_ptr<const ClothSurface> Cloth; // World-space snapshot for a cloth-bound model.
 };
 
 class Scene {
@@ -179,6 +185,10 @@ public:
 
     ObjectId CreateObject(std::string name = {}, ObjectId parent = NoObject);
     ObjectId AddModel(ModelHandle model, const Transform& transform = {}, ObjectId parent = NoObject);
+    // Reshapes one built-in human instance, preserving relative manual poses and materials.
+    void SetHumanMeasurements(ObjectId object, const HumanMeasurements& measurements);
+    ObjectId WearGarment(ObjectId human, const GarmentSpec& spec);
+    void SetGarment(ObjectId garment, const GarmentSpec& spec);
     void RemoveObject(ObjectId id); // Removes the entire subtree.
     const SceneObject& GetObject(ObjectId id) const;
     bool Contains(ObjectId id) const noexcept;
@@ -203,7 +213,7 @@ public:
     void AttachToSocket(ObjectId id, ObjectId parent, std::string socket, const Transform& relative = {});
     void DetachFromSocket(ObjectId id, bool keepWorld = true); // To scene root; shear cannot be kept as TRS.
     EvaluatedPose EvaluatePose(ObjectId id) const; // Final scene-resolved model-space pose.
-    Bounds GetModelBounds(ObjectId id) const; // Final resolved pose plus instance morph weights.
+    Bounds GetModelBounds(ObjectId id) const; // Model-space bounds after pose, morphs or cloth.
     void SetSharedSkeleton(ObjectId id, SharedSkeletonHandle skeleton);
     void SetLeaderPose(ObjectId follower, ObjectId leader); // NoObject restores dormant independent player.
     const MaterialAsset& GetMaterial(ObjectId id, std::size_t index) const;
@@ -237,9 +247,19 @@ public:
     std::size_t ParticleCount(ObjectId id = NoObject) const; // Includes hidden particles.
     void CollectParticleSprites(std::vector<ParticleSprite>& sprites,
                                 std::vector<ParticleGpuSprite>* gpu = nullptr) const;
+    // Bind a single rigid triangle primitive. Pins use source vertex indices and follow the object's frame.
+    void SetCloth(ObjectId id, std::span<const std::uint32_t> pins = {}, const ClothMaterial& material = {});
+    void ClearCloth(ObjectId id);
+    bool HasCloth() const noexcept { return !cloths_.empty(); }
+    std::shared_ptr<const ClothSurface> GetClothSurface(ObjectId id) const; // Empty when unbound.
+    void SetClothEnvironment(ObjectId id, ClothEnvironment environment);
+    // In pin order. An empty span restores following the object's frame.
+    void SetClothPinTargets(ObjectId id, std::span<const Vec3> worldTargets);
+    void ResetCloth(ObjectId id); // Restore rest shape at the current transform and clear velocities.
+    void UpdateCloth(double deltaSeconds);
     Mat4 GetWorldTransform(ObjectId id) const;
     std::vector<RenderItem> CollectRenderItems() const;
-    // Closest two-sided LOD0 triangle, including the current pose and morph weights.
+    // Closest two-sided LOD0 triangle after pose, morphs or cloth.
     // A nonzero object filter matches exactly one visible instance.
     std::optional<SurfaceHit> PickSurface(const Ray& ray, ObjectId object = NoObject) const;
 
@@ -265,6 +285,12 @@ private:
     EnvironmentPanorama panorama_;
     std::vector<ObjectId> order_;
     std::unique_ptr<detail::SceneParticles> particles_;
+    std::unordered_map<ObjectId, std::shared_ptr<detail::ClothInstance>> cloths_;
+    detail::ClothInstance& RequireCloth(ObjectId id);
+    static std::shared_ptr<detail::ClothInstance> PrepareCloth(const ModelHandle& model, const Mat4& world,
+        std::span<const std::uint32_t> pins, const ClothMaterial& material);
+    ObjectId GarmentWearer(const SceneObject& object) const;
+    void CopyGarmentClothTo(Scene& target) const;
     bool measureParticleUpdates_ = false;
     std::optional<ParticleUpdateStatistics> particleUpdateStatistics_;
     std::vector<RenderItem> CollectRenderItems(const std::array<std::uint32_t, 2>* colliderGroups, ObjectId only = NoObject) const;

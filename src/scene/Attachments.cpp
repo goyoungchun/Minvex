@@ -57,7 +57,24 @@ EvaluatedPose Scene::EvaluatePose(ObjectId id) const {
 
 Bounds Scene::GetModelBounds(ObjectId id) const {
     const auto& object = GetObject(id);
-    return object.LeaderPose ? object.Animation.GetBounds(EvaluatePose(id)) : object.Animation.GetBounds();
+    if (!cloths_.empty()) {
+        if (const auto cloth = GetClothSurface(id)) {
+            const auto inverse = GetWorldTransform(id).InverseAffine();
+            const auto point = [&](const Vertex& vertex) {
+                return inverse.TransformPoint({vertex.Position[0],vertex.Position[1],vertex.Position[2]});
+            };
+            const auto first = point(cloth->Vertices.front());
+            Bounds bounds{first,first};
+            for (const auto& vertex : cloth->Vertices) {
+                const auto p = point(vertex);
+                bounds.Min = {std::min(bounds.Min.X,p.X),std::min(bounds.Min.Y,p.Y),std::min(bounds.Min.Z,p.Z)};
+                bounds.Max = {std::max(bounds.Max.X,p.X),std::max(bounds.Max.Y,p.Y),std::max(bounds.Max.Z,p.Z)};
+            }
+            return bounds;
+        }
+    }
+    return object.LeaderPose || (GarmentWearer(object) && !object.Model->Skins.empty()) ?
+        object.Animation.GetBounds(EvaluatePose(id)) : object.Animation.GetBounds();
 }
 
 Mat4 Scene::AttachmentTransform(const SceneObject& object, PoseCache* cache) const {
@@ -75,6 +92,9 @@ Mat4 Scene::GetSocketWorldTransform(ObjectId id, std::string_view name) const {
 }
 
 void Scene::AttachToSocket(ObjectId id, ObjectId parent, std::string socket, const Transform& relative) {
+    if (const auto& object = GetObject(id); object.Model && object.Model->Garment) {
+        throw std::invalid_argument("A fitted garment attaches directly to its human parent.");
+    }
     (void)GetObject(id);
     (void)GetSocket(parent, socket);
     (void)relative.Matrix().NormalMatrix();

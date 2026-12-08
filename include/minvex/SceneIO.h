@@ -7,9 +7,8 @@
 
 namespace lv {
 
-// Writes v13, v14 for terrain, v15 for basic effects, v16 for advanced particle modules,
-// v17 for user keys, metadata or alpha blend overrides, or v18 for particle collision groups. Reads v1..18.
-// External model references, embedded terrain, library, hierarchy, TRS, camera, lights, animation/pose.
+// Writes v13 through v22 according to the features in use. Fitted garments use v22.
+// Reads v1..22, including external model references and embedded terrain, human and garment recipes.
 // Runtime ObjectId/AssetId values are remapped when opening an archive.
 struct SceneArchive {
     Scene World;

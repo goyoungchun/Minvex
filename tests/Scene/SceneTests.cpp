@@ -154,10 +154,135 @@ void TestCinematicCamera() {
     effects.FadeOut(0);
     Check(Near(effects.FadeOpacity(), 1), "zero-second fade applies immediately");
 }
+
+void TestCloth() {
+    const std::array color{1.f,1.f,1.f,1.f};
+    const std::array normal{0.f,1.f,0.f};
+    lv::MeshData mesh{{
+        {{-.4f,0,0},normal,color}, {{.4f,0,0},normal,color},
+        {{-.4f,0,.8f},normal,color}, {{.4f,0,.8f},normal,color}
+    }, {0,2,1, 1,2,3}};
+    auto model = std::make_shared<lv::ModelAsset>();
+    model->Meshes.push_back({"Sheet", {{mesh}}});
+    model->Parts.push_back({0, lv::Mat4::Translation({0,1,0})});
+    model->Materials.emplace_back();
+
+    lv::Scene scene;
+    const auto parent = scene.CreateObject();
+    const auto sheet = scene.AddModel(model, {}, parent);
+    const auto still = scene.AddModel(model);
+    const std::array<std::uint32_t,2> pins{0,1};
+    const auto run = [&](int frames, double seconds) {
+        for (int i = 0; i < frames; ++i) { scene.UpdateCloth(seconds); }
+    };
+    scene.SetCloth(sheet, pins);
+    const auto rest = scene.GetClothSurface(sheet);
+    Check(rest && Near(rest->WorldBounds.Min.Y,1) && !scene.GetClothSurface(still),
+          "cloth starts in the part's world transform without affecting another instance");
+    Check(scene.PickSurface({{0,2,.4f},{0,-1,0}},sheet).has_value(), "rest cloth is pickable");
+    Rejects([&] { scene.SetCloth(sheet, std::array<std::uint32_t,2>{1,1}); }, "duplicate cloth pins are rejected");
+    Rejects([&] { scene.SetClothPinTargets(sheet, std::array{lv::Vec3{}}); }, "pin target count must match pins");
+    Rejects([&] { scene.UpdateCloth(std::numeric_limits<double>::quiet_NaN()); }, "cloth rejects nonfinite time");
+    Check(scene.GetClothSurface(sheet) == rest, "invalid cloth operations preserve the published surface");
+    run(1, 1.0/240);
+    Check(scene.GetClothSurface(sheet) == rest, "partial step retains the previous surface");
+    run(59, 1.0/60);
+    const auto draped = scene.GetClothSurface(sheet);
+    const auto& edge = draped->Vertices[2].Position;
+    Check(draped->Vertices[0].Position == rest->Vertices[0].Position && edge[1] < .65f &&
+          std::abs(std::hypot(edge[0]+.4f,edge[1]-1,edge[2])-.8f) < .035f,
+          "pinned cloth sags under gravity and its edge holds its rest length");
+    const auto& n = draped->Vertices[2].Normal;
+    Check(Near(std::hypot(n[0],n[1],n[2]),1) && n != rest->Vertices[2].Normal,
+          "cloth recomputes unit shading normals");
+    Check(scene.GetModelBounds(sheet).Min.Y < .65f && Near(rest->WorldBounds.Min.Y,1),
+          "bounds use the deformed surface, and retained snapshots are immutable");
+    const auto& otherFree = draped->Vertices[3].Position;
+    const auto pickX = (draped->Vertices[1].Position[0]+edge[0]+otherFree[0])/3;
+    const auto pickHeight = (draped->Vertices[1].Position[1]+edge[1]+otherFree[1])/3;
+    const auto pickDepth = (draped->Vertices[1].Position[2]+edge[2]+otherFree[2])/3;
+    const auto deformedHit = scene.PickSurface({{pickX,pickHeight,2},{0,0,-1}},sheet);
+    Check(deformedHit && Near(deformedHit->Position.Z,pickDepth) && pickHeight < .9f,
+          "a ray below the rest shape hits the draped triangles");
+
+    scene.ResetCloth(sheet);
+    run(60, 1.0/60);
+    const auto firstRun = scene.GetClothSurface(sheet);
+    scene.ResetCloth(sheet);
+    run(120, 1.0/120);
+    Check(firstRun->Vertices[2].Position == scene.GetClothSurface(sheet)->Vertices[2].Position,
+          "fixed substeps agree across frame partitions with stationary inputs");
+    scene.ResetCloth(sheet);
+    lv::ClothEnvironment wind;
+    wind.Gravity = {};
+    wind.WindVelocity = {0,6,0};
+    scene.SetClothEnvironment(sheet, wind);
+    run(20, 1.0/60);
+    Check(scene.GetClothSurface(sheet)->WorldBounds.Max.Y > 1.2f, "wind pressure lifts the free edge");
+
+    lv::Transform move; move.Position.X = 2;
+    scene.SetTransform(parent, move);
+    run(1, 1.0/60);
+    Check(Near(scene.GetClothSurface(sheet)->Vertices[0].Position[0],1.6f), "pin follows a moved parent");
+    scene.SetClothPinTargets(sheet,std::array{lv::Vec3{3,2,0},lv::Vec3{3.8f,2,0}});
+    run(1, 1.0/60);
+    Check(Near(scene.GetClothSurface(sheet)->Vertices[0].Position[0],3) &&
+          Near(scene.GetClothSurface(sheet)->Vertices[0].Position[1],2), "world-space pin targets replace the parent frame");
+    scene.SetClothPinTargets(sheet,{});
+    scene.ResetCloth(sheet);
+    const auto relocated = scene.PickSurface({{2,2,.4f},{0,-1,0}},sheet);
+    Check(relocated && Near(relocated->Position.Y,1) &&
+          !scene.PickSurface({{0,2,.4f},{0,-1,0}},sheet), "surface picking uses the published world-space cloth");
+
+    const std::array<std::uint32_t,3> hingePins{0,1,2};
+    lv::ClothMaterial stiff;
+    stiff.BendCompliance = 0;
+    scene.SetCloth(sheet,hingePins,stiff);
+    run(25, 1.0/60);
+    const auto stiffHeight = scene.GetClothSurface(sheet)->Vertices[3].Position[1];
+    auto soft = stiff;
+    soft.BendCompliance = 10000;
+    scene.SetCloth(sheet,hingePins,soft);
+    run(25, 1.0/60);
+    Check(Near(stiffHeight,1) && scene.GetClothSurface(sheet)->Vertices[3].Position[1] < stiffHeight-.1f,
+          "bend compliance controls folding independently of edge stretch");
+
+    scene.SetCloth(sheet);
+    lv::ClothEnvironment contacts;
+    contacts.GroundHeight = .25f;
+    contacts.Capsules = {{{1.6f,.5f,0},{1.6f,.5f,0},.25f}};
+    scene.SetClothEnvironment(sheet, contacts);
+    run(24, 1.0/60);
+    const auto contact = scene.GetClothSurface(sheet);
+    const auto& corner = contact->Vertices[0].Position;
+    Check(contact->WorldBounds.Min.Y >= .2579f &&
+          std::hypot(corner[0]-1.6f,corner[1]-.5f,corner[2]) >= .2579f,
+          "unpinned cloth respects the floor and capsule thickness");
+    scene.SetModel(sheet, model);
+    Check(!scene.GetClothSurface(sheet), "model replacement releases the original topology binding");
+
+    mesh.Vertices.push_back(mesh.Vertices[1]);
+    mesh.Vertices.back().TexCoord = {.9f,.8f};
+    mesh.Vertices.push_back(mesh.Vertices[2]);
+    mesh.Indices = {0,2,1, 4,5,3};
+    auto seamed = std::make_shared<lv::ModelAsset>(*model);
+    seamed->Meshes[0].Primitives[0].Geometry = mesh;
+    scene.SetModel(sheet,seamed);
+    lv::ClothMaterial joined; joined.WeldSeams = true;
+    scene.SetCloth(sheet,pins,joined);
+    run(20, 1.0/60);
+    const auto sewn = scene.GetClothSurface(sheet);
+    Check(sewn->Vertices[1].Position == sewn->Vertices[4].Position &&
+          sewn->Vertices[2].Position == sewn->Vertices[5].Position &&
+          sewn->Vertices[4].TexCoord != sewn->Vertices[1].TexCoord,
+          "welded seams share motion while preserving their UV split");
+    scene.RemoveObject(parent);
+    Check(!scene.HasCloth(), "removing the parent also releases the cloth binding");
+}
 } // namespace
 
 int main() {
-    try { TestTransforms(); TestScene(); TestCameraLightAndDepth(); TestCinematicCamera(); }
+    try { TestTransforms(); TestScene(); TestCameraLightAndDepth(); TestCinematicCamera(); TestCloth(); }
     catch (const std::exception& error) { Check(false, error.what()); }
     return Finish();
 }

@@ -16,6 +16,8 @@ namespace lv {
 
 using AssetId = std::uint64_t;
 class TerrainGrid;
+struct HumanBody;
+struct GarmentData;
 
 struct ImportSettings {
     bool GenerateMissingNormals = true;
@@ -143,6 +145,8 @@ struct ModelAsset {
     AssetImportStatus Status = AssetImportStatus::Ready;
     std::vector<std::filesystem::path> MissingDependencies;
     std::shared_ptr<const TerrainGrid> Terrain; // Set by MakeTerrainModel for editable, embedded heightfields.
+    std::shared_ptr<const HumanBody> Human; // Set by MakeHumanModel for built-in rigged figures.
+    std::shared_ptr<const GarmentData> Garment;
 };
 
 struct AssetInspection {

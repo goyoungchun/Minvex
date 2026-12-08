@@ -391,6 +391,7 @@ void Frame(void* user) noexcept {
         app.LastAnimationTick=now;
         const auto advanced = app.UI->Document.UpdateAnimations(animationDelta);
         if (!advanced) {if (advanced.Error().Code==lv::ErrorCode::InsufficientResource) {app.UI->Record(lv::editor::ConsoleLevel::Error,advanced.Error().Message);}else {throw std::runtime_error(advanced.Error().Message);}}
+        Require(app.UI->Document.UpdateGarmentPreview(animationDelta));
         app.UI->TickParticlePreview(animationDelta);
         if (app.ParticleSmoke && app.Frames == 2) {
             auto& document = app.UI->Document;

@@ -319,6 +319,13 @@ void EditorUI::Hierarchy() {
         ImGui::BeginDisabled(Document.IsEditing());
         if (ImGui::Button("+ Empty")) { Report(Document.CreateObject()); }
         ImGui::SameLine();
+        if (ImGui::Button("+ Human")) { ImGui::OpenPopup("Human presets"); }
+        if (ImGui::BeginPopup("Human presets")) {
+            if (ImGui::MenuItem("Male")) { Report(Document.CreateHuman(lv::HumanPreset::Male)); }
+            if (ImGui::MenuItem("Female")) { Report(Document.CreateHuman(lv::HumanPreset::Female)); }
+            ImGui::EndPopup();
+        }
+        ImGui::SameLine();
         ImGui::BeginDisabled(!selection);
         if (ImGui::Button("+ Child")) { Report(Document.CreateObject("Object",selection)); }
         ImGui::EndDisabled();
@@ -414,7 +421,10 @@ void EditorUI::Inspector() {
             auto t = object.LocalTransform;
             bool changed = VecInput("Position",t.Position); changed = RotationInput(t.Rotation) || changed; changed = VecInput("Scale",t.Scale,0.01f) || changed;
             if (changed) { Report(Document.SetTransform(id,t)); }
-            const auto modelName = object.Model ? (object.Model->Terrain ? "Terrain" : Text(object.Model->SourcePath.filename())) : "<empty>";
+            auto modelName = object.Model ? Text(object.Model->SourcePath.filename()) : "<empty>";
+            if (object.Model && object.Model->Terrain) { modelName = "Terrain"; }
+            if (object.Model && object.Model->Human) { modelName = lv::HumanModelName(object.Model->Human->Preset); }
+            if (object.Model && object.Model->Garment) { modelName = lv::GarmentName(object.Model->Garment->Spec.Style); }
             // Copy handles so a transactional edit cannot invalidate the list being drawn.
             ImGui::BeginDisabled(Document.IsEditing());
             if (ImGui::BeginCombo("Model",modelName.c_str())) {
@@ -433,7 +443,14 @@ void EditorUI::Inspector() {
             }
             ImGui::SetItemTooltip("Replace or detach the mesh on this object. The hierarchy and transform stay in place. Model animation and material overrides reset.");
             ImGui::EndDisabled();
-            EquipmentControls(id);
+            if (object.Model && object.Model->Human && object.Model == Document.GetScene().GetObject(id).Model) {
+                GarmentMenu(id);
+                HumanControls(id, object.Model);
+            }
+            if (object.Model && object.Model->Garment && object.Model == Document.GetScene().GetObject(id).Model) {
+                GarmentControls(id,object.Model);
+            }
+            if (!object.Model || !object.Model->Garment) { EquipmentControls(id); }
             if (ImGui::Button("Delete subtree...")) { deleteObject_=id; }
             if (object.Model && object.Model == Document.GetScene().GetObject(id).Model && ImGui::CollapsingHeader("Materials")) {
                 ImGui::TextUnformatted("PBR uses Advanced lighting and the PBR quality setting.");

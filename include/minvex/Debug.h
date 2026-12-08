@@ -57,7 +57,7 @@ struct UiFrameDebugInfo {
 };
 enum class InstancingOutcome {
     Batched, Disabled, PassUnavailable, MaterialOverride, EvaluatedPose, Skinning, Morph,
-    AlphaBlend, FrustumCulled, NoMatchingInstance, Count
+    AlphaBlend, FrustumCulled, NoMatchingInstance, Cloth, Count
 };
 const char* InstancingOutcomeName(InstancingOutcome outcome) noexcept;
 struct ObjectInstancingDebugInfo {

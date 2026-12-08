@@ -16,6 +16,7 @@ void Scene::ValidateLeaderBinding(ObjectId id, const SkeletonBinding& binding) c
 void Scene::SetSharedSkeleton(ObjectId id, SharedSkeletonHandle skeleton) {
     const auto& object = GetObject(id);
     if (!object.Model) { throw std::invalid_argument("Shared Skeleton requires a model instance."); }
+    if (skeleton && object.Model->Garment) { throw std::invalid_argument("A fitted garment uses its wearer's skeleton."); }
     if (skeleton == object.SharedSkeleton) { return; }
     if (object.LeaderPose) { throw std::invalid_argument("Clear Leader Pose before changing Shared Skeleton."); }
     for (const auto& [otherId, other] : objects_) {
@@ -35,6 +36,9 @@ void Scene::SetLeaderPose(ObjectId follower, ObjectId leader) {
     const auto& object = GetObject(follower);
     if (leader) {
         const auto& source = GetObject(leader);
+        if ((object.Model && object.Model->Garment) || (source.Model && source.Model->Garment)) {
+            throw std::invalid_argument("A fitted garment follows its human parent.");
+        }
         if (!object.Model || !source.Model || !object.SharedSkeleton || object.SharedSkeleton != source.SharedSkeleton) {
             throw std::invalid_argument("Leader and follower require the same Shared Skeleton handle.");
         }
@@ -53,6 +57,10 @@ void Scene::SetLeaderPose(ObjectId follower, ObjectId leader) {
 
 std::shared_ptr<const EvaluatedPose> Scene::ResolvePose(ObjectId id, PoseCache& cache) const {
     (void)GetObject(id);
+    const auto& requested = GetObject(id);
+    if (const auto wearer = GarmentWearer(requested); wearer && !requested.Model->Skins.empty()) {
+        return ResolvePose(wearer,cache);
+    }
     std::vector<ObjectId> chain;
     for (auto current = id; current && !cache.contains(current); current = GetObject(current).LeaderPose) { chain.push_back(current); }
     for (auto it = chain.rbegin(); it != chain.rend(); ++it) {

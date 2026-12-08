@@ -96,7 +96,7 @@ Result<void> Viewer::OpenScene(const std::filesystem::path& path) {
         std::vector<detail::ViewerState::ArchivedAsset> library;
         library.reserve(loaded.Value().Assets.size());
         for (const auto& model : loaded.Value().Assets) {
-            library.push_back({model->Id, model->Terrain ? model : nullptr});
+            library.push_back({model->Id, model->Terrain || model->Human ? model : nullptr});
         }
         AssetHotReload watcher;
         if (state_->HotReload) { watcher.Synchronize(registry.Models()); }

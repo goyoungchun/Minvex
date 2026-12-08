@@ -62,6 +62,7 @@ struct MeshLighting {
     bool PackedOcclusion=false;
     std::span<const float> MorphWeights;
     ObjectId Object=NoObject;JointId Node=NoJoint;
+    sg_buffer VertexOverride{};
     sg_buffer Instances{};int InstanceCount=0;unsigned Lod=0;bool Mirrored=false;
 };
 
@@ -93,6 +94,7 @@ public:
     void PrepareInstances();
     void PrepareDoubleSided();
     void PrepareAlphaBlend(bool doubleSided);
+    void RemapVertices(std::span<const Vertex> vertices, std::vector<Vertex>& output) const;
     std::size_t TriangleCount(unsigned lod=0) const noexcept {return (lod && lod<=lodCounts_.size() ? lodCounts_[lod-1]:indexCount_)/3;}
 
 private:
