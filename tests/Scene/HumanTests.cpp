@@ -3,6 +3,7 @@
 #include <minvex/EditorDocument.h>
 
 #include <limits>
+#include <numbers>
 
 namespace {
 
@@ -150,6 +151,208 @@ void WardrobeCatalog() {
     }
 }
 
+void RotateInReferenceSpace(lv::PoseAsset& overrides, const lv::SkeletonAsset& skeleton,
+                            const lv::EvaluatedPose& reference, const char* name, lv::Vec3 axis, float degrees) {
+    const auto joint = lv::FindSkeletonJoint(skeleton,name);
+    auto local = skeleton.Joints[joint].ReferenceLocal;
+    const auto parentInverse = reference.Global[skeleton.Joints[joint].Parent].InverseAffine();
+    const auto origin = parentInverse.TransformPoint({});
+    const auto direction = parentInverse.TransformPoint(axis);
+    const auto halfAngle = degrees*std::numbers::pi_v<float>/360;
+    const auto sine = std::sin(halfAngle), cosine = std::cos(halfAngle);
+    const auto x = (direction.X-origin.X)*sine, y = (direction.Y-origin.Y)*sine, z = (direction.Z-origin.Z)*sine;
+    const auto q = local.Rotation;
+    local.Rotation = {cosine*q.X+x*q.W+y*q.Z-z*q.Y,cosine*q.Y-x*q.Z+y*q.W+z*q.X,
+                      cosine*q.Z+x*q.Y-y*q.X+z*q.W,cosine*q.W-x*q.X-y*q.Y-z*q.Z};
+    overrides.Joints.push_back({joint,local});
+}
+
+void HoodieSettling(lv::HumanPreset preset, bool gravity, bool customCollar = false) {
+    lv::Scene scene;
+    const auto model = lv::MakeHumanModel(preset);
+    const auto body = scene.AddModel(model);
+    lv::GarmentSpec spec;
+    spec.Style = lv::GarmentStyle::Hoodie;
+    const auto hoodie = scene.WearGarment(body,spec);
+    const auto garment = scene.GetObject(hoodie).Model;
+    const auto& pins = garment->Garment->Pins;
+    if (customCollar) {
+        auto fabric = garment->Garment->Fabric;
+        fabric.Damping = 6;
+        fabric.BendCompliance = .06f;
+        fabric.StretchCompliance = .000002f;
+        fabric.SolverIterations = 7;
+        scene.SetCloth(hoodie,pins,fabric);
+    }
+    lv::ClothEnvironment environment;
+    if (!gravity) { environment.Gravity = {}; }
+    scene.SetClothEnvironment(hoodie,environment);
+    test::Check(!scene.GetClothMotion(hoodie)->IsSettled(),"a new cloth binding has no settling history");
+    const auto& skeleton = model->Skeleton;
+    const auto reference = scene.EvaluatePose(body);
+    for (unsigned frame = 0; frame < 30; ++frame) { scene.UpdateCloth(1.0/60); }
+    for (unsigned frame = 1; frame <= 30; ++frame) {
+        const auto blend = frame/30.f;
+        lv::PoseAsset overrides;
+        overrides.SkeletonSignature = skeleton.Signature;
+        RotateInReferenceSpace(overrides,skeleton,reference,"UpperArm.L",{0,0,1},-58*blend);
+        RotateInReferenceSpace(overrides,skeleton,reference,"UpperArm.R",{0,0,1},58*blend);
+        RotateInReferenceSpace(overrides,skeleton,reference,"Forearm.L",{0,1,0},-12*blend);
+        RotateInReferenceSpace(overrides,skeleton,reference,"Forearm.R",{0,1,0},12*blend);
+        scene.GetAnimation(body).ApplyPose(overrides);
+        if (customCollar) {
+            const auto pose = scene.EvaluatePose(body);
+            const auto chest = lv::FindSkeletonJoint(skeleton,"Chest");
+            const auto shoulder = lv::FindSkeletonJoint(skeleton,"UpperArm.L");
+            const auto shoulderPosition = reference.Global[shoulder].TransformPoint({});
+            const auto chestMatrix = pose.Global[chest]*reference.Global[chest].InverseAffine();
+            const auto& skin = model->Skins.front();
+            std::vector<lv::Vec3> targets;
+            for (const auto pin : pins) {
+                const auto& vertex = garment->Meshes[0].Primitives[0].Geometry.Vertices[pin];
+                const auto [x,y,z] = vertex.Position;
+                if (std::abs(x) < shoulderPosition.X+.10f && y > shoulderPosition.Y-.005f) {
+                    targets.push_back(chestMatrix.TransformPoint({x,y,z}));
+                    continue;
+                }
+                lv::Vec3 target;
+                for (std::size_t j = 0; j < vertex.Weights.size(); ++j) {
+                    const auto joint = vertex.Joints[j];
+                    const auto palette = pose.Global[skin.Joints[joint]]*skin.InverseBindMatrices[joint];
+                    const auto p = palette.TransformPoint({x,y,z});
+                    const auto weight = vertex.Weights[j];
+                    target = {target.X+p.X*weight,target.Y+p.Y*weight,target.Z+p.Z*weight};
+                }
+                targets.push_back(target);
+            }
+            scene.SetClothPinTargets(hoodie,targets);
+        }
+        scene.UpdateCloth(1.0/60);
+    }
+    test::Check(!scene.GetClothMotion(hoodie)->IsSettled(),"pose transition clears settling history");
+    float peakSpeed = 0, peakSubstepSpeed = 0;
+    bool finite = true;
+    for (unsigned frame = 0; frame < 6*60; ++frame) {
+        const auto previous = scene.GetClothSurface(hoodie);
+        scene.UpdateCloth(1.0/60);
+        const auto next = scene.GetClothSurface(hoodie);
+        if (frame < 5*60) { continue; }
+        peakSubstepSpeed = std::max(peakSubstepSpeed,scene.GetClothMotion(hoodie)->PeakSpeed);
+        for (std::size_t i = 0; i < next->Vertices.size(); ++i) {
+            const auto& a = previous->Vertices[i].Position;
+            const auto& b = next->Vertices[i].Position;
+            const auto speed = 60*std::hypot(b[0]-a[0],b[1]-a[1],b[2]-a[2]);
+            finite &= std::isfinite(speed);
+            peakSpeed = std::max(peakSpeed,speed);
+        }
+    }
+    std::printf("Hoodie preset %d, gravity %d, custom collar %d: peak frame and step speed %.4f / %.4f m/s\n",
+                static_cast<int>(preset),gravity,customCollar,peakSpeed,peakSubstepSpeed);
+    test::Check(finite && peakSpeed <= lv::ClothSettlingSpeed && peakSubstepSpeed <= lv::ClothSettlingSpeed &&
+                scene.GetClothMotion(hoodie)->SlowSeconds >= 1,"the hoodie stays below 30 mm/s throughout the sixth second");
+    scene.ResetCloth(hoodie);
+    test::Check(!scene.GetClothMotion(hoodie)->IsSettled(),"reset clears settling history");
+}
+
+void GarmentContacts() {
+    test::TemporaryDirectory files;
+    lv::EditorDocument doc;
+    const auto human = doc.CreateHuman(lv::HumanPreset::Female).Value();
+    const auto& scene = doc.GetScene();
+    const auto file = files.File("contact-samples.obj");
+    // One triangle inside the torso, one clear of the body.
+    test::Write(file,"v 0 1.16 .02\nv .02 1.16 .02\nv .01 1.19 .02\n"
+                     "v 1 1.16 1\nv 1.02 1.16 1\nv 1.01 1.19 1\nf 1 2 3\nf 4 5 6\n");
+    doc.ImportModel(file).Value();
+    lv::GarmentSpec spec;
+    spec.Style = lv::GarmentStyle::Custom;
+    spec.Source = doc.Assets().front();
+    spec.ReferenceBody = lv::HumanPreset::Female;
+    spec.Fit.FollowBody = false;
+    spec.Fit.SimulateCloth = false;
+    const auto garment = doc.WearGarment(human,spec).Value();
+    const auto contact = scene.InspectGarmentContact(garment);
+    test::Check(contact.SampleCount == 14 && contact.Penetrations.size() == 7 && contact.MaxDepth > .025f,
+                "contact report classifies garment vertices, edge midpoints and face centers against the body");
+    test::Check(scene.InspectGarmentContact(garment,contact.MaxDepth).Penetrations.empty(),"depth tolerance filters the report");
+    doc.SetVisible(human,false).Value();
+    doc.SetTransform(human,{{2,0,-1},{0,.70710678f,0,.70710678f}}).Value();
+    const auto rotated = scene.InspectGarmentContact(garment);
+    test::Check(rotated.Penetrations.size() == contact.Penetrations.size() && test::Near(rotated.MaxDepth,contact.MaxDepth),
+                "contact report is independent of visibility and stable under world rotation and translation");
+}
+
+void BentLegContact() {
+    lv::Scene scene;
+    const auto body = lv::MakeHumanModel(lv::HumanPreset::Female);
+    const auto human = scene.AddModel(body);
+    lv::GarmentSpec spec;
+    spec.Style = lv::GarmentStyle::WideLegJeans;
+    const auto jeans = scene.WearGarment(human,spec);
+    const auto reference = scene.EvaluatePose(human);
+    for (unsigned frame = 1; frame <= 60; ++frame) {
+        lv::PoseAsset pose;
+        pose.SkeletonSignature = body->Skeleton.Signature;
+        const auto amount = frame/60.f;
+        for (const auto name : {"Hip.L","Hip.R"}) {
+            RotateInReferenceSpace(pose,body->Skeleton,reference,name,{1,0,0},-80*amount);
+        }
+        for (const auto name : {"Shin.L","Shin.R"}) {
+            RotateInReferenceSpace(pose,body->Skeleton,reference,name,{1,0,0},91*amount);
+        }
+        scene.GetAnimation(human).ApplyPose(pose);
+        scene.UpdateCloth(1.0/60);
+    }
+    for (unsigned frame = 0; frame < 60; ++frame) { scene.UpdateCloth(1.0/60); }
+    const auto contact = scene.InspectGarmentContact(jeans);
+    const auto& garment = *scene.GetObject(jeans).Model;
+    std::printf("Seated jeans: %zu of %zu samples deeper than 1 mm, maximum %.3f mm\n",
+                contact.Penetrations.size(),contact.SampleCount,1000*contact.MaxDepth);
+    test::Check(contact.SampleCount > garment.Meshes[0].Primitives[0].Geometry.Vertices.size() && contact.MaxDepth < .025f,
+                "seated wide-leg jeans retain bounded body penetration around the legs and hips");
+}
+
+void GarmentLayers() {
+    test::TemporaryDirectory files;
+    lv::EditorDocument doc;
+    const auto human = doc.CreateHuman(lv::HumanPreset::Male).Value();
+    const auto file = files.File("garment-layer.obj");
+    test::Write(file,"v -.1 2 .7\nv -.1 2 .9\nv .1 2 .9\nv .1 2 .7\nv 0 2 .8\n"
+                     "f 1 2 5\nf 2 3 5\nf 3 4 5\nf 4 1 5\n");
+    doc.ImportModel(file).Value();
+    lv::Scene scene;
+    const auto body = scene.AddModel(doc.GetScene().GetObject(human).Model);
+    lv::GarmentSpec spec;
+    spec.Style = lv::GarmentStyle::Custom;
+    spec.Source = doc.Assets().front();
+    spec.Fit.FollowBody = false;
+    spec.Region = lv::GarmentRegion::Head;
+    const auto& primitive = spec.Source->Meshes.front().Primitives.front().Geometry;
+    for (std::size_t i = 0; i < primitive.Vertices.size(); ++i) {
+        const auto& p = primitive.Vertices[i].Position;
+        if (std::abs(p[0]) > .05f) { spec.CustomPins.push_back(static_cast<std::uint32_t>(i)); }
+    }
+    const auto inner = scene.WearGarment(body,spec);
+    spec.OffsetMeters[1] = -.004f;
+    const auto outer = scene.WearGarment(body,spec);
+    lv::ClothEnvironment environment;
+    environment.Gravity = {};
+    scene.SetClothEnvironment(inner,environment);
+    scene.SetClothEnvironment(outer,environment);
+    const auto centerY = [&](lv::ObjectId garment) {
+        const auto surface = scene.GetClothSurface(garment);
+        const auto v = std::ranges::find_if(surface->Vertices,[](const lv::Vertex& vertex) { return std::abs(vertex.Position[0]) < .05f; });
+        return v->Position[1];
+    };
+    scene.UpdateCloth(1.0/60);
+    test::Check(centerY(outer) < centerY(inner),"layer contact can remain disabled for independent garments");
+    environment.CollideWithInnerGarments = true;
+    scene.SetClothEnvironment(outer,environment);
+    scene.UpdateCloth(1.0/60);
+    test::Check(centerY(outer) >= centerY(inner)+.015f && test::Near(centerY(inner),2),
+                "outer cloth separates from a previous inner snapshot while the inner garment remains in place");
+}
+
 void FitAndPersistence() {
     test::TemporaryDirectory files;
     lv::EditorDocument doc;
@@ -188,6 +391,20 @@ void FitAndPersistence() {
     test::Check(test::Near(smallShoe->Garment->FittedShoeLengthMm,230) &&
                 test::Near(largeShoe->Garment->FittedShoeLengthMm,290) &&
                 largeShoe->ModelBounds.Max.Z > smallShoe->ModelBounds.Max.Z+.05f,"shoe size adjusts length in millimeters");
+    shoeSpec.Fit.ShoeLengthMm = 230;
+    shoeSpec.Fit.FollowBody = true;
+    doc.SetGarment(shoes,shoeSpec).Value();
+    const auto& adapted = scene.GetObject(shoes).Model->Garment->FitReport;
+    test::Check(adapted.BodyAdapted && test::Near(adapted.Requested.ShoeLengthMm,230) &&
+                test::Near(adapted.ShoeLengthAfterGradingMm,230) && adapted.AppliedShoeLengthMm > 230 &&
+                adapted.ShoeLengthIncreasedForClearance,"foot clearance reports requested and applied lengths separately");
+    shoeSpec.Fit.FollowBody = false;
+    shoeSpec.Fit.LengthPercent = 110;
+    doc.SetGarment(shoes,shoeSpec).Value();
+    const auto& fixed = scene.GetObject(shoes).Model->Garment->FitReport;
+    test::Check(!fixed.BodyAdapted && test::Near(fixed.ShoeLengthAfterGradingMm,253) &&
+                test::Near(fixed.AppliedShoeLengthMm,253) && !fixed.ShoeLengthIncreasedForClearance,
+                "fixed fitting retains deliberate grading without applying body clearance");
 
     const auto file = files.File("aligned-garment.obj");
     test::Write(file,"v -.19 .93 .15\nv .19 .93 .15\nv -.19 1.22 .16\nv .19 1.22 .16\n"
@@ -244,6 +461,12 @@ int main() {
         Geometry(lv::HumanPreset::Female);
         Document();
         WardrobeCatalog();
+        HoodieSettling(lv::HumanPreset::Male,true);
+        HoodieSettling(lv::HumanPreset::Female,false);
+        HoodieSettling(lv::HumanPreset::Male,true,true);
+        GarmentContacts();
+        BentLegContact();
+        GarmentLayers();
         FitAndPersistence();
         lv::HumanMeasurements invalid;
         invalid.HeightCm = std::numeric_limits<float>::quiet_NaN();

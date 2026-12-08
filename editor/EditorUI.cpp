@@ -930,6 +930,7 @@ void EditorUI::ViewportPanel() {
             }
             UpdateTerrainContours();
             DrawSurfaceMarks(imageMin.x,imageMin.y,{available.x,available.y});
+            DrawGarmentOverlay(imageMin.x,imageMin.y,{available.x,available.y});
             Viewport.Render(Document.GetScene());
             drawList->ChannelsSetCurrent(0);
             const auto texture=Viewport.Texture();

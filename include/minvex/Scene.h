@@ -3,6 +3,7 @@
 #include <minvex/Asset.h>
 #include <minvex/CinematicCamera.h>
 #include <minvex/Cloth.h>
+#include <minvex/Garment.h>
 #include <minvex/Particles.h>
 #include <minvex/Skeleton.h>
 
@@ -13,7 +14,6 @@
 namespace lv {
 
 struct HumanMeasurements;
-struct GarmentSpec;
 
 class Scene;
 struct Camera;
@@ -252,6 +252,11 @@ public:
     void ClearCloth(ObjectId id);
     bool HasCloth() const noexcept { return !cloths_.empty(); }
     std::shared_ptr<const ClothSurface> GetClothSurface(ObjectId id) const; // Empty when unbound.
+    std::optional<ClothMotion> GetClothMotion(ObjectId id) const; // Empty when unbound.
+    // Sample vertices, edge midpoints and face centers against the posed wearer, independent of camera and visibility.
+    GarmentContactReport InspectGarmentContact(ObjectId id, float toleranceMeters = .001f) const;
+    // Current world-space capsules used by a worn garment. Does not include application-supplied colliders.
+    std::vector<ClothCapsule> GetGarmentColliders(ObjectId id) const;
     void SetClothEnvironment(ObjectId id, ClothEnvironment environment);
     // In pin order. An empty span restores following the object's frame.
     void SetClothPinTargets(ObjectId id, std::span<const Vec3> worldTargets);

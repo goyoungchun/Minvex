@@ -183,8 +183,16 @@ private:
     std::weak_ptr<const lv::ModelAsset> garmentDraftSource_;
     lv::GarmentSpec garmentDraft_;
     lv::GarmentSpec customGarmentDraft_;
+    bool showGarmentAlignment_ = false;
+    std::uint32_t garmentPinDraft_ = 0;
+    std::optional<GarmentSpec> garmentAlignmentSpec_;
+    DebugDraw garmentAlignmentDraw_;
+    std::string garmentAlignmentError_;
+    std::optional<GarmentContactReport> garmentContacts_;
     void GarmentMenu(lv::ObjectId human);
     void GarmentControls(lv::ObjectId id, lv::ModelHandle model);
+    void BuildGarmentAlignment(const GarmentSpec& spec);
+    void DrawGarmentOverlay(float x, float y, ViewportSize size);
     void ImportTerrain(bool png);
     void FinishTerrainStroke(bool cancel);
     bool TerrainInput(float x,float y,ViewportSize size,bool hovered,bool cancel);

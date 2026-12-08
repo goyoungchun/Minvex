@@ -15,7 +15,7 @@ struct GarmentFit {
     float Size = 0; // -1, 0, 1, 2, 3 are S, M, L, XL, XXL. Fractional values interpolate.
     float ShoeLengthMm = 260; // 230 to 290, including intermediate values.
     float WidthPercent = 100, LengthPercent = 100; // Additional pattern dimensions, 75 to 135%.
-    bool FollowBody = true;
+    bool FollowBody = true; // Refit the pattern. False uses the reference dimensions and places it on the wearer.
     bool SimulateCloth = true; // Built-in fabric styles and compatible custom meshes.
     bool operator==(const GarmentFit&) const = default;
 };
@@ -36,6 +36,29 @@ struct GarmentSpec {
     bool operator==(const GarmentSpec&) const = default;
 };
 
+struct GarmentFitReport {
+    GarmentFit Requested;
+    HumanPreset PatternReference = HumanPreset::Male;
+    bool BodyAdapted = false; // Body measurements drive the pattern in the selected fit mode.
+    Bounds RestBoundsMeters; // Fitted mesh before pose and simulation.
+    float ShoeLengthAfterGradingMm = 0; // Requested length after the width/length grading rules.
+    float AppliedShoeLengthMm = 0; // Exterior pattern length, before mesh details such as the sole.
+    bool ShoeLengthIncreasedForClearance = false;
+};
+
+struct GarmentPenetration {
+    std::uint32_t Triangle = 0; // Index in the garment's LOD0 triangle list.
+    Vec3 Position; // Sample on the garment, in world metres.
+    Vec3 BodySurface; // Closest point on the posed body, in world metres.
+    float Depth = 0; // Distance to BodySurface in world metres.
+};
+
+struct GarmentContactReport {
+    std::size_t SampleCount = 0;
+    float MaxDepth = 0; // Among samples deeper than the requested tolerance.
+    std::vector<GarmentPenetration> Penetrations;
+};
+
 struct GarmentData {
     GarmentSpec Spec;
     ModelHandle Body;
@@ -45,6 +68,7 @@ struct GarmentData {
     ClothMaterial Fabric;
     bool UsesCloth = false;
     float FittedShoeLengthMm = 0; // Exterior length, including body and material clearance.
+    GarmentFitReport FitReport;
 };
 
 const char* GarmentName(GarmentStyle style);

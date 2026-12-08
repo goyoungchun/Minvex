@@ -2,8 +2,32 @@
 
 #include <imgui.h>
 
+#include <algorithm>
+#include <cmath>
+
 namespace lv::editor {
 namespace {
+constexpr DebugColor ReferenceColor{.34f,.67f,1,.36f};
+constexpr DebugColor PatternColor{1,1,1,.62f};
+constexpr DebugColor PinColor{1,.68f,.16f,1};
+constexpr DebugColor ColliderColor{.25f,1,.56f,.70f};
+
+const MeshData& FirstMesh(const ModelAsset& model) {
+    return model.Meshes.at(model.Parts.front().MeshIndex).Primitives.front().Geometry;
+}
+
+Vec3 Position(const Vertex& vertex) { return {vertex.Position[0],vertex.Position[1],vertex.Position[2]}; }
+
+void DrawMesh(DebugDraw& draw, const MeshData& mesh, DebugColor color) {
+    const auto stride = std::max<std::size_t>(1,(mesh.Indices.size()/3+2999)/3000)*3;
+    for (std::size_t i = 0; i < mesh.Indices.size(); i += stride) {
+        for (std::size_t j = 0; j < 3; ++j) {
+            draw.DrawLine(Position(mesh.Vertices[mesh.Indices[i+j]]),
+                          Position(mesh.Vertices[mesh.Indices[i+(j+1)%3]]),color);
+        }
+    }
+}
+
 void SourceFitControls(GarmentSpec& draft) {
     auto region = static_cast<int>(draft.Region);
     if (ImGui::Combo("Body region",&region,"Upper body\0Lower body\0Footwear\0Head\0Hand\0")) {
@@ -68,6 +92,10 @@ void EditorUI::GarmentControls(ObjectId id,ModelHandle model) {
         garmentDraftObject_ = id;
         garmentDraftSource_ = model;
         draft = garment.Spec;
+        garmentContacts_.reset();
+        garmentAlignmentSpec_.reset();
+        showGarmentAlignment_ = false;
+        garmentPinDraft_ = 0;
     }
     auto& fit = draft.Fit;
     const bool custom = draft.Style == GarmentStyle::Custom;
@@ -91,6 +119,7 @@ void EditorUI::GarmentControls(ObjectId id,ModelHandle model) {
             ImGui::TreePop();
         }
     }
+    const auto& applied = garment.FitReport;
     if ((custom ? draft.Region : GetGarmentRegion(draft.Style)) == GarmentRegion::Footwear) {
         for (unsigned i = 0; i < 7; ++i) {
             if (i) { ImGui::SameLine(); }
@@ -99,7 +128,11 @@ void EditorUI::GarmentControls(ObjectId id,ModelHandle model) {
             if (ImGui::SmallButton(label.c_str())) { fit.ShoeLengthMm = size; }
         }
         ImGui::SliderFloat("Shoe length",&fit.ShoeLengthMm,230,290,"%.0f mm",ImGuiSliderFlags_AlwaysClamp);
-        ImGui::Text("Applied length %.0f mm",garment.FittedShoeLengthMm);
+        if (applied.AppliedShoeLengthMm > 0) {
+            ImGui::Text("Requested %.1f mm | graded %.1f mm | applied %.1f mm",
+                        applied.Requested.ShoeLengthMm,applied.ShoeLengthAfterGradingMm,applied.AppliedShoeLengthMm);
+            if (applied.ShoeLengthIncreasedForClearance) { ImGui::TextWrapped("Applied length includes foot clearance."); }
+        }
     } else {
         const char* labels[]{"S","M","L","XL","XXL"};
         for (int i = 0; i < 5; ++i) {
@@ -110,7 +143,11 @@ void EditorUI::GarmentControls(ObjectId id,ModelHandle model) {
     }
     ImGui::SliderFloat("Width",&fit.WidthPercent,75,135,"%.0f%%",ImGuiSliderFlags_AlwaysClamp);
     ImGui::SliderFloat("Length",&fit.LengthPercent,75,135,"%.0f%%",ImGuiSliderFlags_AlwaysClamp);
-    ImGui::Checkbox("Adapt pattern to body",&fit.FollowBody);
+    auto fitMode = fit.FollowBody ? 1 : 0;
+    if (ImGui::Combo("Pattern fit",&fitMode,"Fixed pattern\0Fit to body\0")) { fit.FollowBody = fitMode == 1; }
+    const auto& [low,high] = applied.RestBoundsMeters;
+    ImGui::Text("Applied %s mesh (W x H x D) %.1f x %.1f x %.1f cm",applied.BodyAdapted ? "body-fit" : "fixed",
+                100*(high.X-low.X),100*(high.Y-low.Y),100*(high.Z-low.Z));
     if (custom || IsFabricGarment(draft.Style)) { ImGui::Checkbox("Simulate fabric",&fit.SimulateCloth); }
     if (custom && fit.SimulateCloth && ImGui::TreeNode("Fabric settings")) {
         auto& m = draft.CustomFabric;
@@ -118,6 +155,20 @@ void EditorUI::GarmentControls(ObjectId id,ModelHandle model) {
         ImGui::DragFloat("Stretch compliance",&m.StretchCompliance,.000001f,0,10,"%.7f",ImGuiSliderFlags_AlwaysClamp);
         ImGui::DragFloat("Bend compliance",&m.BendCompliance,.05f,0,10000,"%.2f",ImGuiSliderFlags_AlwaysClamp);
         ImGui::Checkbox("Weld coincident seams",&m.WeldSeams);
+        if (draft.CustomPins.empty()) { ImGui::TextDisabled("Pins follow the top seam."); }
+        ImGui::InputScalar("Source vertex",ImGuiDataType_U32,&garmentPinDraft_);
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Add pin") && std::ranges::find(draft.CustomPins,garmentPinDraft_) == draft.CustomPins.end()) {
+            draft.CustomPins.push_back(garmentPinDraft_);
+        }
+        for (auto pin = draft.CustomPins.begin(); pin != draft.CustomPins.end(); ++pin) {
+            ImGui::PushID(static_cast<int>(pin-draft.CustomPins.begin()));
+            ImGui::Text("Vertex %u",*pin);
+            ImGui::SameLine();
+            const bool remove = ImGui::SmallButton("Remove");
+            ImGui::PopID();
+            if (remove) { draft.CustomPins.erase(pin); break; }
+        }
         ImGui::TreePop();
     }
     ImGui::BeginDisabled(draft == garment.Spec);
@@ -126,5 +177,100 @@ void EditorUI::GarmentControls(ObjectId id,ModelHandle model) {
     if (ImGui::Button("Revert draft")) { draft = garment.Spec; }
     ImGui::EndDisabled();
     ImGui::EndDisabled();
+
+    const auto& scene = Document.GetScene();
+    if (const auto motion = scene.GetClothMotion(id)) {
+        ImGui::Text("%s | peak %.1f mm/s",motion->IsSettled() ? "Settled" : "Settling",1000*motion->PeakSpeed);
+    }
+    if (custom) {
+        ImGui::Checkbox("Show source alignment",&showGarmentAlignment_);
+        if (showGarmentAlignment_) {
+            if (garmentAlignmentSpec_ != draft) { BuildGarmentAlignment(draft); }
+            ImGui::TextWrapped("Reference body in blue, aligned pattern in white, pins in orange and collision capsules in green.");
+            if (!garmentAlignmentError_.empty()) { ImGui::TextWrapped("%s",garmentAlignmentError_.c_str()); }
+        }
+    }
+    if (ImGui::Button("Check body penetration")) {
+        try { garmentContacts_ = scene.InspectGarmentContact(id); }
+        catch (const std::invalid_argument& error) { ShowError({ErrorCode::InvalidArgument,error.what(),{}, {}}); }
+    }
+    if (garmentContacts_) {
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Clear marks")) { garmentContacts_.reset(); }
+    }
+    if (garmentContacts_) {
+        ImGui::TextWrapped("%zu of %zu samples exceeded 1 mm at the time of the check. Maximum depth %.1f mm.",
+                          garmentContacts_->Penetrations.size(),garmentContacts_->SampleCount,1000*garmentContacts_->MaxDepth);
+    }
+}
+
+void EditorUI::BuildGarmentAlignment(const GarmentSpec& spec) {
+    garmentAlignmentSpec_ = spec;
+    garmentAlignmentDraw_.Clear();
+    garmentAlignmentError_.clear();
+    auto draft = spec;
+    draft.Fit.FollowBody = false;
+    const auto reference = MakeHumanModel(draft.ReferenceBody);
+    DrawMesh(garmentAlignmentDraw_,FirstMesh(*reference),ReferenceColor);
+    try {
+        // The preview lives in a temporary scene so pin and topology validation cannot edit the document.
+        Scene preview;
+        const auto body = preview.AddModel(reference);
+        draft.Fit.SimulateCloth = false;
+        draft.CustomPins.clear();
+        const auto rigid = MakeGarmentModel(reference,draft);
+        DrawMesh(garmentAlignmentDraw_,FirstMesh(*rigid),PatternColor);
+        draft.Fit.SimulateCloth = true;
+        draft.CustomPins = spec.CustomPins;
+        const auto cloth = preview.WearGarment(body,draft);
+        const auto& model = *preview.GetObject(cloth).Model;
+        const auto& mesh = FirstMesh(model);
+        for (const auto pin : model.Garment->Pins) {
+            const auto p = Position(mesh.Vertices[pin]);
+            constexpr float r = .005f;
+            garmentAlignmentDraw_.DrawLine({p.X-r,p.Y,p.Z},{p.X+r,p.Y,p.Z},PinColor);
+            garmentAlignmentDraw_.DrawLine({p.X,p.Y-r,p.Z},{p.X,p.Y+r,p.Z},PinColor);
+            garmentAlignmentDraw_.DrawLine({p.X,p.Y,p.Z-r},{p.X,p.Y,p.Z+r},PinColor);
+        }
+        for (const auto& capsule : preview.GetGarmentColliders(cloth)) {
+            garmentAlignmentDraw_.DrawCapsule(capsule.Start,capsule.End,capsule.Radius,ColliderColor,12);
+        }
+    } catch (const std::exception& error) {
+        garmentAlignmentError_ = error.what();
+    }
+}
+
+void EditorUI::DrawGarmentOverlay(float x, float y, ViewportSize size) {
+    if (Document.Selection() != garmentDraftObject_ || garmentDraftSource_.expired() ||
+        (!showGarmentAlignment_ && !garmentContacts_)) { return; }
+    const auto& scene = Document.GetScene();
+    const auto view = scene.MainCamera.ViewProjection(Viewport.Aspect());
+    const auto world = scene.GetWorldTransform(garmentDraftObject_);
+    const auto project = [&](const Mat4& matrix, Vec3 p) -> std::optional<ImVec2> {
+        const auto q = matrix.TransformPoint(p);
+        const auto& m = matrix.Elements;
+        const auto w = m[3]*p.X+m[7]*p.Y+m[11]*p.Z+m[15];
+        if (w <= 0 || q.Z < 0 || q.Z > w) { return std::nullopt; }
+        return ImVec2{x+(.5f+.5f*q.X/w)*size.Width,y+(.5f-.5f*q.Y/w)*size.Height};
+    };
+    auto* draw = ImGui::GetWindowDrawList();
+    draw->PushClipRect({x,y},{x+size.Width,y+size.Height},true);
+    if (showGarmentAlignment_) {
+        const auto clip = view*world;
+        for (const auto& line : garmentAlignmentDraw_.Lines()) {
+            const auto a = project(clip,line.Start), b = project(clip,line.End);
+            const auto& c = line.Color;
+            if (a && b) { draw->AddLine(*a,*b,ImGui::ColorConvertFloat4ToU32({c[0],c[1],c[2],c[3]})); }
+        }
+    }
+    if (garmentContacts_) {
+        for (const auto& contact : garmentContacts_->Penetrations) {
+            const auto a = project(view,contact.Position), b = project(view,contact.BodySurface);
+            constexpr auto red = IM_COL32(255,84,66,220);
+            if (a && b) { draw->AddLine(*a,*b,red); }
+            if (a) { draw->AddCircleFilled(*a,2,red,6); }
+        }
+    }
+    draw->PopClipRect();
 }
 } // namespace lv::editor

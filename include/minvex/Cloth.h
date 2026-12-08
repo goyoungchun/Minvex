@@ -45,6 +45,8 @@ struct ClothEnvironment {
     Vec3 WindVelocity{}; // World m/s. Change this over time to drive gusts.
     std::optional<float> GroundHeight; // Optional horizontal collision plane at world Y.
     std::vector<ClothCapsule> Capsules;
+    // A worn garment can collide against earlier simulated garments on the same wearer.
+    bool CollideWithInnerGarments = false;
 };
 
 struct ClothSurface {
@@ -52,6 +54,13 @@ struct ClothSurface {
     Bounds WorldBounds;
     std::uint64_t Revision = 0;
     bool Mirrored = false;
+};
+
+inline constexpr float ClothSettlingSpeed = .03f; // World metres per second.
+struct ClothMotion {
+    float PeakSpeed = 0; // Fastest particle, including pins, across the most recent simulated update.
+    double SlowSeconds = 0; // Consecutive simulated time at or below ClothSettlingSpeed.
+    bool IsSettled() const noexcept { return SlowSeconds >= .5; }
 };
 
 } // namespace lv

@@ -217,7 +217,7 @@ Editor의 **Window → Particles**에서 객체에 효과를 만들고, 이미�
 
 Editor의 **Hierarchy → + Human**에서 남성·여성 기본 인체 모델을 추가합니다. **Inspector → Body measurements**에서 키, 몸무게, 가슴·허리·엉덩이 둘레, 팔다리와 몸통 길이 등 13개 치수를 조절할 수 있습니다. C++에서는 `minvex::assets`의 `MakeHumanModel()`로 생성하며, 장면에는 모델의 프리셋과 입력 치수가 저장됩니다. [기본 인체 모델 API](docs/API.md#기본-인체-모델) · [원본 모델 및 라이선스](NOTICE)
 
-인체를 선택하고 **Inspector → Add garment**에서 상의, 하의, 신발, 모자·안경·헤드폰·가방을 입힐 수 있습니다. 기본 13종은 Minvex가 저폴리 메시로 생성합니다. 의상 객체의 **Garment fitting**에서 S–XXL, 신발 230–290mm, 너비·길이와 체형 반영을 조절합니다. 상의·하의에는 원단 변형 미리보기를 켤 수 있습니다. 직접 제작한 의상은 기준 자세에 맞춰 가져온 뒤 **Add garment → Fit imported asset**에서 치수 조절을 적용합니다. [의상 제작 및 피팅 API](docs/API.md#의상-제작-및-피팅)
+인체를 선택하고 **Inspector → Add garment**에서 상의, 하의, 신발, 모자·안경·헤드폰·가방을 입힐 수 있습니다. 기본 13종은 Minvex가 저폴리 메시로 생성합니다. **Garment fitting**에서 고정 패턴과 체형 맞춤을 선택하고 요청한 신발 길이와 적용된 길이를 확인할 수 있습니다. 원단 미리보기는 정착 상태와 인체 관통 위치를 표시합니다. 제작한 의상은 **Add garment → Fit imported asset**에서 입힌 뒤 **Show source alignment**로 기준 인체와 정렬된 패턴, 고정점 및 충돌 캡슐을 함께 확인할 수 있습니다. [의상 제작 및 피팅 API](docs/API.md#의상-제작-및-피팅)
 
 ## 실행 요구사항
 

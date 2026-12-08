@@ -1,5 +1,6 @@
 #include "GarmentPatterns.h"
 #include "ImportCommon.h"
+#include "../core/TriangleClosest.h"
 
 #include <algorithm>
 #include <cmath>
@@ -103,6 +104,7 @@ detail::GarmentPattern CustomPattern(const GarmentSpec& spec, const detail::Garm
     ValidateMesh(result.Mesh);
     const auto& angles = spec.RotationDegrees;
     if (!InRange(spec.SourceScale,.00001f,100.f) ||
+        !std::ranges::all_of(spec.OffsetMeters,[](float p) { return std::isfinite(p); }) ||
         !std::ranges::all_of(angles,[](float a) { return InRange(a,-3600.f,3600.f); })) {
         throw std::invalid_argument("Invalid imported garment alignment.");
     }
@@ -231,14 +233,77 @@ std::uint16_t PaletteIndex(const ModelAsset& body, std::string_view name) {
     if (found == indices.end()) { throw std::invalid_argument("The garment requires a deform joint."); }
     return static_cast<std::uint16_t>(found-indices.begin());
 }
+
+struct BodyTriangle {
+    std::array<const Vertex*,3> Vertices;
+    Bounds Box;
+};
+
+void BindTrouserVertex(Vertex& vertex, std::span<const BodyTriangle> triangles, std::uint16_t pelvis, float legBlend) {
+    const auto point = Point(vertex);
+    float best = std::numeric_limits<float>::infinity();
+    const BodyTriangle* closest = nullptr;
+    std::array<float,3> barycentric{};
+    for (const auto& triangle : triangles) {
+        const auto& [lo,hi] = triangle.Box;
+        const Vec3 boxPoint{std::clamp(point.X,lo.X,hi.X),std::clamp(point.Y,lo.Y,hi.Y),std::clamp(point.Z,lo.Z,hi.Z)};
+        if (DistanceSquared(point,boxPoint) >= best) { continue; }
+        const auto& [first,second,third] = triangle.Vertices;
+        const auto a = Point(*first), b = Point(*second), c = Point(*third);
+        const auto weights = detail::ClosestTriangleWeights(point,a,b,c);
+        const Vec3 surface{a.X*weights[0]+b.X*weights[1]+c.X*weights[2],
+                           a.Y*weights[0]+b.Y*weights[1]+c.Y*weights[2],
+                           a.Z*weights[0]+b.Z*weights[1]+c.Z*weights[2]};
+        const auto distance = DistanceSquared(point,surface);
+        if (distance < best) { best = distance; closest = &triangle; barycentric = weights; }
+    }
+    std::array<float,MaxSkinJoints> jointWeights{};
+    jointWeights[pelvis] = 1-legBlend;
+    for (std::size_t i = 0; i < barycentric.size(); ++i) {
+        const auto& v = *closest->Vertices[i];
+        for (std::size_t j = 0; j < v.Joints.size(); ++j) {
+            jointWeights[v.Joints[j]] += barycentric[i]*v.Weights[j]*legBlend;
+        }
+    }
+    float sum = 0;
+    for (std::size_t i = 0; i < vertex.Joints.size(); ++i) {
+        const auto max = std::ranges::max_element(jointWeights);
+        vertex.Joints[i] = static_cast<std::uint16_t>(max-jointWeights.begin());
+        vertex.Weights[i] = *max;
+        sum += *max;
+        *max = 0;
+    }
+    for (auto& weight : vertex.Weights) { weight /= sum; }
+}
+
 void BindGarment(MeshData& mesh, const detail::GarmentFigure& figure, const GarmentData& data, GarmentRegion region) {
     const auto& body = *data.Body;
     const auto head = PaletteIndex(body,"Head"), hand = PaletteIndex(body,"Palm.R"), pelvis = PaletteIndex(body,"Pelvis");
     const auto left = PaletteIndex(body,"Foot.L"), right = PaletteIndex(body,"Foot.R");
     std::vector<const Vertex*> byHeight;
-    byHeight.reserve(figure.BodyMesh.Vertices.size());
-    for (const auto& point : figure.BodyMesh.Vertices) { byHeight.push_back(&point); }
-    std::stable_sort(byHeight.begin(),byHeight.end(),[](const Vertex* a,const Vertex* b) { return a->Position[1] < b->Position[1]; });
+    if (region == GarmentRegion::UpperBody) {
+        byHeight.reserve(figure.BodyMesh.Vertices.size());
+        for (const auto& point : figure.BodyMesh.Vertices) { byHeight.push_back(&point); }
+        std::stable_sort(byHeight.begin(),byHeight.end(),[](const Vertex* a,const Vertex* b) { return a->Position[1] < b->Position[1]; });
+    }
+    std::vector<BodyTriangle> triangles;
+    if (region == GarmentRegion::LowerBody && data.Spec.Style != GarmentStyle::PleatedSkirt) {
+        const auto& indices = figure.BodyMesh.Indices;
+        const auto& vertices = figure.BodyMesh.Vertices;
+        triangles.reserve(indices.size()/3);
+        for (std::size_t i = 0; i < indices.size(); i += 3) {
+            const auto& a = vertices[indices[i]], &b = vertices[indices[i+1]], &c = vertices[indices[i+2]];
+            Bounds box;
+            const auto axes = {&Vec3::X,&Vec3::Y,&Vec3::Z};
+            std::size_t axis = 0;
+            for (const auto coordinate : axes) {
+                box.Min.*coordinate = std::min({a.Position[axis],b.Position[axis],c.Position[axis]});
+                box.Max.*coordinate = std::max({a.Position[axis],b.Position[axis],c.Position[axis]});
+                ++axis;
+            }
+            triangles.push_back({{&a,&b,&c},box});
+        }
+    }
     for (auto& vertex : mesh.Vertices) {
         const auto p = Point(vertex);
         auto joint = pelvis;
@@ -246,9 +311,12 @@ void BindGarment(MeshData& mesh, const detail::GarmentFigure& figure, const Garm
         case GarmentRegion::Head: joint = head; break;
         case GarmentRegion::Hand: joint = hand; break;
         case GarmentRegion::Footwear: joint = p.X >= 0 ? left : right; break;
-        case GarmentRegion::LowerBody:
-            if (data.Spec.Style == GarmentStyle::PleatedSkirt || p.Y >= figure.Crotch+.035f) { break; }
-            [[fallthrough]];
+        case GarmentRegion::LowerBody: {
+            const float t = std::clamp((figure.Waist-.026f-p.Y)/.09f,0.f,1.f);
+            if (triangles.empty() || t == 0) { break; }
+            BindTrouserVertex(vertex,triangles,pelvis,t*t*(3-2*t));
+            continue;
+        }
         case GarmentRegion::UpperBody: {
             const Vertex* nearest = nullptr;
             float distance = std::numeric_limits<float>::max();
@@ -418,7 +486,10 @@ ModelHandle MakeGarmentModel(const ModelHandle& body, const GarmentSpec& spec) {
     if (custom || !fit.FollowBody) {
         const auto reference = MakeHumanModel(custom ? spec.ReferenceBody : body->Human->Preset);
         const detail::GarmentFigure original(*reference);
-        if (custom) { pattern = CustomPattern(spec,original,figure,cloth); }
+        if (custom) {
+            pattern = CustomPattern(spec,original,figure,cloth);
+            ValidateMesh(pattern.Mesh);
+        }
         else {
             pattern = detail::CutGarment(original,spec);
             Place(pattern,original,figure,region);
@@ -434,12 +505,22 @@ ModelHandle MakeGarmentModel(const ModelHandle& body, const GarmentSpec& spec) {
     data->UsesCloth = cloth;
     data->Fabric = custom ? spec.CustomFabric : Fabric(spec.Style);
     data->FittedShoeLengthMm = pattern.ShoeLengthMm;
+    auto& fitReport = data->FitReport;
+    fitReport.Requested = fit;
+    fitReport.PatternReference = custom ? spec.ReferenceBody : body->Human->Preset;
+    fitReport.BodyAdapted = fit.FollowBody;
+    if (region == GarmentRegion::Footwear) {
+        const float length = fit.LengthPercent*.01f*(1+.025f*fit.Size);
+        fitReport.ShoeLengthAfterGradingMm = fit.ShoeLengthMm*length;
+        fitReport.AppliedShoeLengthMm = pattern.ShoeLengthMm;
+        fitReport.ShoeLengthIncreasedForClearance = fit.FollowBody &&
+            fitReport.AppliedShoeLengthMm > fitReport.ShoeLengthAfterGradingMm+.001f;
+    }
     if (cloth) { Colliders(*data,figure,region); }
     BindGarment(pattern.Mesh,figure,*data,region);
     detail::FinishGarmentMesh(pattern.Mesh);
     auto model = std::make_shared<ModelAsset>();
     model->Format = AssetFormat::Custom;
-    model->Garment = std::move(data);
     model->Nodes = body->Nodes;
     model->Skeleton = body->Skeleton;
     model->Skins = body->Skins;
@@ -471,6 +552,8 @@ ModelHandle MakeGarmentModel(const ModelHandle& body, const GarmentSpec& spec) {
         bounds.Min = {std::min(bounds.Min.X,q.X),std::min(bounds.Min.Y,q.Y),std::min(bounds.Min.Z,q.Z)};
         bounds.Max = {std::max(bounds.Max.X,q.X),std::max(bounds.Max.Y,q.Y),std::max(bounds.Max.Z,q.Z)};
     }
+    fitReport.RestBoundsMeters = model->ModelBounds;
+    model->Garment = std::move(data);
     model->Meshes.push_back({GarmentName(spec.Style),{{std::move(pattern.Mesh),materialIndex,!cloth}}});
     ValidateModel(*model);
     return model;

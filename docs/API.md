@@ -244,11 +244,13 @@ scene.SetGarment(worn, shirt);
 scene.UpdateCloth(1.0 / 60.0);
 ```
 
-`Size`의 -1, 0, 1, 2, 3은 S, M, L, XL, XXL에 대응하며 중간값을 허용합니다. 사이즈 단계는 내장 패턴의 비율입니다. `WidthPercent`와 `LengthPercent`는 75–135 범위입니다. 신발의 `ShoeLengthMm`는 230–290mm를 받습니다. `FollowBody=true`이면 선택한 치수를 유지한 채 체형에 맞춰 기준 형상을 다시 계산합니다. 체형을 반영한 신발은 발 여유를 위해 외형을 넓힐 수 있고 `FittedShoeLengthMm`로 적용 길이를 조회할 수 있습니다. `FollowBody=false`는 기본 인체에 맞춰 생성한 패턴 치수를 사용하고 착장 기준 위치를 옮깁니다.
+`Size`의 -1, 0, 1, 2, 3은 S, M, L, XL, XXL에 대응하며 중간값을 허용합니다. 사이즈 단계는 패턴의 그레이딩 비율입니다. `WidthPercent`와 `LengthPercent`는 75–135 범위입니다. 신발의 `ShoeLengthMm`는 230–290mm를 받습니다. **Fit to body**(`FollowBody=true`)는 입력한 체형에 맞춰 패턴을 다시 계산합니다. **Fixed pattern**(`FollowBody=false`)은 내장 의상에서 착용자와 같은 기본 인체 프리셋의 치수를 사용하고, 외부 의상에서 `ReferenceBody` 기준의 소스 패턴을 사용합니다. 상품별로 제작한 메시를 비교하려면 외부 의상과 고정 패턴을 함께 사용합니다. `Size=0`, `WidthPercent=100`, `LengthPercent=100`을 쓰면 추가 그레이딩 없이 배치합니다. 외부 신발은 고정 패턴에서도 `ShoeLengthMm`에 따라 길이 축이 맞춰집니다.
 
-원단은 고정점과 인체 근사 캡슐을 따라 움직이며 Viewer, Embedded와 Editor에서 기존 CPU 천 솔버로 갱신합니다. 원단 종류마다 밀도와 늘어남·휘어짐 설정이 다릅니다. 신발과 액세서리는 부위별 본 자세를 따릅니다. 캡슐에 가깝지 않은 실루엣에서 관통이 생길 수 있으며, 천 자체 충돌·의상 겹 충돌·실물 착용감 예측은 검증 범위 밖입니다. [천 시뮬레이션](#천-시뮬레이션)
+`model->Garment->FitReport`에서 요청값(`Requested`), 기준 인체(`PatternReference`), 체형 맞춤 여부(`BodyAdapted`)와 자세 적용 전 메시 경계(`RestBoundsMeters`)를 읽습니다. 신발은 그레이딩 직후의 길이(`ShoeLengthAfterGradingMm`), 발 여유를 적용한 패턴 길이(`AppliedShoeLengthMm`), 발 여유로 길이를 늘렸는지(`ShoeLengthIncreasedForClearance`)를 제공하며 `FittedShoeLengthMm`도 패턴 길이를 계속 반환합니다. 밑창 등 디테일을 포함한 메시 전체 치수는 경계에서 읽습니다.
 
-사용자 모델은 `GarmentStyle::Custom`, `Source`, `ReferenceBody`, `Region`을 설정합니다. `Source`는 단일 정적 삼각형 프리미티브입니다. **Source alignment** 또는 `OffsetMeters`, `RotationDegrees`, `SourceScale`로 지정한 인체 프리셋의 +Z 방향, 미터 단위 T자 자세에 정렬합니다. UV와 재질을 유지하고 형상과 노멀을 갱신합니다. 천 물리는 원본 정점 번호의 `CustomPins`와 `CustomFabric`으로 조절합니다. 핀 목록이 비어 있으면 위쪽 솔기를 고정합니다. 천의 정점·삼각형·인스턴스 제한은 `Cloth.h`를 따릅니다. 지원 범위를 벗어난 입력은 `std::invalid_argument`로 보고하고 Editor에서는 오류를 표시합니다.
+원단은 고정점과 본을 따라 움직입니다. 천 솔버는 상·하의의 인체 캡슐 충돌 뒤 자세를 적용한 인체 삼각형 표면을 사용해 움직이는 천 정점의 근거리 관통을 보정합니다. 체형 맞춤 원단은 자세에 맞춘 늘어남과 굽힘 기준을 사용합니다. 신발과 액세서리는 부위별 본 자세를 따릅니다. `scene.InspectGarmentContact(worn)`은 화면과 독립적으로 LOD0 정점, 변의 중점, 면 중심을 샘플링합니다. 보고서는 검사 수, 최대 깊이, 허용오차를 넘은 지점의 의상 삼각형 번호와 월드 좌표를 담습니다. 기본 허용오차는 1mm이며 깊이는 현재 인체 표면의 가장 가까운 점까지의 거리입니다. 샘플 사이에 생기는 교차는 놓칠 수 있습니다. `GetGarmentColliders()`는 현재 의상에 적용되는 SDK 캡슐을 반환합니다. [천 시뮬레이션](#천-시뮬레이션)
+
+사용자 모델은 `GarmentStyle::Custom`, `Source`, `ReferenceBody`, `Region`을 설정합니다. `Source`는 단일 정적 삼각형 프리미티브입니다. **Source alignment** 또는 `OffsetMeters`, `RotationDegrees`, `SourceScale`로 지정한 인체 프리셋의 +Z 방향, 미터 단위 T자 자세에 정렬합니다. UV와 재질을 유지하고 형상과 노멀을 갱신합니다. 천 물리는 원본 정점 번호의 `CustomPins`와 `CustomFabric`으로 조절합니다. 핀 목록이 비어 있으면 위쪽 솔기를 고정합니다. **Show source alignment**는 기준 인체, 정렬된 패턴, 고정점과 충돌 캡슐을 표시하고 원단에 사용할 수 있는지 검사합니다. 메시 위상 오류에는 삼각형이나 정점 번호가 표시됩니다. 천의 정점·삼각형·인스턴스 제한은 `Cloth.h`를 따릅니다. 잘못된 입력은 `std::invalid_argument`로 보고합니다.
 
 의상 편집은 장면 소유 스레드에서 실행합니다. 장면 v22는 체형·사이즈·원단과 외부 소스 참조를 저장하며 로드 시 메시와 물리 바인딩을 재생성합니다. 기본 의상은 별도 모델 파일을 요구하지 않습니다. 외부 의상은 장면과 함께 소스 파일 및 의존성을 보관합니다. Editor의 **Apply fitting**은 Undo/Redo를 지원합니다.
 
@@ -460,11 +462,12 @@ scene.SetClothEnvironment(cape, air);
 - 강제력과 캡슐은 월드 좌표를 사용합니다. 관절이 있는 캐릭터는 앱이 최신 캡슐 끝점과 핀 목표를 설정합니다. 캡슐 끝점이 같으면 구로 취급합니다. 바람은 월드 m/s이며 수직·수평 방향을 모두 사용할 수 있습니다. 기본 중력은 `{0, -9.80665f, 0}`m/s²입니다.
 - `UpdateCloth()`는 1/120초 고정 간격으로 실행합니다. 호출당 최대 0.1초를 누적하며 초과 시간은 버립니다. 0초는 진행하지 않습니다. Viewer는 기본적으로 `OnFrame` 뒤에 진행하며 `ViewerRunOptions::AdvanceCloth=false`로 직접 제어할 수 있습니다. Embedded는 `Update(scene, dt)`에서 진행하고 `Render()`는 현재 스냅샷을 사용합니다.
 - `GetClothSurface()`는 월드 공간 정점·법선과 경계를 담은 읽기 전용 소유 스냅샷을 반환합니다. 이전 스냅샷은 Scene이 다음 상태를 발행하거나 제거돼도 읽을 수 있습니다. 연결이 없으면 빈 핸들을 반환합니다. 렌더링, 그림자, 표면 피킹과 경계는 변형된 LOD0 형상을 사용합니다. Scene과 모델은 기존 소유 스레드·불변 에셋 계약을 따릅니다.
+- `GetClothMotion()`은 마지막으로 진행한 `UpdateCloth()`의 모든 하위 단계에서 측정한 최대 정점 속도(`PeakSpeed`, 월드 m/s)와 최대 속도가 30mm/s 이하로 연속 유지된 시뮬레이션 시간(`SlowSeconds`)을 반환합니다. 핀도 측정에 포함합니다. `IsSettled()`는 이 상태가 0.5초 이상 지속되었을 때 참입니다. 하위 단계가 실행되지 않으면 직전 값이 유지되며, 새 바인딩과 `ResetCloth()`는 이력을 초기화합니다. 천 바인딩이 없으면 빈 `std::optional`을 반환합니다.
 - `ResetCloth()`는 현재 객체 변환에서 정지 상태의 메시를 다시 만듭니다. 바람·충돌체·핀 목표 설정은 유지되고 다음 단계부터 적용됩니다. `ClearCloth()`, 대상 모델 교체와 객체 제거는 바인딩을 해제합니다.
 
 한 장면당 천 16개, 인스턴스당 원본 정점 8,192개, 삼각형 16,384개, 캡슐 16개, 하위 단계당 1–16회 반복을 허용합니다. 입력 월드 좌표는 축별 ±1,000,000m, 중력은 ±1,000m/s², 바람은 ±100m/s입니다. 잘못된 형상·핀·시간·재질과 한도 초과는 `std::invalid_argument`로 보고합니다. 상세 재질 필드와 기본값은 공개 헤더를 참조합니다. [Cloth.h](../include/minvex/Cloth.h)
 
-충돌은 천 정점과 지정한 캡슐·수평 바닥 사이에서 이산적으로 계산합니다. 천 자체와 여러 옷 겹 사이의 충돌, 임의 삼각형 충돌체, 스키닝과 함께 움직이는 프리미티브는 지원 범위 밖입니다. 천 바인딩은 현재 C++ Scene의 런타임 상태이며 Scene 파일에 기록되지 않습니다. 파일을 다시 열면 앱이 바인딩을 설정합니다. [망토 Quick Start](../examples/QuickStart/Cloth.cpp)
+충돌은 이산적으로 계산합니다. 일반 천에는 캡슐·수평 바닥을, 기본 인체에 착장한 상·하의에는 본을 따르는 캡슐과 자세를 적용한 인체 메시를 사용합니다. 겹쳐 입힐 때는 안쪽 의상을 먼저 생성하고, 바깥 의상의 `ClothEnvironment::CollideWithInnerGarments`를 켭니다. 바깥쪽 가동 정점은 같은 인체에 먼저 입힌 원단의 직전 스냅샷과 근거리에서 단방향으로 접촉합니다. 바깥을 향하는 면 감기 순서가 필요합니다. 천 자체 충돌, 연속 충돌 검출, 임의 삼각형 충돌체는 지원 범위 밖입니다. Scene v22가 재생성하는 착장 바인딩 외의 천 설정과 원단 겹 충돌 옵션은 앱에서 다시 설정합니다. [망토 Quick Start](../examples/QuickStart/Cloth.cpp)
 
 ### 지형 격자와 측량
 
