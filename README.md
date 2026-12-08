@@ -64,7 +64,7 @@ cmake --build quickstart-build
 
 앱 코드에서 실제 렌더 프레임 수와 제출 통계는 `Viewer::GetTelemetry()`로 확인합니다. [Viewer 실행 검사](docs/API.md#viewer-실행-검사)
 
-Minvex 1.2.2의 C++ SDK는 `ViewerOptions::GpuPools`로 Standalone Viewer의 GPU 슬롯을 설정하고, 활성 렌더 세션에서 이미터·UI 갱신·객체별 배치 사유와 GPU 풀 점유량을 진단할 수 있습니다. [GPU 풀 설정과 진단](docs/API.md#standalone-viewer-gpu-풀)
+Minvex C++ SDK는 `ViewerOptions::GpuPools`로 Standalone Viewer의 GPU 슬롯을 설정하고, 활성 렌더 세션에서 이미터·UI 갱신·객체별 배치 사유와 GPU 풀 점유량을 진단할 수 있습니다. [GPU 풀 설정과 진단](docs/API.md#standalone-viewer-gpu-풀)
 
 #### GLB 정비 매뉴얼 실행
 

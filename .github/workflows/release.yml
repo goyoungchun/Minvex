@@ -8,7 +8,7 @@ on:
         description: Existing release tag to build and publish
         type: string
         required: true
-        default: v1.2.2
+        default: v1.3.0
       verify_existing:
         description: Verify archives from this revision for an existing release
         type: boolean
@@ -102,17 +102,16 @@ jobs:
 
           The Windows archive filename includes the required MSVC compiler major.minor (for example, MSVC-19.51). Check your compiler with cl /Bv. If the versions differ, select the matching MSVC toolset or build the SDK from this release tag with your compiler.
 
-          New in 1.2.2
+          New in 1.3.0
 
-          - Open a saved scene and take ownership of its file-backed assets with Viewer::OpenScene. Find objects by their persisted keys and reimport shared assets in place after reopening.
-          - Filter particle collision targets by object group. Opt in to CPU timings for collider preparation, collision queries and events, with counts for candidate objects, triangles and tests.
-          - Bind Editor-authored UI to runtime text and button actions using persistent widget keys. Text updates can upload multiple independent glyph regions in the same frame.
-          - Inspect per-object color-pass instancing outcomes and current, peak and capacity figures for all six GPU resource pools.
-          - Use the scene handoff Quick Start to share a saved scene and UI between Standalone, Embedded and Editor. Windows Editor builds support non-ASCII source and build paths.
+          - Generate two built-in rigged human models and reshape them using body measurements.
+          - Fit 13 engine-generated clothing, footwear and accessory patterns. Adjust apparel from S to XXL, footwear from 230 to 290 mm, and grade between preset sizes. Use the same fitting tools with an aligned custom static triangle primitive.
+          - Simulate fabric with configurable cloth material properties, pinned vertices and capsule collision proxies. The included minvex_cloth Quick Start demonstrates cloth in motion.
+          - Use cinematic camera and post-processing settings in native renderers. glTF imports preserve supported emissive and occlusion material maps.
 
-          Build minvex_editor from the source tag to use the Editor application. Build minvex_scene_handoff from share/minvex/examples/QuickStart for the scene and UI handoff.
+          Build minvex_editor from the source tag for the interactive body measurement and garment fitting tools.
 
-          The SDK reads Scene v1 through v18 and UI v1 through v4. Scene v18 records particle collision groups and UI v4 records widget binding keys. Files using these features require a compatible reader. Keep referenced meshes and PNGs with the scene and rebuild C++ consumers using the headers and libraries from the same SDK package.
+          The SDK reads Scene v1 through v22 and UI v1 through v4. Scene v22 records garment fitting recipes. Keep referenced custom models and resources with the scene and rebuild C++ consumers with matching headers and libraries.
 
           Building from source requires a C++20 standard library with std::jthread and std::stop_token. Each binary SDK records its compiler and runtime in share/minvex/sdk-manifest.json.
 
@@ -122,5 +121,17 @@ jobs:
           NOTES
           release_flags=()
           if [[ "$RELEASE_TAG" == *-rc.* ]]; then release_flags+=(--prerelease); fi
+          git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"
+          draft_author=$(git for-each-ref --format='%(contents:trailers:key=Release-Draft-Author,valueonly)' "refs/tags/$RELEASE_TAG")
+          if release_state=$(gh release view "$RELEASE_TAG" --json author,isDraft); then
+            jq -e --arg login "$draft_author" '.isDraft and ($login == "" or .author.login == $login)' <<< "$release_state"
+            gh release upload "$RELEASE_TAG" "${release_assets[@]}" --clobber
+            gh release edit "$RELEASE_TAG" --draft=false
+            exit 0
+          fi
+          if [[ -n "$draft_author" ]]; then
+            echo "Create the draft release for $RELEASE_TAG as $draft_author before publishing." >&2
+            exit 1
+          fi
           gh release create "$RELEASE_TAG" "${release_assets[@]}" --verify-tag \
             --title "Minvex $RELEASE_TAG" --notes-file release-notes.txt "${release_flags[@]}"
