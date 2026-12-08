@@ -8,7 +8,7 @@ on:
         description: Existing release tag to build and publish
         type: string
         required: true
-        default: v1.3.0
+        default: v1.3.1
       verify_existing:
         description: Verify archives from this revision for an existing release
         type: boolean
@@ -102,12 +102,12 @@ jobs:
 
           The Windows archive filename includes the required MSVC compiler major.minor (for example, MSVC-19.51). Check your compiler with cl /Bv. If the versions differ, select the matching MSVC toolset or build the SDK from this release tag with your compiler.
 
-          New in 1.3.0
+          New in 1.3.1
 
-          - Generate two built-in rigged human models and reshape them using body measurements.
-          - Fit 13 engine-generated clothing, footwear and accessory patterns. Adjust apparel from S to XXL, footwear from 230 to 290 mm, and grade between preset sizes. Use the same fitting tools with an aligned custom static triangle primitive.
-          - Simulate fabric with configurable cloth material properties, pinned vertices and capsule collision proxies. The included minvex_cloth Quick Start demonstrates cloth in motion.
-          - Use cinematic camera and post-processing settings in native renderers. glTF imports preserve supported emissive and occlusion material maps.
+          - The fitted-cloth solver follows skeletal pose and explicit pin targets when setting stretch and bend goals. Use Scene::GetClothMotion to report when a garment settles after a pose change.
+          - Upper- and lower-body fabric use the posed body surface to resolve near-contact penetration. Scene::InspectGarmentContact reports the position and depth of sampled intersections. Simulated outer garments can opt in to contact with earlier inner garments on the same wearer.
+          - Choose fixed patterns for size comparisons or adapt patterns to the wearer. GarmentFitReport exposes requested dimensions, the fitted mesh bounds, applied shoe length and foot-clearance adjustments.
+          - Inspect a custom garment's alignment, reference body, pins and collision proxies in the Editor. Cloth topology errors identify the affected triangles or vertices.
 
           Build minvex_editor from the source tag for the interactive body measurement and garment fitting tools.
 
