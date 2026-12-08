@@ -202,7 +202,24 @@ class WebHost {
         }
         if (op=="material") {
             const auto index=r.contains("index") ? Integer<std::size_t>(r.at("index")):0;
-            auto mat=world_.GetMaterial(id,index);const auto& v=r.at("value");if (v.contains("baseColor")) {mat.BaseColor=v.at("baseColor").get<std::array<float,4>>();}if (v.contains("metallic")) {mat.MetallicFactor=v.at("metallic").get<float>();mat.Shading=lv::ShadingModel::Pbr;}if (v.contains("roughness")) {mat.RoughnessFactor=v.at("roughness").get<float>();mat.Shading=lv::ShadingModel::Pbr;}if (v.contains("unlit")) {mat.Unlit=v.at("unlit").get<bool>();}world_.SetMaterial(id,index,mat);return nullptr;
+            auto mat=world_.GetMaterial(id,index);
+            const auto& value=r.at("value");
+            if (value.contains("baseColor")) { mat.BaseColor=value.at("baseColor").get<std::array<float,4>>(); }
+            if (value.contains("unlit")) { mat.Unlit=value.at("unlit").get<bool>(); }
+            const auto factor=[&](const char* key,float& dest) {
+                if (value.contains(key)) { dest=value.at(key).get<float>();mat.Shading=lv::ShadingModel::Pbr; }
+            };
+            factor("metallic",mat.MetallicFactor);
+            factor("roughness",mat.RoughnessFactor);
+            factor("emissiveStrength",mat.EmissiveStrength);
+            factor("occlusionStrength",mat.OcclusionStrength);
+            if (value.contains("emissiveFactor")) {
+                const auto color=value.at("emissiveFactor").get<std::array<float,3>>();
+                mat.EmissiveFactor={color[0],color[1],color[2]};
+                mat.Shading=lv::ShadingModel::Pbr;
+            }
+            world_.SetMaterial(id,index,mat);
+            return nullptr;
         }
         auto& player=world_.GetAnimation(id);
         if (op=="play") {player.Play(Clip(object,r.at("clip")));}

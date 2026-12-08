@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace lv {
 namespace {
@@ -120,12 +121,26 @@ std::uint64_t RenderTargetBytes(const RenderSettings& s,int width,int height) {
 }
 bool IntersectsFrustum(const Bounds& b,const Mat4& world,const Mat4& vp) {
     Require(std::isfinite(b.Min.X) && std::isfinite(b.Min.Y) && std::isfinite(b.Min.Z) && std::isfinite(b.Max.X) && std::isfinite(b.Max.Y) && std::isfinite(b.Max.Z) && b.Min.X <= b.Max.X && b.Min.Y <= b.Max.Y && b.Min.Z <= b.Max.Z,"Invalid culling bounds.");
-    const auto m=vp*world; unsigned outside=63;
-    for (int mask=0;mask<8;++mask) {
-        const double p[]{mask&1?b.Max.X:b.Min.X,mask&2?b.Max.Y:b.Min.Y,mask&4?b.Max.Z:b.Min.Z,1}; double c[4]{};
-        for (int row=0;row<4;++row) {for (int col=0;col<4;++col) {c[row]+=m.Elements[col*4+row]*p[col];} Require(std::isfinite(c[row]),"Culling transform exceeds numeric range.");}
-        const unsigned planes=(c[0]<-c[3]?1u:0u)|(c[0]>c[3]?2u:0u)|(c[1]<-c[3]?4u:0u)|(c[1]>c[3]?8u:0u)|(c[2]<0?16u:0u)|(c[2]>c[3]?32u:0u); outside&=planes;
-    } return outside == 0;
+    const auto clip = (vp * world).Elements;
+    Require(std::all_of(clip.begin(), clip.end(), [](float x) { return std::isfinite(x); }),
+            "Culling transform exceeds numeric range.");
+    // The clip inequalities are linear in local space. For each plane only
+    // its farthest inward corner can keep the box in the frustum.
+    const auto outside = [&](int axis, double sign, double w) {
+        const double x = sign * clip[axis] + w * clip[3];
+        const double y = sign * clip[4 + axis] + w * clip[7];
+        const double z = sign * clip[8 + axis] + w * clip[11];
+        const double offset = sign * clip[12 + axis] + w * clip[15];
+        const double dx = x * (x < 0 ? b.Min.X : b.Max.X);
+        const double dy = y * (y < 0 ? b.Min.Y : b.Max.Y);
+        const double dz = z * (z < 0 ? b.Min.Z : b.Max.Z);
+        // Bias towards keeping geometry that touches a plane within rounding error.
+        constexpr double tolerance = 8 * std::numeric_limits<double>::epsilon();
+        return dx + dy + dz + offset < -tolerance * (std::abs(dx) + std::abs(dy) + std::abs(dz) + std::abs(offset));
+    };
+    return !outside(2, 1, 0) && !outside(2, -1, 1) &&
+           !outside(0, 1, 1) && !outside(0, -1, 1) &&
+           !outside(1, 1, 1) && !outside(1, -1, 1);
 }
 bool RenderScheduler::Due(double now,int fps) const {
     return SecondsUntilDue(now,fps) == 0;

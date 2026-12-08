@@ -18,6 +18,7 @@ bool ValidUserText(std::string_view value, std::size_t maxBytes) noexcept {
 }
 
 Mat4 Camera::ViewProjection(float aspect) const {
+    Cinematic.Validate();
     const auto result=ProjectionMatrix(aspect) * Mat4::LookAt(Position, Target, Up);
     for (auto value:result.Elements) {if (!std::isfinite(value)) {throw std::invalid_argument("Camera matrix exceeds the supported numeric range.");}}return result;
 }
@@ -26,6 +27,44 @@ Mat4 Camera::ProjectionMatrix(float aspect) const {
     if (Projection == CameraProjection::Perspective) {return Mat4::Perspective(VerticalFovRadians,aspect,NearPlane,FarPlane);}
     if (Projection == CameraProjection::Orthographic) {return Mat4::Orthographic(OrthographicHeight*aspect,OrthographicHeight,NearPlane,FarPlane);}
     throw std::invalid_argument("Unknown camera projection.");
+}
+
+Camera MakeCameraView(Camera camera, CameraView view) {
+    (void)camera.ViewProjection(1);
+    Vec3 direction;
+    camera.Up = {0, 1, 0};
+    switch (view) {
+    case CameraView::Perspective: direction = {2, 1.5f, 2}; break;
+    case CameraView::Front: direction = {0, 0, 1}; break;
+    case CameraView::Back: direction = {0, 0, -1}; break;
+    case CameraView::Left: direction = {-1, 0, 0}; break;
+    case CameraView::Right: direction = {1, 0, 0}; break;
+    case CameraView::Top: direction = {0, 1, 0}; camera.Up = {0, 0, -1}; break;
+    case CameraView::Bottom: direction = {0, -1, 0}; camera.Up = {0, 0, 1}; break;
+    default: throw std::invalid_argument("Unknown camera view.");
+    }
+
+    const double previousDistance = std::hypot(double(camera.Position.X) - camera.Target.X,
+        double(camera.Position.Y) - camera.Target.Y, double(camera.Position.Z) - camera.Target.Z);
+    const double perspectiveSpan = 2 * std::tan(double(camera.VerticalFovRadians) / 2);
+    const auto nextProjection = view == CameraView::Perspective ? CameraProjection::Perspective : CameraProjection::Orthographic;
+    double distance = previousDistance;
+    if (nextProjection != camera.Projection) {
+        if (nextProjection == CameraProjection::Orthographic) {
+            camera.OrthographicHeight = static_cast<float>(previousDistance * perspectiveSpan);
+        } else {
+            distance = camera.OrthographicHeight / perspectiveSpan;
+            const double delta = distance - previousDistance;
+            camera.NearPlane = static_cast<float>(std::max(distance * .0001, camera.NearPlane + delta));
+            camera.FarPlane = static_cast<float>(std::max(distance * 2, camera.FarPlane + delta));
+        }
+        camera.Projection = nextProjection;
+    }
+    const double scale = distance / std::hypot(double(direction.X), double(direction.Y), double(direction.Z));
+    camera.Position = {static_cast<float>(camera.Target.X + direction.X * scale),
+        static_cast<float>(camera.Target.Y + direction.Y * scale), static_cast<float>(camera.Target.Z + direction.Z * scale)};
+    (void)camera.ViewProjection(1);
+    return camera;
 }
 
 void DirectionalLight::Validate() const {
@@ -207,7 +246,7 @@ std::size_t Scene::ReplaceModel(ModelHandle previous, ModelHandle replacement) {
         if (object.Animation.Model() != previous) {throw std::invalid_argument("Scene player was rebound outside its owning Scene.");}
         for (const auto& [index,material]:object.MaterialOverrides) {
             if (index>=replacement->Materials.size() || previous->Materials.at(index).Name != replacement->Materials[index].Name) {throw std::invalid_argument("Reimport changed an overridden material identity.");}
-            for (auto texture:{material.BaseColorTexture,material.NormalTexture,material.MetallicRoughnessTexture}) {
+            for (auto texture:{material.BaseColorTexture,material.NormalTexture,material.MetallicRoughnessTexture,material.EmissiveTexture,material.OcclusionTexture}) {
                 if (texture && (*texture>=replacement->Textures.size() || previous->Textures.at(*texture).ImageIndex != replacement->Textures[*texture].ImageIndex)) {throw std::invalid_argument("Reimport changed an overridden texture identity.");}
             }
             ValidateMaterial(material,*replacement);
@@ -235,7 +274,9 @@ std::vector<RenderItem> Scene::CollectRenderItems() const {
     return CollectRenderItems(nullptr);
 }
 
-std::vector<RenderItem> Scene::CollectRenderItems(const std::array<std::uint32_t, 2>* colliderGroups) const {
+std::vector<RenderItem> Scene::CollectRenderItems(const std::array<std::uint32_t, 2>* colliderGroups, ObjectId only) const {
+    if (only && !Contains(only)) { return {}; }
+    const std::span<const ObjectId> ids = only ? std::span<const ObjectId>(&only, 1) : std::span<const ObjectId>(order_);
     PoseCache poses;
     struct State { Mat4 World = Mat4::Identity(); bool Visible = true; };
     std::unordered_map<ObjectId, State> parents;
@@ -253,7 +294,7 @@ std::vector<RenderItem> Scene::CollectRenderItems(const std::array<std::uint32_t
     };
     // Iterative parent-chain evaluation works even after reparenting to an object
     // created later. Store only ancestors used by multiple evaluations.
-    for (const auto id : order_) {
+    for (const auto id : ids) {
         const auto& object = GetObject(id);
         if (colliderGroups && (!object.Model || !object.Visible ||
             !(object.ParticleCollisionGroups & (*colliderGroups)[object.Model->Terrain ? 0 : 1]))) { continue; }

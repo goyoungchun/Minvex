@@ -98,8 +98,8 @@ std::optional<SurfaceHit> Scene::PickSurface(const Ray& ray, ObjectId object) co
     const auto direction = heading*(1/length);
     std::optional<SurfaceHit> hit;
     double closest = ray.MaxDistance;
-    for (const auto& item : CollectRenderItems()) {
-        if (object != NoObject && item.Object != object) { continue; }
+    std::vector<Vector> points;
+    for (const auto& item : CollectRenderItems(nullptr, object)) {
         for (std::size_t partIndex=0; partIndex<item.Model->Parts.size(); ++partIndex) {
             const auto& part = item.Model->Parts[partIndex];
             const auto& mesh = item.Model->Meshes.at(part.MeshIndex);
@@ -119,7 +119,7 @@ std::optional<SurfaceHit> Scene::PickSurface(const Ray& ray, ObjectId object) co
                 const auto morph = weights.empty() ? MeshData{} : EvaluateMorph(primitive,weights);
                 const auto& geometry = weights.empty() ? primitive.Geometry : morph;
                 if (geometry.Indices.size()%3 != 0) { throw std::invalid_argument("Surface picking requires a triangle list."); }
-                std::vector<Vector> points;
+                points.clear();
                 points.reserve(geometry.Vertices.size());
                 for (const auto& vertex : geometry.Vertices) {
                     Vec3 position{vertex.Position[0],vertex.Position[1],vertex.Position[2]};

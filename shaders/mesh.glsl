@@ -115,237 +115,12 @@ void main() {
     shadow_position=shadow_matrix*p;color=color0;uv=texcoord0;bone_weight=0.0;
 }
 @end
-@fs mesh_fs
-layout(binding=1) uniform basic_material_params {
-    vec4 base_color;
-    vec4 light_direction;
-    vec4 light_color;
-    vec4 options;
-    vec4 normal_options;
-    vec4 shadow_options;
-    vec4 shadow_geometry; // depth range, inverse world width/height, tan(source angle / 2)
-    vec4 pcss_options; // blocker samples, filter samples, max radius in texels
-    vec4 debug_options;
-    vec4 pbr_options;
-    vec4 eye_position;
-    vec4 view_direction;
-    vec4 local_positions[8];
-    vec4 local_colors[8];
-    vec4 local_directions[8];
-    vec4 local_cones[8];
-    vec4 ambient_color;
-
-};
-layout(binding=0) uniform texture2D base_texture;
-layout(binding=0) uniform sampler base_sampler;
-layout(binding=1) uniform texture2D normal_texture;
-layout(binding=1) uniform sampler normal_sampler;
-layout(binding=2) uniform texture2D shadow_texture;
-layout(binding=2) uniform sampler shadow_sampler;
-layout(binding=3) uniform texture2D metallic_roughness_texture;
-layout(binding=3) uniform sampler metallic_roughness_sampler;
-in vec3 world_normal;
-in vec3 world_position;
-in vec4 world_tangent;
-in vec4 shadow_position;
-in vec4 color;
-in vec2 uv;
-in float bone_weight;
-out vec4 frag_color;
-vec3 direct_brdf(vec3 base,float metallic,float roughness,vec3 n,vec3 v,vec3 l) {
-    float nv=max(dot(n,v),0.00001),nl=max(dot(n,l),0.0);vec3 hv=v+l;
-    if (nl<=0.0 || dot(hv,hv)<0.0000001) {return vec3(0);}
-    vec3 h=normalize(hv);float nh=max(dot(n,h),0.0),vh=max(dot(v,h),0.0);
-    float a=roughness*roughness,a2=a*a,d=nh*nh*(a2-1.0)+1.0;
-    float distribution=a2/(3.14159265*d*d);
-    float gv=2.0*nv/(nv+sqrt(a2+(1.0-a2)*nv*nv));
-    float gl=2.0*nl/(nl+sqrt(a2+(1.0-a2)*nl*nl));
-    vec3 f0=mix(vec3(.04),base,metallic);vec3 f=f0+(vec3(1)-f0)*pow(1.0-vh,5.0);
-    return ((vec3(1)-f)*(1.0-metallic)*base/3.14159265+f*(distribution*gv*gl/max(4.0*nv*nl,0.00001)))*nl;
-}
-// Fixed progressive disk: deterministic across frames and shared by search/filter.
-const vec2 shadow_disk[64]=vec2[64](
-    vec2(0.00000000,0.00000000),
-    vec2(-0.52139853,0.47764377),
-    vec2(0.04371286,-0.49808552),
-    vec2(0.52692351,0.68727841),
-    vec2(-0.34814879,-0.06158262),
-    vec2(0.66704713,-0.42432078),
-    vec2(-0.15897452,0.59137729),
-    vec2(-0.43113904,-0.83013199),
-    vec2(0.23483032,0.08575966),
-    vec2(-0.69325917,0.28616731),
-    vec2(0.23693711,-0.50632085),
-    vec2(0.26977083,0.86007192),
-    vec2(-0.37464744,-0.21711585),
-    vec2(0.80981677,-0.17803595),
-    vec2(-0.38041236,0.54109744),
-    vec2(-0.12442994,-0.96021726),
-    vec2(0.13517212,0.11392321),
-    vec2(-0.72824657,0.03011528),
-    vec2(0.37591356,-0.37408420),
-    vec2(-0.04082786,0.88294002),
-    vec2(-0.25326253,-0.30349315),
-    vec2(0.80285798,0.10802341),
-    vec2(-0.52319658,0.36402656),
-    vec2(0.20894004,-0.92875942),
-    vec2(0.15222993,0.26566153),
-    vec2(-0.73409909,-0.23419763),
-    vec2(0.53223973,-0.24590825),
-    vec2(-0.35461975,0.84734576),
-    vec2(-0.15829656,-0.44010476),
-    vec2(0.75045586,0.39441857),
-    vec2(-0.66203911,0.17451138),
-    vec2(0.53232008,-0.82788003),
-    vec2(0.02117202,0.12319393),
-    vec2(-0.56772304,-0.43967664),
-    vec2(0.51362850,-0.04255307),
-    vec2(-0.59419443,0.64230677),
-    vec2(0.00182935,-0.37499554),
-    vec2(0.53777052,0.59281351),
-    vec2(-0.62233294,-0.05767768),
-    vec2(0.75173649,-0.57054119),
-    vec2(-0.05002743,0.27499501),
-    vec2(-0.40496417,-0.64352857),
-    vec2(0.55245079,0.15140386),
-    vec2(-0.80962676,0.41548708),
-    vec2(0.15666878,-0.42258714),
-    vec2(0.31615988,0.77663887),
-    vec2(-0.60829196,-0.28828091),
-    vec2(0.93294678,-0.28763746),
-    vec2(-0.10947045,0.18679192),
-    vec2(-0.15526188,-0.72302749),
-    vec2(0.44419744,0.31553706),
-    vec2(-0.88582567,0.11039875),
-    vec2(0.26871687,-0.31569961),
-    vec2(0.02987177,0.81913532),
-    vec2(-0.45590631,-0.46262775),
-    vec2(0.95889060,0.04902872),
-    vec2(-0.25495125,0.21065342),
-    vec2(0.10786682,-0.77313631),
-    vec2(0.33997690,0.49375166),
-    vec2(-0.90341756,-0.20787427),
-    vec2(0.42121695,-0.23864468),
-    vec2(-0.26443876,0.81513627),
-    vec2(-0.28882018,-0.63321237),
-    vec2(0.91335859,0.38749333));
-float shadow_depth(vec2 coord) {
-    // Outside the single Sun map is unoccluded; never wrap to an unrelated edge.
-    if (any(lessThan(coord,vec2(0))) || any(greaterThan(coord,vec2(1)))) {return 1.0;}
-    float edge=shadow_options.y*.5;
-    return textureLod(sampler2D(shadow_texture,shadow_sampler),clamp(coord,vec2(edge),vec2(1.0-edge)),0.0).r;
-}
-float shadow_relative_depth(vec2 coord,vec2 offset,vec2 plane) {
-    vec2 sampleCoord=coord+offset;
-    if (any(lessThan(sampleCoord,vec2(0))) || any(greaterThan(sampleCoord,vec2(1)))) {return 1.0;}
-    return shadow_depth(sampleCoord)-dot(plane,offset);
-}
-vec2 shadow_radius(float worldRadius) {
-    vec2 radius=worldRadius*shadow_geometry.yz;
-    return radius*min(1.0,pcss_options.z*shadow_options.y/max(max(radius.x,radius.y),.00000001));
-}
-// Visibility, normalized blocker count, receiver-plane-corrected linear depth, normalized radius.
-vec4 shadow_result(vec3 n,vec2 plane) {
-    if (shadow_options.x < .5) {return vec4(1,0,1,0);}
-    vec3 p=shadow_position.xyz/shadow_position.w;vec2 coord=vec2(p.x*.5+.5,.5-p.y*.5);
-    if (p.z < 0.0 || p.z > 1.0 || any(lessThan(coord,vec2(0))) || any(greaterThan(coord,vec2(1)))) {return vec4(1,0,1,0);}
-    float bias=shadow_options.z+shadow_options.w*(1.0-max(dot(n,light_direction.xyz),0.0));
-    float receiver=p.z-bias;
-    if (shadow_options.x < 1.5 || (shadow_options.x > 2.5 && shadow_geometry.w == 0.0)) {
-        float depth=shadow_depth(coord),v=receiver<=depth ? 1.0:0.0;return vec4(v,1.0-v,v>.5 ? 1.0:depth,0);
-    }
-    if (shadow_options.x < 2.5) {
-        float sum=0.0;for (int y=-1;y<=1;++y) {for (int x=-1;x<=1;++x) {sum+=receiver<=shadow_depth(coord+vec2(float(x),float(y))*shadow_options.y) ? 1.0:0.0;}}
-        return vec4(sum/9.0,0,1,0);
-    }
-    // Orthographic raw depth is linear. An angular source grows with separation;
-    // perspective PCSS's receiver/blocker division is intentionally absent.
-    vec2 search=shadow_radius(p.z*shadow_geometry.x*shadow_geometry.w);
-    float count=0.0,total=0.0;
-    for (int i=0;i<64;++i) {if (i>=int(pcss_options.x)) {break;}
-        vec2 offset=shadow_disk[i]*search;
-        float depth=shadow_relative_depth(coord,offset,plane);
-        if (depth<receiver) {count+=1.0;total+=depth;}
-    }
-    if (count==0.0) {return vec4(1,0,1,0);}
-    float average=total/count;
-    vec2 radius=shadow_radius(max(p.z-average,0.0)*shadow_geometry.x*shadow_geometry.w);
-    float sum=0.0;
-    for (int i=0;i<64;++i) {if (i>=int(pcss_options.y)) {break;}
-        vec2 offset=shadow_disk[i]*radius;
-        sum+=receiver<=shadow_relative_depth(coord,offset,plane) ? 1.0:0.0;
-    }
-    return vec4(sum/pcss_options.y,count/pcss_options.x,average,max(radius.x,radius.y)/(shadow_options.y*pcss_options.z));
-}
-void main() {
-    vec4 albedo=base_color*color*texture(sampler2D(base_texture,base_sampler),uv);
-    vec3 geometric=normalize(world_normal);vec3 n=geometric;
-    // Evaluate derivatives before dynamic branches (and support meshes without authored TANGENT).
-    vec3 dp1=dFdx(world_position),dp2=dFdy(world_position);vec2 duv1=dFdx(uv),duv2=dFdy(uv);
-    vec3 projected=shadow_position.xyz/shadow_position.w;
-    vec3 sx=dFdx(projected),sy=dFdy(projected);
-    vec2 ux=vec2(sx.x*.5,-sx.y*.5),uy=vec2(sy.x*.5,-sy.y*.5);
-    float determinant=ux.x*uy.y-ux.y*uy.x;
-    // Receiver-plane correction avoids classifying a tilted receiver as its own blocker.
-    vec2 shadow_plane=abs(determinant)>.0000000001 ? vec2(sx.z*uy.y-sy.z*ux.y,ux.x*sy.z-uy.x*sx.z)/determinant:vec2(0);
-    if (options.x >= 0.0 && albedo.a < options.x) {discard;}
-    float alpha = normal_options.z > .5 ? clamp(albedo.a, 0.0, 1.0) : 1.0;
-    if (debug_options.x > .5 && debug_options.x < 1.5) {frag_color=vec4(albedo.rgb,alpha);return;}
-    if (debug_options.x > 1.5 && debug_options.x < 2.5) {frag_color=vec4(1);return;}
-    if (debug_options.x > 2.5 && debug_options.x < 3.5) {frag_color=vec4(geometric*.5+.5,1);return;}
-    if (debug_options.x > 3.5 && debug_options.x < 4.5) {frag_color=vec4(fract(uv),0,1);return;}
-    if (debug_options.x > 4.5 && debug_options.x < 5.5) {float depth=debug_options.w > .5 ? (debug_options.y+gl_FragCoord.z*(debug_options.z-debug_options.y))/debug_options.z:debug_options.y/(debug_options.z-gl_FragCoord.z*(debug_options.z-debug_options.y));frag_color=vec4(vec3(depth),1);return;}
-    if (debug_options.x > 6.5 && debug_options.x < 7.5) {float w=clamp(bone_weight,0.0,1.0);frag_color=vec4(w,1.0-abs(w*2.0-1.0),1.0-w,1);return;}
-    if (normal_options.y > .5) {
-        vec3 t;vec3 b;
-        if (abs(world_tangent.w) > .5) {
-            t=world_tangent.xyz-geometric*dot(geometric,world_tangent.xyz);
-            t=dot(t,t) > 0.00000001 ? normalize(t):normalize(cross(abs(geometric.y)<.99 ? vec3(0,1,0):vec3(1,0,0),geometric));
-            b=cross(geometric,t)*world_tangent.w;
-        } else {
-            vec3 p2=cross(dp2,geometric),p1=cross(geometric,dp1);t=p2*duv1.x+p1*duv2.x;b=p2*duv1.y+p1*duv2.y;
-            float scale=inversesqrt(max(max(dot(t,t),dot(b,b)),0.00000001));t*=scale;b*=scale;
-        }
-        vec3 mapped=texture(sampler2D(normal_texture,normal_sampler),uv).xyz*2.0-1.0;mapped.xy*=normal_options.x;
-        vec3 transformed=t*mapped.x+b*mapped.y+geometric*mapped.z;
-        if (dot(transformed,transformed) > 0.00000001) {n=normalize(transformed);}
-    }
-    n*=gl_FrontFacing ? 1.0:-1.0;
-    vec4 shadow=shadow_result(n,shadow_plane);
-    if (debug_options.x>9.5) {
-        float value=debug_options.x<10.5 ? shadow.y:debug_options.x<11.5 ? shadow.z:debug_options.x<12.5 ? shadow.w:shadow.x;
-        frag_color=vec4(vec3(value),1);return;
-    }
-    if (pbr_options.z>.5 && options.y<.5) {
-        vec2 mr=texture(sampler2D(metallic_roughness_texture,metallic_roughness_sampler),uv).gb;
-        float metallic=clamp(pbr_options.x*mr.y,0.0,1.0),roughness=clamp(pbr_options.y*mr.x,.045,1.0);
-        vec3 eye=debug_options.w>.5 ? view_direction.xyz:eye_position.xyz-world_position;
-        vec3 v=dot(eye,eye)>0.0000001 ? normalize(eye):n;
-        vec3 result=albedo.rgb*ambient_color.rgb*(1.0-metallic);
-        result+=direct_brdf(albedo.rgb,metallic,roughness,n,v,light_direction.xyz)*light_color.rgb*light_direction.w*shadow.x;
-        for (int i=0;i<8;++i) {if (float(i)<options.z) {
-            vec3 delta=local_positions[i].xyz-world_position;float distance=length(delta);vec3 direction=delta/max(distance,.00001);
-            float attenuation=pow(max(1.0-distance/max(local_positions[i].w,.00001),0.0),2.0)/(1.0+distance*distance);
-            if (local_cones[i].y>.5) {float cone=dot(-direction,local_directions[i].xyz);attenuation*=clamp((cone-local_directions[i].w)/max(local_cones[i].x-local_directions[i].w,.00001),0.0,1.0);}
-            result+=direct_brdf(albedo.rgb,metallic,roughness,n,v,direction)*local_colors[i].rgb*local_colors[i].w*attenuation;
-        }}
-        frag_color=vec4(clamp(result,vec3(0),vec3(65000)),alpha);return;
-    }
-    float diffuse=max(dot(n,light_direction.xyz),0.0);
-    vec3 illumination=ambient_color.rgb+light_color.rgb*diffuse*light_direction.w*shadow.x;
-    if (options.w > .5 && options.z > .5) {for (int i=0;i<8;++i) {
-        if (i >= int(options.z)) {break;}
-        vec3 delta=local_positions[i].xyz-world_position;float distance=length(delta);
-        vec3 direction=delta/max(distance,0.00001);float attenuation=pow(max(1.0-distance/max(local_positions[i].w,0.00001),0.0),2.0)/(1.0+distance*distance);
-        if (local_cones[i].y > .5) {float cone=dot(-direction,local_directions[i].xyz);float width=max(local_cones[i].x-local_directions[i].w,0.00001);attenuation*=clamp((cone-local_directions[i].w)/width,0.0,1.0);}
-        illumination+=local_colors[i].rgb*local_colors[i].w*max(dot(n,direction),0.0)*attenuation;
-    }}
-    if (options.y > .5) {illumination=vec3(1.0);}
-    frag_color=vec4(clamp(albedo.rgb*illumination,vec3(0),vec3(65000)),alpha);
-}
-@end
-@fs mesh_lighting_fs
+@block mesh_fragment
+#if MINVEX_EXTENDED_LIGHTING
 layout(binding=1) uniform material_params {
+#else
+layout(binding=1) uniform basic_material_params {
+#endif
     vec4 base_color;
     vec4 light_direction;
     vec4 light_color;
@@ -363,6 +138,9 @@ layout(binding=1) uniform material_params {
     vec4 local_directions[8];
     vec4 local_cones[8];
     vec4 ambient_color;
+    vec4 emissive_color; // Linear radiance and texture presence.
+    vec4 occlusion_options; // Strength for a separate map, strength for packed ORM.
+#if MINVEX_EXTENDED_LIGHTING
     vec4 rect_meta;
     vec4 rect_positions[4];
     vec4 rect_right[4];
@@ -372,6 +150,7 @@ layout(binding=1) uniform material_params {
     vec4 local_shadow_params[8];
     vec4 local_atlas;
     mat4 local_shadow_matrices[24];
+#endif
 };
 layout(binding=0) uniform texture2D base_texture;
 layout(binding=0) uniform sampler base_sampler;
@@ -379,14 +158,24 @@ layout(binding=1) uniform texture2D normal_texture;
 layout(binding=1) uniform sampler normal_sampler;
 layout(binding=2) uniform texture2D shadow_texture;
 layout(binding=2) uniform sampler shadow_sampler;
+#if MINVEX_PBR
 layout(binding=3) uniform texture2D metallic_roughness_texture;
 layout(binding=3) uniform sampler metallic_roughness_sampler;
+layout(binding=8) uniform texture2D emissive_texture;
+layout(binding=7) uniform sampler emissive_sampler;
+layout(binding=9) uniform texture2D occlusion_texture;
+layout(binding=8) uniform sampler occlusion_sampler;
+#endif
+#if MINVEX_EXTENDED_LIGHTING
 layout(binding=5) uniform texture2D local_shadow_texture;
 layout(binding=4) uniform sampler local_shadow_sampler;
+#if MINVEX_PBR
 layout(binding=6) uniform texture2D ltc_matrix_texture;
 layout(binding=5) uniform sampler ltc_matrix_sampler;
 layout(binding=7) uniform texture2D ltc_amplitude_texture;
 layout(binding=6) uniform sampler ltc_amplitude_sampler;
+#endif
+#endif
 in vec3 world_normal;
 in vec3 world_position;
 in vec4 world_tangent;
@@ -395,17 +184,32 @@ in vec4 color;
 in vec2 uv;
 in float bone_weight;
 out vec4 frag_color;
-vec3 direct_brdf(vec3 base,float metallic,float roughness,vec3 n,vec3 v,vec3 l) {
-    float nv=max(dot(n,v),0.00001),nl=max(dot(n,l),0.0);vec3 hv=v+l;
-    if (nl<=0.0 || dot(hv,hv)<0.0000001) {return vec3(0);}
-    vec3 h=normalize(hv);float nh=max(dot(n,h),0.0),vh=max(dot(v,h),0.0);
-    float a=roughness*roughness,a2=a*a,d=nh*nh*(a2-1.0)+1.0;
-    float distribution=a2/(3.14159265*d*d);
+#if MINVEX_PBR
+struct Brdf {
+    vec3 diffuse, f0;
+    float alphaSquared, nDotV, viewMask;
+};
+Brdf prepare_brdf(vec3 base,float metallic,float roughness,vec3 n,vec3 v) {
+    float a=roughness*roughness,a2=a*a,nv=max(dot(n,v),.00001);
     float gv=2.0*nv/(nv+sqrt(a2+(1.0-a2)*nv*nv));
-    float gl=2.0*nl/(nl+sqrt(a2+(1.0-a2)*nl*nl));
-    vec3 f0=mix(vec3(.04),base,metallic);vec3 f=f0+(vec3(1)-f0)*pow(1.0-vh,5.0);
-    return ((vec3(1)-f)*(1.0-metallic)*base/3.14159265+f*(distribution*gv*gl/max(4.0*nv*nl,0.00001)))*nl;
+    return Brdf((1.0-metallic)*base/3.14159265,mix(vec3(.04),base,metallic),a2,nv,gv);
 }
+vec3 direct_brdf(Brdf brdf,vec3 n,vec3 v,vec3 l) {
+    float nl=max(dot(n,l),0.0);
+    vec3 hv=v+l;
+    float h2=dot(hv,hv);
+    if (nl<=0.0 || h2<.0000001) {return vec3(0);}
+    vec3 h=hv*inversesqrt(h2);
+    float nh=max(dot(n,h),0.0),vh=max(dot(v,h),0.0);
+    float a2=brdf.alphaSquared,d=nh*nh*(a2-1.0)+1.0;
+    float distribution=a2/(3.14159265*d*d);
+    float gl=2.0*nl/(nl+sqrt(a2+(1.0-a2)*nl*nl));
+    float fresnel=1.0-vh,squared=fresnel*fresnel;
+    vec3 f=brdf.f0+(vec3(1)-brdf.f0)*(squared*squared*fresnel);
+    return ((vec3(1)-f)*brdf.diffuse+f*(distribution*brdf.viewMask*gl/max(4.0*brdf.nDotV*nl,.00001)))*nl;
+}
+#endif
+#if MINVEX_EXTENDED_LIGHTING
 // Polygon integral and LTC fit: Heitz et al., SIGGRAPH 2016; third_party/ltc/LICENSE.
 vec3 ltc_edge(vec3 a,vec3 b) {
     float x=clamp(dot(a,b),-1.0,1.0),y=abs(x);
@@ -429,9 +233,11 @@ vec3 rectangle_lighting(vec3 base,float metallic,float roughness,vec3 n,vec3 v,b
     if(rect_meta.x<0.5) {return vec3(0);}
     vec3 t=v-n*dot(v,n);if(dot(t,t)<1e-8) {t=cross(abs(n.y)<.99 ? vec3(0,1,0):vec3(1,0,0),n);}t=normalize(t);
     mat3 basis=transpose(mat3(t,cross(n,t),n));
+#if MINVEX_PBR
     vec4 coefficients=vec4(1,0,0,1),amplitude=vec4(1,0,0,0);
     if(pbr) {vec2 coord=vec2(roughness,sqrt(max(0.0,1.0-max(dot(n,v),0.0))))*(63.0/64.0)+vec2(.5/64.0);coefficients=textureLod(sampler2D(ltc_matrix_texture,ltc_matrix_sampler),coord,0.0);amplitude=textureLod(sampler2D(ltc_amplitude_texture,ltc_amplitude_sampler),coord,0.0);}
     mat3 fit=mat3(vec3(coefficients.x,0,coefficients.y),vec3(0,1,0),vec3(coefficients.z,0,coefficients.w))*basis;
+#endif
     vec3 result=vec3(0);
     for(int i=0;i<4;++i) {if(float(i)>=rect_meta.x) {break;}
         vec3 center=rect_positions[i].xyz,r=rect_right[i].xyz,u=rect_up[i].xyz,normal=cross(r,u),offset=world_position-center;
@@ -441,7 +247,9 @@ vec3 rectangle_lighting(vec3 base,float metallic,float roughness,vec3 n,vec3 v,b
         if(d>=range||rect_colors[i].w<=0.0) {continue;}
         vec3 points[4];points[0]=center-r-u;points[1]=center+r-u;points[2]=center+r+u;points[3]=center-r+u;
         float diffuse=polygon_irradiance(basis,points);vec3 value=base*diffuse;
+#if MINVEX_PBR
         if(pbr) {vec3 f0=mix(vec3(.04),base,metallic);float specular=polygon_irradiance(fit,points);value=base*(1.0-metallic)*(vec3(1)-f0)*diffuse+(f0*amplitude.x+(vec3(1)-f0)*amplitude.y)*specular;}
+#endif
         float fade=max(1.0-d/range,0.0);result+=value*rect_colors[i].rgb*rect_colors[i].w*fade*fade;
     }return result;
 }
@@ -463,6 +271,8 @@ float local_visibility(int i,vec3 n,vec3 toLight,float distance) {
         sum+=receiver<=atlas_depth(first+nextFace,uv0) ? 1.0:0.0;
     }}return sum/9.0;
 }
+
+#endif
 
 // Fixed progressive disk: deterministic across frames and shared by search/filter.
 const vec2 shadow_disk[64]=vec2[64](
@@ -578,17 +388,47 @@ vec4 shadow_result(vec3 n,vec2 plane) {
     }
     return vec4(sum/pcss_options.y,count/pcss_options.x,average,max(radius.x,radius.y)/(shadow_options.y*pcss_options.z));
 }
+float local_attenuation(int i,out vec3 direction,out float distance) {
+    vec3 delta=local_positions[i].xyz-world_position;
+    float distanceSquared=dot(delta,delta);
+    distance=sqrt(distanceSquared);
+    direction=delta/max(distance,.00001);
+    float fade=1.0-distance/max(local_positions[i].w,.00001);
+    if (fade<=0.0) {return 0.0;}
+    float attenuation=fade*fade/(1.0+distanceSquared);
+    if (local_cones[i].y>.5) {
+        float cone=dot(-direction,local_directions[i].xyz);
+        attenuation*=clamp((cone-local_directions[i].w)/max(local_cones[i].x-local_directions[i].w,.00001),0.0,1.0);
+    }
+    return attenuation;
+}
 void main() {
     vec4 albedo=base_color*color*texture(sampler2D(base_texture,base_sampler),uv);
-    vec3 geometric=normalize(world_normal);vec3 n=geometric;
-    // Evaluate derivatives before dynamic branches (and support meshes without authored TANGENT).
-    vec3 dp1=dFdx(world_position),dp2=dFdy(world_position);vec2 duv1=dFdx(uv),duv2=dFdy(uv);
-    vec3 projected=shadow_position.xyz/shadow_position.w;
-    vec3 sx=dFdx(projected),sy=dFdy(projected);
-    vec2 ux=vec2(sx.x*.5,-sx.y*.5),uy=vec2(sy.x*.5,-sy.y*.5);
-    float determinant=ux.x*uy.y-ux.y*uy.x;
-    // Receiver-plane correction avoids classifying a tilted receiver as its own blocker.
-    vec2 shadow_plane=abs(determinant)>.0000000001 ? vec2(sx.z*uy.y-sy.z*ux.y,ux.x*sy.z-uy.x*sx.z)/determinant:vec2(0);
+    vec3 geometric=normalize(world_normal),n=geometric;
+    bool shadowDebug=debug_options.x>9.5;
+    bool needsNormal=normal_options.y>.5 && (options.y<.5 || shadowDebug);
+    // Draw-uniform guards keep derivatives valid before alpha discard.
+    bool needsUvGrad=needsNormal;
+#if MINVEX_PBR
+    needsUvGrad=needsUvGrad || (pbr_options.z>.5 &&
+        (pbr_options.w>.5 || emissive_color.w>.5 || occlusion_options.x>0.0));
+#endif
+    vec2 duv1=vec2(0),duv2=vec2(0);
+    if (needsUvGrad) {duv1=dFdx(uv);duv2=dFdy(uv);}
+    vec3 dp1=vec3(0),dp2=vec3(0);
+    if (needsNormal) {dp1=dFdx(world_position);dp2=dFdy(world_position);}
+    vec2 shadow_plane=vec2(0);
+    bool needsSunShadow=shadowDebug || (options.y<.5 && light_direction.w>0.0);
+    if (needsSunShadow && shadow_options.x>2.5 && shadow_geometry.w!=0.0) {
+        vec3 projected=shadow_position.xyz/shadow_position.w;
+        vec3 sx=dFdx(projected),sy=dFdy(projected);
+        vec2 ux=vec2(sx.x*.5,-sx.y*.5),uy=vec2(sy.x*.5,-sy.y*.5);
+        float determinant=ux.x*uy.y-ux.y*uy.x;
+        // Receiver-plane correction avoids classifying a tilted receiver as its own blocker.
+        if (abs(determinant)>.0000000001) {
+            shadow_plane=vec2(sx.z*uy.y-sy.z*ux.y,ux.x*sy.z-uy.x*sx.z)/determinant;
+        }
+    }
     if (options.x >= 0.0 && albedo.a < options.x) {discard;}
     float alpha = normal_options.z > .5 ? clamp(albedo.a, 0.0, 1.0) : 1.0;
     if (debug_options.x > .5 && debug_options.x < 1.5) {frag_color=vec4(albedo.rgb,alpha);return;}
@@ -597,7 +437,8 @@ void main() {
     if (debug_options.x > 3.5 && debug_options.x < 4.5) {frag_color=vec4(fract(uv),0,1);return;}
     if (debug_options.x > 4.5 && debug_options.x < 5.5) {float depth=debug_options.w > .5 ? (debug_options.y+gl_FragCoord.z*(debug_options.z-debug_options.y))/debug_options.z:debug_options.y/(debug_options.z-gl_FragCoord.z*(debug_options.z-debug_options.y));frag_color=vec4(vec3(depth),1);return;}
     if (debug_options.x > 6.5 && debug_options.x < 7.5) {float w=clamp(bone_weight,0.0,1.0);frag_color=vec4(w,1.0-abs(w*2.0-1.0),1.0-w,1);return;}
-    if (normal_options.y > .5) {
+    if (options.y>.5 && !shadowDebug) {frag_color=vec4(clamp(albedo.rgb,vec3(0),vec3(65000)),alpha);return;}
+    if (needsNormal) {
         vec3 t;vec3 b;
         if (abs(world_tangent.w) > .5) {
             t=world_tangent.xyz-geometric*dot(geometric,world_tangent.xyz);
@@ -607,45 +448,104 @@ void main() {
             vec3 p2=cross(dp2,geometric),p1=cross(geometric,dp1);t=p2*duv1.x+p1*duv2.x;b=p2*duv1.y+p1*duv2.y;
             float scale=inversesqrt(max(max(dot(t,t),dot(b,b)),0.00000001));t*=scale;b*=scale;
         }
-        vec3 mapped=texture(sampler2D(normal_texture,normal_sampler),uv).xyz*2.0-1.0;mapped.xy*=normal_options.x;
+        vec3 mapped=textureGrad(sampler2D(normal_texture,normal_sampler),uv,duv1,duv2).xyz*2.0-1.0;mapped.xy*=normal_options.x;
         vec3 transformed=t*mapped.x+b*mapped.y+geometric*mapped.z;
         if (dot(transformed,transformed) > 0.00000001) {n=normalize(transformed);}
     }
     n*=gl_FrontFacing ? 1.0:-1.0;
-    vec4 shadow=shadow_result(n,shadow_plane);
-    if (debug_options.x>9.5) {
+    vec4 shadow=needsSunShadow ? shadow_result(n,shadow_plane) : vec4(1,0,1,0);
+    if (shadowDebug) {
         float value=debug_options.x<10.5 ? shadow.y:debug_options.x<11.5 ? shadow.z:debug_options.x<12.5 ? shadow.w:shadow.x;
         frag_color=vec4(vec3(value),1);return;
     }
-    if (pbr_options.z>.5 && options.y<.5) {
-        vec2 mr=texture(sampler2D(metallic_roughness_texture,metallic_roughness_sampler),uv).gb;
-        float metallic=clamp(pbr_options.x*mr.y,0.0,1.0),roughness=clamp(pbr_options.y*mr.x,.045,1.0);
+#if MINVEX_PBR
+    if (pbr_options.z>.5) {
+        vec3 orm=vec3(1);
+        if (pbr_options.w>.5) {
+            orm=textureGrad(sampler2D(metallic_roughness_texture,metallic_roughness_sampler),uv,duv1,duv2).rgb;
+        }
+        float metallic=clamp(pbr_options.x*orm.b,0.0,1.0),roughness=clamp(pbr_options.y*orm.g,.045,1.0);
         vec3 eye=debug_options.w>.5 ? view_direction.xyz:eye_position.xyz-world_position;
-        vec3 v=dot(eye,eye)>0.0000001 ? normalize(eye):n;
+        vec3 v=dot(eye,eye)>.0000001 ? normalize(eye):n;
         vec3 result=albedo.rgb*ambient_color.rgb*(1.0-metallic);
-        result+=direct_brdf(albedo.rgb,metallic,roughness,n,v,light_direction.xyz)*light_color.rgb*light_direction.w*shadow.x;
-        for (int i=0;i<8;++i) {if (float(i)<options.z) {
-            vec3 delta=local_positions[i].xyz-world_position;float distance=length(delta);vec3 direction=delta/max(distance,.00001);
-            float attenuation=pow(max(1.0-distance/max(local_positions[i].w,.00001),0.0),2.0)/(1.0+distance*distance);
-            if (local_cones[i].y>.5) {float cone=dot(-direction,local_directions[i].xyz);attenuation*=clamp((cone-local_directions[i].w)/max(local_cones[i].x-local_directions[i].w,.00001),0.0,1.0);}
-            result+=direct_brdf(albedo.rgb,metallic,roughness,n,v,direction)*local_colors[i].rgb*local_colors[i].w*attenuation*local_visibility(i,n,direction,distance);
-        }}
+        if (metallic<1.0 && any(greaterThan(ambient_color.rgb,vec3(0)))) {
+            if (occlusion_options.y>0.0) {
+                result*=mix(1.0,orm.r,occlusion_options.y);
+            } else if (occlusion_options.x>0.0) {
+                float ao=textureGrad(sampler2D(occlusion_texture,occlusion_sampler),uv,duv1,duv2).r;
+                result*=mix(1.0,ao,occlusion_options.x);
+            }
+        }
+        vec3 emission=emissive_color.rgb;
+        if (emissive_color.w>.5) {
+            emission*=textureGrad(sampler2D(emissive_texture,emissive_sampler),uv,duv1,duv2).rgb;
+        }
+        result+=emission;
+        Brdf brdf=prepare_brdf(albedo.rgb,metallic,roughness,n,v);
+        if (light_direction.w>0.0 && shadow.x>0.0) {
+            result+=direct_brdf(brdf,n,v,light_direction.xyz)*light_color.rgb*light_direction.w*shadow.x;
+        }
+        for (int i=0;i<8;++i) {
+            if (i>=int(options.z)) {break;}
+            if (local_colors[i].w<=0.0) {continue;}
+            vec3 direction;
+            float distance;
+            float attenuation=local_attenuation(i,direction,distance);
+            if (attenuation<=0.0 || dot(n,direction)<=0.0) {continue;}
+#if MINVEX_EXTENDED_LIGHTING
+            attenuation*=local_visibility(i,n,direction,distance);
+            if (attenuation<=0.0) {continue;}
+#endif
+            result+=direct_brdf(brdf,n,v,direction)*local_colors[i].rgb*local_colors[i].w*attenuation;
+        }
+#if MINVEX_EXTENDED_LIGHTING
         result+=rectangle_lighting(albedo.rgb,metallic,roughness,n,v,true);
+#endif
         frag_color=vec4(clamp(result,vec3(0),vec3(65000)),alpha);return;
     }
+#endif
     float diffuse=max(dot(n,light_direction.xyz),0.0);
     vec3 illumination=ambient_color.rgb+light_color.rgb*diffuse*light_direction.w*shadow.x;
-    if (options.w > .5 && options.z > .5) {for (int i=0;i<8;++i) {
-        if (i >= int(options.z)) {break;}
-        vec3 delta=local_positions[i].xyz-world_position;float distance=length(delta);
-        vec3 direction=delta/max(distance,0.00001);float attenuation=pow(max(1.0-distance/max(local_positions[i].w,0.00001),0.0),2.0)/(1.0+distance*distance);
-        if (local_cones[i].y > .5) {float cone=dot(-direction,local_directions[i].xyz);float width=max(local_cones[i].x-local_directions[i].w,0.00001);attenuation*=clamp((cone-local_directions[i].w)/width,0.0,1.0);}
-        illumination+=local_colors[i].rgb*local_colors[i].w*max(dot(n,direction),0.0)*attenuation*local_visibility(i,n,direction,distance);
-    }}
-    if (options.y > .5) {illumination=vec3(1.0);}
-    else if (options.w>.5) {illumination+=rectangle_lighting(vec3(1),0.0,1.0,n,n,false);}
+    if (options.w>.5) {
+        for (int i=0;i<8;++i) {
+            if (i>=int(options.z)) {break;}
+            if (local_colors[i].w<=0.0) {continue;}
+            vec3 direction;
+            float distance;
+            float attenuation=local_attenuation(i,direction,distance);
+            float nl=dot(n,direction);
+            if (attenuation<=0.0 || nl<=0.0) {continue;}
+#if MINVEX_EXTENDED_LIGHTING
+            attenuation*=local_visibility(i,n,direction,distance);
+#endif
+            illumination+=local_colors[i].rgb*local_colors[i].w*nl*attenuation;
+        }
+#if MINVEX_EXTENDED_LIGHTING
+        illumination+=rectangle_lighting(vec3(1),0.0,1.0,n,n,false);
+#endif
+    }
     frag_color=vec4(clamp(albedo.rgb*illumination,vec3(0),vec3(65000)),alpha);
 }
+@end
+@fs mesh_fs
+#define MINVEX_EXTENDED_LIGHTING 0
+#define MINVEX_PBR 1
+@include_block mesh_fragment
+@end
+@fs mesh_lighting_fs
+#define MINVEX_EXTENDED_LIGHTING 1
+#define MINVEX_PBR 1
+@include_block mesh_fragment
+@end
+@fs mesh_simple_fs
+#define MINVEX_EXTENDED_LIGHTING 0
+#define MINVEX_PBR 0
+@include_block mesh_fragment
+@end
+@fs mesh_simple_lighting_fs
+#define MINVEX_EXTENDED_LIGHTING 1
+#define MINVEX_PBR 0
+@include_block mesh_fragment
 @end
 @program mesh mesh_vs mesh_fs
 @program skin skin_vs mesh_fs
@@ -657,6 +557,16 @@ void main() {
 @program lit_morph_mesh morph_mesh_vs mesh_lighting_fs
 @program lit_morph_skin morph_skin_vs mesh_lighting_fs
 @program lit_mesh_instances instance_vs mesh_lighting_fs
+@program simple_mesh mesh_vs mesh_simple_fs
+@program simple_skin skin_vs mesh_simple_fs
+@program simple_morph_mesh morph_mesh_vs mesh_simple_fs
+@program simple_morph_skin morph_skin_vs mesh_simple_fs
+@program simple_mesh_instances instance_vs mesh_simple_fs
+@program lit_simple_mesh mesh_vs mesh_simple_lighting_fs
+@program lit_simple_skin skin_vs mesh_simple_lighting_fs
+@program lit_simple_morph_mesh morph_mesh_vs mesh_simple_lighting_fs
+@program lit_simple_morph_skin morph_skin_vs mesh_simple_lighting_fs
+@program lit_simple_mesh_instances instance_vs mesh_simple_lighting_fs
 
 @vs shadow_vs
 layout(binding=0) uniform shadow_params {mat4 light_mvp;mat4 shadow_world;};

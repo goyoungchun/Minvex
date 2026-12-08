@@ -261,7 +261,7 @@ scene.UpdateParticles(1.0 / 60.0); // 수동 시뮬레이션 예
 
 **Play scene particles**, **Restart**, **Step**, **Speed**, **Preview time**은 Viewport 미리보기를 제어합니다. `SeekParticles()`는 시드와 현재 객체 변환을 기준으로 선택 효과의 생성을 다시 평가합니다. 재생·일시정지·시간 이동은 씬의 저장 상태에 영향을 주지 않습니다. **Frame emitter**는 씬 카메라를 편집합니다.
 
-Scene v16 이상은 이벤트·루트, 지형·메시 충돌, 렌더러, GPU 설정, 그래프와 v15의 기본 파티클 정보를 저장합니다. 공유 효과와 메시 모델은 한 번만 기록하며 파일 기반 메시와 PNG는 Scene에 대한 상대 경로를 사용합니다. 프로젝트 이동 시 외부 에셋도 함께 이동합니다. 다시 열면 효과 설정을 복원하고 시뮬레이션은 처음부터 시작합니다. reader는 v1~v18이며, 기본 파티클 효과는 v15부터 저장합니다.
+Scene v16 이상은 이벤트·루트, 지형·메시 충돌, 렌더러, GPU 설정, 그래프와 v15의 기본 파티클 정보를 저장합니다. 공유 효과와 메시 모델은 한 번만 기록하며 파일 기반 메시와 PNG는 Scene에 대한 상대 경로를 사용합니다. 프로젝트 이동 시 외부 에셋도 함께 이동합니다. 다시 열면 효과 설정을 복원하고 시뮬레이션은 처음부터 시작합니다. reader는 v1~v20이며, 기본 파티클 효과는 v15부터 저장합니다.
 
 ### 충돌 그룹과 CPU 계측
 
@@ -285,7 +285,7 @@ auto stats = scene.GetParticleUpdateStatistics();
 
 | 기능 | 접근법과 역할 |
 |---|---|
-| 카메라 | `Scene::MainCamera` 또는 `Viewer::SetCamera()`로 perspective/orthographic 카메라를 설정함. `Viewer::FrameScene()`으로 전체 장면을 프레이밍함. 기본 마우스 입력은 Orbit·Pan·Zoom을 처리하며 Host 입력은 `ProcessInput()`으로 전달함 |
+| 카메라 | `Scene::MainCamera` 또는 `Viewer::SetCamera()`로 perspective/orthographic 카메라를 설정함. `SetCameraView()`로 표준 시점을 선택하고 `FrameScene()`·`FrameObject()`로 장면이나 조립체를 프레이밍함. 기본 마우스 입력은 Orbit·Pan·Zoom을 처리하며 Host 입력은 `ProcessInput()`으로 전달함 |
 | 품질 | `MakeQualityProfile(Low/Medium/High)`와 `Overrides`로 해상도 비율·MSAA·조명·Shadow·FXAA·HDR·압축·LOD·FPS·On-Demand를 지정함. `SetQuality()`로 적용하고 `GetQuality()`로 요청값·적용값·조정을 확인함 |
 | 지원 기능 | `GetQualityCapabilities()`는 현재 graphics context의 기능과 한도를 반환함. `ExpandQuality()`는 설정을 확장하고 `ResolveQuality()`는 capability와 출력 크기에 맞춰 해석함. `AllowFallback`으로 대체 허용 여부를 정함. `SaveQuality/LoadQuality`로 프로파일을 저장·복원함 |
 | 하드웨어·시스템 | `SystemInfo::QueryHardware()`로 창 없이 장치를 열거함. `SystemMonitor::Sample(now)`로 프로세스·시스템 사용량을 조회함. `Metric::Status/Value/Source`를 함께 읽으며 미지원·미수집 값을 0으로 해석하지 않음 |
@@ -293,6 +293,68 @@ auto stats = scene.GetParticleUpdateStatistics();
 | 자원·품질 추천 | `EstimateQualityResources()`는 엔진의 논리적 자원 비용을 계산함. `RecommendQuality()`는 capability·메모리·현재 Scene 관측으로 프로파일을 추천함. 논리적 크기는 드라이버 실제 할당량과 다를 수 있음 |
 | 렌더링 진단 | `SetDebugView/SetDebugOptions`로 Lit·Unlit·Wireframe·Normal·UV·Depth·Skeleton·BoneWeight·Shadow 진단을 선택함. `DebugDraw`로 선·화살표·상자·구·캡슐·축·Skeleton·카메라 frustum을 작성하고 `SetDebugDraw()`로 복사 전달함 |
 | 자원 조회 | `GetRenderDebugInfo()`는 pass·draw·shader·pipeline·texture·buffer 및 최적화 통계를 반환함. native GPU handle의 소유권을 넘기지 않음. `InspectJoint/InspectBoneInfluences`로 본 행렬과 가중치를 조회함 |
+
+### 카메라 시점과 객체 프레이밍
+
+`CameraView`의 `Front`, `Back`, `Left`, `Right`, `Top`, `Bottom`은 각각 +Z, −Z, −X, +X, +Y, −Y 쪽에서 `Camera::Target`을 바라보는 직교 시점입니다. `Perspective`는 위에서 비스듬히 바라보는 원근 시점입니다. 시점을 바꾸면 타깃 위치와 타깃 평면에서의 세로 화면 범위가 유지됩니다. `minvex::scene`의 `MakeCameraView(camera, view)`는 값을 받아 새 `Camera`를 반환하며 잘못된 시점이나 카메라 값에는 `std::invalid_argument`를 던집니다. 독립 호스트나 Embedded 사용자는 반환값을 자신의 `Scene::MainCamera`에 적용할 수 있습니다.
+
+`Viewer::SetCameraView(view)`와 `Viewer::FrameObject(id)`는 Viewer 소유 스레드에서 호출합니다. `FrameObject()`는 가시 상태인 모델과 그 하위 모델을 현재 카메라 방향·투영에 맞춰 프레이밍합니다. 모델이 없는 그룹이나 조립체 루트도 지정할 수 있습니다. 두 호출은 장면 전체의 자동 프레이밍을 끕니다. `FrameScene()`을 호출하면 `ViewerOptions::AutoFrame` 설정이 다시 적용됩니다.
+
+알 수 없는 객체 ID는 `InvalidHandle`, 프레이밍할 가시 모델이 없는 하위 트리는 `InvalidState`, 비유효한 카메라·시점은 `InvalidArgument`, 다른 스레드 호출은 `WrongThread`입니다. 실패 시 현재 카메라가 유지됩니다. 장면 저장은 결과 카메라의 투영·위치·타깃·위쪽 벡터를 기존 Scene 포맷으로 저장합니다. [Scene.h](../include/minvex/Scene.h) · [Viewer.h](../include/minvex/Viewer.h)
+
+### 시네마틱 카메라
+
+`Camera::Cinematic`은 렌즈와 화면 효과 설정입니다. `Camera::Effects`는 현재 카메라의 흔들림과 검은색 페이드 상태입니다. C++에서는 `minvex::scene`의 `<minvex/Scene.h>`로 두 값을 사용하고, 렌더링에는 Standalone `minvex::viewer` 또는 `minvex::embedded`를 사용합니다. Editor의 **Camera → Cinematic**에서 지속 설정을 편집합니다.
+
+| 설정 | 동작과 범위 |
+| --- | --- |
+| `FocusMode` | `Off`가 기본입니다. `Manual`은 `FocusDistance`로 초점면을 잡습니다. `Auto`는 현재 프레임의 화면 중앙 깊이를 읽고 중앙에 표면이 없으면 주변 네 점을 확인합니다. 후보가 전부 배경이면 `FocusDistance`를 사용합니다. |
+| `FocusDistance`, `MaxBlurPixels` | 카메라 전방축 거리 0.001~1,000,000m, 기본 5m입니다. 블러 반경은 720p 기준 0~16px이며 렌더 높이에 비례해 최대 12렌더 픽셀까지 적용됩니다. 기본값은 8이며 0이면 깊이 패스가 생략됩니다. |
+| `Aperture` | f/0.7~f/64, 기본 f/4입니다. f값을 낮추면 초점면 밖의 흐림과 플레어 범위·강도가 커집니다. 초점거리는 수직 FOV와 24mm 높이의 가상 센서로 계산합니다. |
+| `EV100()`, `ApplyManualExposure` | `log2(Aperture² / ShutterSeconds × 100 / ISO)`를 반환합니다. `Manual`에서 기본으로 EV100 10을 기준으로 노출을 적용합니다. 배율은 2의 `10 - EV100 + ExposureCompensation` 제곱이며 지수는 −16~16으로 제한합니다. 이 배율은 기존 HDR 톤 매핑 전에 적용합니다. |
+| `ShutterSeconds`, `ISO`, `ExposureCompensation` | 1/32000~60초, ISO 1~204800, −10~10스톱입니다. 기본 셔터 1/64초, ISO 100, 보정 0은 EV100 10입니다. `Auto`는 밝기와 독립적으로 초점을 조절합니다. |
+| `Vignette`, `LetterboxAspect`, `LensFlare`, `FlareThreshold` | 비네트·플레어 강도는 0~1입니다. 레터박스는 목표 가로세로비 1~4에 맞춰 상하를 검게 덮습니다. 출력이 이미 목표보다 넓으면 바가 생략됩니다. 화면 공간 플레어는 노출 적용 전 장면 밝기를 사용하며 임계값은 0~64입니다. 세 효과는 기본 강도·비율 0에서 꺼집니다. |
+
+DOF는 샘플링 가능한 깊이 타깃을 갖춘 네이티브 **Lit 원근 뷰**에서 동작합니다. 불투명·알파 마스크 표면의 깊이로 초점을 정하고, 알파 블렌딩·파티클의 색은 뒤쪽 표면 깊이를 따릅니다. 초점은 즉시 반응합니다. MSAA에서는 각 픽셀의 첫 번째 샘플로 절반 너비·높이의 깊이 텍스처를 만들며, 전체 화면에서 초점 영역을 제외하고 최대 8개 색·깊이 위치를 읽습니다. 색 효과와 노출은 직교 Lit 뷰에서도 적용합니다. UI는 효과 이후에 합성됩니다. WebGL2는 깊이 흐림을 생략하며 C++ SDK가 이 설정의 제어 API를 제공합니다.
+
+`CameraEffects::PlayShake(CameraShake)`는 이전 흔들림을 교체하며 같은 설정과 경과 시간에서 같은 포즈를 만듭니다. `CameraShake`의 범위는 지속 시간 0~60초, 축별 평행 이동 0~100 월드 단위, 회전 0~0.5라디안, 주파수 0.1~120Hz입니다. `StopShake()` 또는 지속 시간 종료 시 기준 포즈로 복귀합니다. 투영·피킹에 흔들린 자세가 필요하면 `Camera::RenderPose()`를 C++ 화면 좌표 함수에 넘깁니다.
+
+`SetFadeOpacity(0..1)`로 검은색 불투명도를 즉시 설정합니다. `FadeIn(seconds)`과 `FadeOut(seconds)`은 현재 불투명도에서 각각 0과 1로 전환합니다. 0초는 즉시 전환입니다. Standalone은 `OnFrame` 전에 `Advance()`를 호출하며 앱이 효과 시계를 관리하려면 `ViewerRunOptions::AdvanceCameraEffects = false`로 설정합니다. Embedded는 Scene 소유 스레드에서 프레임을 넘기기 전에 `Effects.Advance(deltaSeconds)`를 호출합니다. 설정과 상태는 값으로 복사됩니다. 비유한 입력과 범위 밖 값은 `std::invalid_argument`이며 렌더 타깃 예산은 현재 해상도, MSAA 및 활성 효과에 따라 검사합니다.
+
+```cpp
+#include <minvex/Scene.h>
+
+void BeginShot(lv::Scene& scene) {
+    auto& camera = scene.MainCamera;
+    auto& lens = camera.Cinematic;
+    lens.FocusMode = lv::DepthOfFieldMode::Manual;
+    lens.FocusDistance = 3.0f;
+    lens.Aperture = 2.0f;
+    lens.ShutterSeconds = 1.0f / 120;
+    lens.ISO = 100;
+    lens.Vignette = 0.25f;
+    lens.LetterboxAspect = 2.39f;
+    lens.LensFlare = 0.15f;
+    camera.Effects.SetFadeOpacity(1.0f);
+    camera.Effects.FadeIn(0.8f);
+}
+
+void TrackCenterAndShake(lv::Scene& scene) {
+    scene.MainCamera.Cinematic.FocusMode = lv::DepthOfFieldMode::Auto;
+    scene.MainCamera.Effects.PlayShake({0.35f, 0.04f, 0.025f, 14.0f, 7});
+}
+
+void EndShot(lv::Scene& scene) {
+    scene.MainCamera.Effects.FadeOut(0.6f);
+}
+```
+
+기본값과 다른 렌즈 설정은 Scene v20에 저장됩니다. v1~v20 파일과 v20으로 다시 연 장면에서 흔들림과 페이드는 초기 상태로 시작합니다. 기존 정적 SDK 소비자는 헤더와 라이브러리를 함께 교체한 뒤 재빌드합니다. [CinematicCamera.h](../include/minvex/CinematicCamera.h)
+
+```cpp
+viewer.SetCameraView(lv::CameraView::Top).Value();
+viewer.FrameObject(assemblyId).Value();
+```
 
 ### Standalone Viewer 경계 상자 피킹
 
@@ -312,7 +374,7 @@ UI를 통과한 `MouseDown`의 `OnInput` 안에서 같은 버튼으로 `CaptureP
 
 `Viewer::WorldToScreen/ScreenToWorld/ScreenRay`는 모두 좌상단 원점의 **논리 창 픽셀**을 사용합니다. `WorldToScreen`은 투영 깊이를 반환하며, `ScreenToWorld`의 깊이는 near=0, far=1입니다. Ray 원점은 원근 카메라의 눈 위치 또는 직교 카메라 평면의 화면 좌표에 대응하는 위치입니다. Ray 방향은 단위 벡터이며 `MinDistance/MaxDistance`는 카메라 clip 거리까지의 월드 단위입니다. 화면 변환은 화면 밖 좌표도 지원합니다. 빈 viewport, 비유한 값, 원근 카메라 뒤에서의 투영은 `InvalidArgument`입니다. `minvex::scene`에서도 `Camera`와 `ViewportSize`를 직접 넘기는 동일 이름의 함수로 변환할 수 있습니다.
 
-`Scene::PickSurface(ray, object)` 및 `Viewer::PickSurface(x, y, object)`는 보이는 모델의 LOD0 삼각형을 양면에서 검사합니다. 객체 필터를 지정하면 해당 인스턴스만 검사합니다. 적중 결과에는 `Object`, `Position`, Ray 원점 기준 `Distance`, `Part`, `Primitive`, `Triangle`, `Barycentric`이 포함됩니다. 포즈·스키닝·모프와 Scene 계층 변환을 반영합니다. CPU 삼각형 검사이며 재질의 알파 마스크와 현재 GPU LOD는 검사 범위에 포함되지 않습니다. 미적중·숨김·화면 밖은 빈 `std::optional`입니다. `PickObject()`는 기존 경계 상자 선택을 유지합니다. [Scene.h](../include/minvex/Scene.h) · [Viewer.h](../include/minvex/Viewer.h)
+`Scene::PickSurface(ray, object)` 및 `Viewer::PickSurface(x, y, object)`는 보이는 모델의 LOD0 삼각형을 양면에서 검사합니다. 객체 필터를 지정하면 해당 인스턴스와 조상 경로의 가시성·변환·포즈 의존성만 평가합니다. 적중 결과에는 `Object`, `Position`, Ray 원점 기준 `Distance`, `Part`, `Primitive`, `Triangle`, `Barycentric`이 포함됩니다. 포즈·스키닝·모프와 Scene 계층 변환을 반영합니다. CPU 삼각형 검사이며 재질의 알파 마스크와 현재 GPU LOD는 검사 범위에 포함되지 않습니다. 미적중·삭제된 ID·숨김·화면 밖은 빈 `std::optional`입니다. `PickObject()`는 경계 상자 선택을 제공합니다. [Scene.h](../include/minvex/Scene.h) · [Viewer.h](../include/minvex/Viewer.h)
 
 ### 지형 격자와 측량
 
@@ -528,7 +590,7 @@ Blend1D는 X 오름차순·Y=0인 1~64개 sample을 요구하며 인접 두 Clip
 
 `SetBlendParameter(name, value)`·`SeekBlendTree(phase)`·`BlendTreeDuration()`을 제공함. 파라미터는 유한한 값, phase는 [0,1]임. 파라미터 편집은 phase를 유지하며 Pause·속도·Loop·역재생은 기존 제어를 따름. Stop은 Tree·파라미터를 유지하고 phase=0, ResetPose는 Tree도 해제함. Play는 단일 Clip으로 전환하고 Tree에서 CrossFade하면 현재 base TRS/Morph를 frozen source로 사용함.
 
-Viewer·EditorDocument도 `PlayBlendTree/SetBlendParameter/SeekBlendTree` Result Facade를 제공함. Editor Animation Controls에서 이름·파라미터·Clip·threshold/좌표 편집과 Apply/Play, 현재 weight·2D 삼각분할 보기를 제공하며 편집은 Undo/Redo 대상임. Scene v13는 최대 1024개 공유 Tree 정의와 독립 phase/파라미터/재생 상태를 저장하며 reader는 v1~v18임. Reimport는 실제 Skeleton/Morph layout과 모든 참조 Clip index/name·Scale 호환성을 검사함.
+Viewer·EditorDocument도 `PlayBlendTree/SetBlendParameter/SeekBlendTree` Result Facade를 제공함. Editor Animation Controls에서 이름·파라미터·Clip·threshold/좌표 편집과 Apply/Play, 현재 weight·2D 삼각분할 보기를 제공하며 편집은 Undo/Redo 대상임. Scene v13는 최대 1024개 공유 Tree 정의와 독립 phase/파라미터/재생 상태를 저장하며 reader는 v1~v20임. Reimport는 실제 Skeleton/Morph layout과 모든 참조 Clip index/name·Scale 호환성을 검사함.
 
 잘못된 입력/호환성은 low-level API에서 `std::invalid_argument`임. 반환한 handle은 정의의 수명을 유지하며 `Tree()` 참조는 Player/Scene 편집 후 다시 조회함. immutable 정의의 동시 조회·서로 다른 Player 사용은 가능하고 같은 Player의 동시 수정/평가는 금지임. SDK 1.0.0 소비자는 함께 재빌드해야 하며 Pose v1·ImportVersion 6은 유지함.
 
@@ -551,7 +613,7 @@ Player는 TRS Additive 레이어 1개를 보유함. `SetAdditiveAnimation(clip, 
 
 `Additive()`의 상태는 Clip·Time·Speed·Loop·Weight·State·Reference·JointMask임. 레이어 속도는 Player 속도와 곱해지고 playhead/loop는 base와 독립임. `RestoreAdditiveAnimation(state)`로 전체 설정을 검증·교체하며 `SetAdditiveWeight/SetAdditiveMask/SeekAdditive()`로 개별 편집함. Seek는 duration까지 clamp함. Pause/Resume은 base와 레이어를 함께 제어하고 Stop은 두 시간을 0으로 되돌리며 설정은 유지함. Play/PlayBlendTree/CrossFade는 레이어를 유지하고 ResetPose는 해제함. `ClearAdditiveAnimation()`은 base를 유지하며 레이어만 제거함.
 
-Viewer·EditorDocument에도 같은 제어의 Result Facade를 제공함. Editor는 Clip·Skeleton/현재 base/Clip sample 기준 선택, weight·시간·속도·loop, Joint/Subtree mask, Base/Delta/Final 비교를 제공함. 편집은 Undo/Redo 대상이며 Scene v13는 레이어 reference·mask·재생 상태를 저장하고 reader는 v1~v18임. Reimport는 Skeleton·레이어 Clip index/name·시간과 reference/Scale 호환성을 검사함. Pose v1은 최종 TRS snapshot만 저장함.
+Viewer·EditorDocument에도 같은 제어의 Result Facade를 제공함. Editor는 Clip·Skeleton/현재 base/Clip sample 기준 선택, weight·시간·속도·loop, Joint/Subtree mask, Base/Delta/Final 비교를 제공함. 편집은 Undo/Redo 대상이며 Scene v13는 레이어 reference·mask·재생 상태를 저장하고 reader는 v1~v20임. Reimport는 Skeleton·레이어 Clip index/name·시간과 reference/Scale 호환성을 검사함. Pose v1은 최종 TRS snapshot만 저장함.
 
 공유 Model/Clip은 수정하지 않으며 레이어·기준 Pose·mask는 Player별로 소유함. 상태 참조는 Player/Scene 편집 후 다시 조회하고 같은 Player의 동시 수정/평가는 금지임. weight 0 또는 전체 mask 0인 레이어의 시간 변화는 정적인 base의 On-Demand 이미지를 무효화하지 않음. SDK 1.0.0 소비자는 함께 재빌드해야 하며 ImportVersion 6은 유지함.
 
@@ -578,7 +640,7 @@ Player 큐는 최대 1024개임. 초과 시 `AnimationEventOverflow`를 던지�
 
 track당 최대 1024개, overlay 최대 256 track, 기본 track별·인스턴스 전체 overlay별 이름/페이로드 합계는 각각 1 MiB임. 이름은 1~256 bytes, payload는 최대 4096 bytes의 NUL 없는 UTF-8이며 시간은 유한한 [0,duration] 오름차순임. 잘못된 데이터는 `std::invalid_argument`임. Player/Scene의 동시 수정·평가는 금지이고 Viewer는 생성한 owner thread에서 사용함. callback은 명시적 Dispatch를 호출한 스레드에서 실행하며 전달된 참조는 해당 호출 동안만 유효함.
 
-Editor는 Timeline marker, 추가·삭제·시간·이름·payload 편집, 수집 Seek 선택과 발생 로그를 제공함. marker 편집은 Undo/Redo 대상이며 큐 배출·로그는 문서를 dirty로 만들지 않음. Scene v13는 overlay와 Clip identity를 저장하고 reader는 v1~v18임. 발생 큐·callback·로그는 저장하지 않으며 Undo/Redo는 과거 큐를 재발송하지 않음. Reimport는 overlay Clip identity/duration을 검사함. SDK 1.0.0 소비자는 함께 재빌드해야 하며 Pose v1·ImportVersion 6은 유지함.
+Editor는 Timeline marker, 추가·삭제·시간·이름·payload 편집, 수집 Seek 선택과 발생 로그를 제공함. marker 편집은 Undo/Redo 대상이며 큐 배출·로그는 문서를 dirty로 만들지 않음. Scene v13는 overlay와 Clip identity를 저장하고 reader는 v1~v20임. 발생 큐·callback·로그는 저장하지 않으며 Undo/Redo는 과거 큐를 재발송하지 않음. Reimport는 overlay Clip identity/duration을 검사함. SDK 1.0.0 소비자는 함께 재빌드해야 하며 Pose v1·ImportVersion 6은 유지함.
 
 ### Shared Skeleton / Leader Pose / Socket (SDK 1.0)
 
@@ -636,7 +698,7 @@ Follower는 자체 애니메이션 Player의 TRS·Morph 재생과 이벤트 수�
 
 잘못된 입력·누락된 소켓/본·호환성·순환·singular TRS는 `std::invalid_argument`임. world-preserving detach 또는 SetWorldTransform 결과에 shear가 있으면 TRS로 저장할 수 없어 변경 전에 거부함. `EditorDocument`는 공유 Skeleton·Leader·소켓·부착 API를 같은 인수로 제공하고 Result 오류 및 Undo/Redo를 적용함. 전체 Pose 저장은 Follower의 표시되는 최종 local TRS를 저장하며 local shear는 거부함. overrides-only 저장은 dormant 독립 Player의 override임. Viewer는 owner thread에서 `GetScene()`을 통해 사용함.
 
-Scene writer는 기본 v13, 지형 v14, 기본 파티클 v15, 고급 파티클 v16, 사용자 키·메타데이터·알파 블렌딩 override v17, 파티클 충돌 그룹 v18을 사용함. reader는 v1~v18임. 최대 1024개의 공유 Skeleton 정의와 본·기준 자세·공유 소켓을 저장하고 인스턴스 소켓 override, Leader·Transform 부모·부착 소켓을 복원함. 런타임 ObjectId는 새로 할당하고 모순된 참조·순환·256단계 초과 계층은 거부함. 16 MiB JSON·65536 객체·4096 모델 제한과 Pose v1·ImportVersion 6을 유지함. v17을 사용한 파일을 열려면 v17 reader가 필요함. 정적 SDK의 헤더와 라이브러리를 함께 교체하고 소비자를 재빌드함.
+Scene writer는 기본 v13, 지형 v14, 기본 파티클 v15, 고급 파티클 v16, 사용자 키·메타데이터·알파 블렌딩 override v17, 파티클 충돌 그룹 v18, 발광·오클루전 재질 override v19, 시네마틱 카메라 v20을 사용함. reader는 v1~v20임. 최대 1024개의 공유 Skeleton 정의와 본·기준 자세·공유 소켓을 저장하고 인스턴스 소켓 override, Leader·Transform 부모·부착 소켓을 복원함. 런타임 ObjectId는 새로 할당하고 모순된 참조·순환·256단계 초과 계층은 거부함. 16 MiB JSON·65536 객체·4096 모델 제한과 Pose v1·ImportVersion 6을 유지함. 파일이 기록한 버전을 지원하는 reader로 열어야 함. 정적 SDK의 헤더와 라이브러리를 함께 교체하고 소비자를 재빌드함.
 
 ### Scene 사용자 키와 메타데이터
 
@@ -650,6 +712,13 @@ Scene writer는 기본 v13, 지형 v14, 기본 파티클 v15, 고급 파티클 v
 
 `MaterialAsset::Shading`은 `ShadingModel::Basic/Unlit/Pbr` 중 선택함. 기존 `Unlit=true` 플래그가 우선함. `MetallicFactor/RoughnessFactor`는 [0,1]이며, BaseColor texture는 sRGB·MetallicRoughnessTexture의 G/B는 linear로 처리함. 계산 시 roughness는 최소 .045로 제한함.
 
+| 필드 | 사용 계약 |
+| --- | --- |
+| `EmissiveFactor`, `EmissiveStrength`, `EmissiveTexture` | 선형 RGB [0,1] × 유한한 0 이상의 강도 × sRGB 텍스처를 선형으로 디코딩한 RGB를 표면 발광으로 더함. 기본 RGB는 0, 강도는 1, 텍스처 생략 시 RGB는 1임. HDR 후처리를 적용하면 1을 넘는 발광 밝기를 톤 매핑함 |
+| `OcclusionTexture`, `OcclusionStrength` | 선형 R과 [0,1] 강도로 전역 앰비언트만 감쇠함. 기본 강도는 1이며 텍스처 생략 또는 강도 0이면 전역 앰비언트를 그대로 사용함. 동일한 텍스처 인덱스를 `MetallicRoughnessTexture`에도 지정하면 R/G/B를 한 번에 읽음 |
+
+glTF와 GLB는 발광 및 오클루전 재질과 `KHR_materials_emissive_strength`를 가져옴. 맵은 PNG/JPEG와 변환 없는 `TEXCOORD_0`를 사용함. 해당 조건을 충족하지 않는 발광·오클루전 맵은 경고를 기록하고 재질 계수를 사용함. [glTF 재질 명세](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#materials) · [KHR_materials_emissive_strength](https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_materials_emissive_strength/README.md)
+
 아래 코드는 유효한 `viewer`와 `ObjectId id`가 있는 함수 안에서 사용함. 공유 Asset 대신 객체의 재질 override를 수정함.
 
 ```cpp
@@ -657,13 +726,15 @@ auto material = viewer.GetScene().GetMaterial(id, 0);
 material.Shading = lv::ShadingModel::Pbr;
 material.MetallicFactor = .8f;
 material.RoughnessFactor = .3f;
+material.EmissiveFactor = {0.05f, 0.3f, 1.0f};
+material.EmissiveStrength = 2.0f;
 auto changed = viewer.SetMaterial(id, 0, material); // Result<void> 확인 필요
 // viewer.ResetMaterial(id, 0)으로 원본 복원
 ```
 
-렌더링에는 Advanced lighting과 `QualityOverrides::Pbr=true`가 필요함. Low/Medium은 기본 OFF, High는 ON임. `QualityCapabilities::PbrLighting`을 확인하며 미지원은 거부하고 AllowFallback일 때만 Basic 재질 경로로 대체함. 직접광 Directional/Point/Spot/Rect, Normal Map·Skinning·Instancing·Sun Shadow를 사용하며 IBL은 제공하지 않음.
+렌더링에는 `QualityOverrides::Lighting=LightingMode::Advanced`와 `QualityOverrides::Pbr=true`가 필요함. Low/Medium은 기본 OFF, High는 ON임. `QualityCapabilities::PbrLighting`을 확인하며 미지원은 거부하고 AllowFallback일 때만 Basic 재질 경로로 대체함. OFF는 PBR 전용 연산이 제거된 셰이더를 사용하며 PBR 전용 맵을 GPU에 올리지 않음. 품질을 바꾸면 메시 렌더링 자원을 준비하고 성공 시 새 경로를 적용함. Directional/Point/Spot/Rect 직접광, 전역 Ambient, Normal Map, Skinning, Instancing, 그림자를 지원함.
 
-`Scene::SetMaterial/ResetMaterial`과 `EditorDocument::SetMaterial/ResetMaterial`도 제공함. SetMaterial은 재질 전체 값을 override하며 ResetMaterial로 원본을 복원함. override가 있는 객체는 개별 draw로 처리함. Document 편집은 Undo/Redo 대상임. Scene은 일반 재질 override를 v13 이상에 저장함. Texture는 같은 모델 내부 index만 참조함. Reimport 시 override material index/name·texture index 호환성을 검사함. PBR 설정은 현재 Quality writer v2로 저장하며 reader는 v1~v2를 지원함. 정적 SDK 소비자는 공개 구조체 변경 시 헤더/라이브러리를 함께 재빌드해야 함.
+`Scene::SetMaterial/ResetMaterial`과 `EditorDocument::SetMaterial/ResetMaterial`도 제공함. SetMaterial은 재질 전체 값을 override하며 ResetMaterial로 원본을 복원함. override가 있는 객체는 개별 draw로 처리함. Document 편집은 Undo/Redo 대상임. Scene은 일반 재질 override를 v13 이상에 저장하며 발광·오클루전 override를 기록할 때 v19를 사용함. 이전 버전에서 저장한 override에는 새 필드의 기본값이 적용됨. 맵은 같은 모델 내부에서 디코딩된 이미지가 있는 텍스처의 인덱스를 참조함. 잘못된 색·강도·인덱스는 재질 검증 오류로 반환함. Reimport 시 override material index/name·texture index 호환성을 검사함. PBR 설정은 Quality writer v2로 저장하며 reader는 v1~v2를 지원함. 정적 SDK 소비자는 헤더와 라이브러리를 함께 교체하고 재빌드해야 함.
 
 `MaterialAsset::AlphaBlend = true`와 음수 `AlphaCutoff`를 지정하면 기본색·정점색·텍스처의 알파를 곱해 straight alpha로 합성합니다. glTF `BLEND`는 이 모드로 가져옵니다. 불투명·마스크 메시를 제출한 뒤 블렌딩 프리미티브를 변환된 바운드 중심의 카메라 깊이순으로 그립니다. 블렌딩은 깊이를 테스트하고 개별 draw를 사용하며 그림자 캐스터에서 제외됩니다. 프리미티브 내부의 삼각형 순서는 메시 인덱스를 따르고, 파티클은 별도 패스로 합성됩니다. 비음수 `AlphaCutoff`와 `AlphaBlend`를 함께 설정하면 `std::invalid_argument`입니다. 블렌딩 재질 override는 Scene v17에 저장합니다. [Asset.h](../include/minvex/Asset.h)
 
@@ -705,14 +776,14 @@ Viewer·Embedded의 `RequestRedraw()`는 다음 렌더링 가능 시점에 On-De
 
 | 타입 | 계약 |
 |---|---|
-| `AmbientLight` | `Color={1,1,1}`, `Intensity=0`. 전역 diffuse ambient이며 IBL·AO를 포함하지 않음. `Sun.Ambient`의 회색 계수와 더해짐. 독립 Ambient만 사용할 때는 `Sun.Ambient=0`으로 지정함 |
+| `AmbientLight` | `Color={1,1,1}`, `Intensity=0`. 전역 diffuse ambient이며 `Sun.Ambient`의 회색 계수와 더해짐. PBR 재질의 오클루전 맵은 이 합을 감쇠함. 독립 Ambient만 사용할 때는 `Sun.Ambient=0`으로 지정함 |
 | `PointLight` | `Position`, `Color`, `Intensity=1`, `Range=10`, `Shadow`. 전 방향 조명이며 거리 `d`의 감쇠는 `max(1-d/Range,0)^2/(1+d*d)`임 |
 | `SpotLight` | Point와 같은 위치·색·감쇠, `Direction={0,-1,0}`, `InnerConeRadians=.35`, `OuterConeRadians=.7`. 반각은 `0 <= inner <= outer < pi/2`, outer는 0보다 커야 함 |
 | `RectLight` | `Position`, `Direction={0,-1,0}`, `Up={0,0,1}`, `Color`, `Intensity=1`, `Width=2 / Height=2`, `Range=10`, `TwoSided=false`. Width/Height는 전체 길이이며 0보다 크고 1,000,000 이하. Direction/Up은 유한하고 서로 독립인 비영 벡터여야 함 |
 
 색·강도는 유한한 비음수이며 RGB는 linear임. 위치는 유한해야 하고 Range는 유한한 양수임. Intensity는 SDK의 RGB 강도 스케일이며 lumen/candela 단위로 교정한 계약은 아님. Point+Spot+Rect 합계는 `MaxLocalLights=8`, 그중 Rect는 `MaxRectLights=4` 이하임. Point/Spot/Rect 렌더링에는 Advanced lighting이 필요하며 Ambient와 Sun은 Basic에도 적용함. Unlit 재질은 조명의 영향을 받지 않음.
 
-Rect는 균일한 사각형 방출면의 [LTC 면적광](https://github.com/selfshadow/ltc_code)을 사용함. diffuse와 GGX specular를 근사 적분하며, specular에는 `ShadingModel::Pbr`와 PBR 품질이 필요함. emission 방향 앞쪽에 빛을 내고 `TwoSided`로 양쪽을 선택함. 방출면의 가장 가까운 점과 수신점 사이의 거리에 따라 `max(1-d/Range,0)^2`로 줄어듦. Renderer마다 64×64 RGBA16F lookup texture 두 개, 총 64 KiB를 필요한 동안 보관하며 모든 메시가 공유함. `QualityCapabilities::RectAreaLighting`으로 filterable RGBA16F 지원을 확인함. Rect shadow·광원 texture·IES는 제공하지 않음.
+Rect는 균일한 사각형 방출면의 diffuse와 GGX specular를 근사 적분함. emission 방향 앞쪽에 빛을 내고 `TwoSided`로 양쪽을 선택함. 방출면의 가장 가까운 점과 수신점 사이의 거리에 따라 `max(1-d/Range,0)^2`로 줄어듦. GGX specular에는 `ShadingModel::Pbr`와 PBR 품질이 필요함. PBR이 켜져 있고 Rect 광원이 있는 동안 Renderer의 64×64 RGBA16F LTC lookup 두 개(64 KiB)를 메시가 공유함. `QualityCapabilities::RectAreaLighting`은 specular lookup에 필요한 filterable RGBA16F 지원을 나타냄. [LTC 면적광](https://github.com/selfshadow/ltc_code)
 
 `LocalShadowSettings`는 Point/Spot에 속함. `Enabled=false`, `Filter=LocalShadowFilter::Pcf`, `NearPlane=.05`, `DepthBias=.005`, `SlopeBias=.02`가 기본값임. Filter는 Hard 또는 Pcf, near는 유한한 양수이며 Enabled이면 Range보다 작아야 함. bias는 유한한 비음수 **world distance**이며 Sun의 정규화 depth bias와 단위가 다름. 그림자를 켠 Point/Spot은 합계 `MaxShadowedLocalLights=4` 이하임. 사용 장면의 world scale에 맞게 near와 bias를 설정함.
 
@@ -805,7 +876,7 @@ with mvx.Viewer() as viewer:
 | `Scene / Object` | `create_object`, `objects`, `object(id)`, `camera/sun`, `save/load`, `update_animations`; Object의 `id/name/transform/visible`, `set_parent`, `remove` |
 | Animation / Blend Tree | `animation_clips`, `play_animation`, `pause/resume/stop_animation`, `seek_animation`, `animation_speed/loop/time`, `create_blend_tree(BlendTreeDesc)`, `play_blend_tree`, `set_blend_parameter`, `seek_blend_tree`, `blend_weights` |
 | Pose / Additive | `skeleton_nodes`, `reference_pose`, `capture_pose`, `apply_pose/reset_pose`; `set/restore/clear_additive_animation`, `additive`, `set_additive_weight/mask`, `seek_additive` |
-| Morph / Material | `morph_nodes`, `get/set/clear_morph_weights`; `get/set/reset_material`, `Material`의 PBR·texture·alpha 필드 |
+| Morph / Material | `morph_nodes`, `get/set/clear_morph_weights`; `get/set/reset_material`, `Material`의 PBR·texture·alpha 필드와 `emissive_factor/emissive_strength/emissive_texture/occlusion_strength/occlusion_texture` |
 | Quality / Event | `make_quality_profile`, `QualityProfile.overrides`, `expand/save/load_quality`; `AnimationEvent`, `set/reset_animation_events`, `poll/dispatch_animation_events`, `clear_animation_events` |
 
 `Vec3`·`Quaternion`·`Transform`·Camera·Material·Quality·프레임/이벤트는 값 타입임. `model.transform`·`get_material()`·`scene.camera` 조회값을 수정한 뒤 다시 대입/설정해야 반영함. Clip 이름이 중복이면 index를 요구함. Morph node ID와 기본/현재 weight는 `morph_nodes`로 조회함. PBR 렌더링에는 C++과 같이 Advanced lighting·Pbr 품질 설정이 필요함.
@@ -845,7 +916,7 @@ viewer.dispose();
 |---|---|
 | Viewer | `createViewer({canvas, quality, autoStart, onEvent, onError})`, `start/stop/render`, `setCamera/frameScene`, `setQuality/quality`, `sceneCommand`, `pollAnimationEvents`, `dispose` |
 | Asset | 비동기 `loadModel(url, options)`, `loadBuffer(bytes, {name, files, resolve})`, `loadFiles(FileList, {entry})`임. GLB·외부 glTF의 buffers/images·base64 URI를 지원함 |
-| Object | `info`, `clone/remove`, `setTransform({position, rotation, scale})`, `setMaterial({baseColor, metallic, roughness, unlit}, index)`임. 배열은 Vec3·Quaternion·RGBA 순서임 |
+| Object | `info`, `clone/remove`, `setTransform({position, rotation, scale})`, `setMaterial({baseColor, metallic, roughness, unlit, emissiveFactor, emissiveStrength, occlusionStrength}, index)`임. 발광색은 선형 RGB 배열이며 맵은 모델에서 가져옴 |
 | Animation | `play/pause/stop/seekAnimation`, `setAnimationSpeed`, `setMorphWeights/clearMorphWeights`, `playBlendTree`, `setBlendParameter/seekBlendTree`, `setAdditiveAnimation/setAdditiveWeight/seekAdditive/clearAdditiveAnimation`, `setAnimationEvents`임 |
 
 `info`는 Transform·Clip·Node별 Morph weight·시간·Blend weight의 복사본임. Blend Tree description은 `kind: '1d'/'2d'`, `parameterX/parameterY`, `samples: [{clip, x, y}]`임. Additive의 `clip, weight=1, mask=[]`는 Skeleton reference를 기준으로 함. `seekAnimation(time, collect=false)`는 기본 무발생이며 이벤트는 `onEvent` 또는 polling으로 배출함. Clip·Node·Material index와 정수 품질 설정은 소수점·범위 초과 값을 `InvalidArgument`로 거부하며 다른 대상이나 적용 상태를 수정하지 않음.
@@ -930,7 +1001,7 @@ Facade·IO는 Result를 사용하고, low-level Asset/Scene/Animation API는 `Im
 
 | 항목 | 현재 규칙 |
 |---|---|
-| **Scene** | writer v13(지형 v14, 기본 파티클 v15, 고급 파티클 v16, 사용자 데이터·알파 블렌딩 override v17, 파티클 충돌 그룹 v18) / reader v1~v18. 외부 모델 참조·계층·카메라·조명·Pose·Clip/Cross-fade·Blend Tree·Additive·Event overlay·재질/Morph override·Shared Skeleton·Leader Pose·Socket·파티클 효과와 시드·사용자 데이터 저장. 로드 시 runtime ID 재매핑 |
+| **Scene** | writer v13(지형 v14, 기본 파티클 v15, 고급 파티클 v16, 사용자 데이터·알파 블렌딩 override v17, 파티클 충돌 그룹 v18, 발광·오클루전 재질 override v19, 시네마틱 카메라 v20) / reader v1~v20. 외부 모델 참조·계층·카메라·조명·Pose·Clip/Cross-fade·Blend Tree·Additive·Event overlay·재질/Morph override·Shared Skeleton·Leader Pose·Socket·파티클 효과와 시드·사용자 데이터 저장. 로드 시 runtime ID 재매핑 |
 | **Pose / Quality / Import** | Pose v1, Quality writer v2 / reader v1~v2, ImportVersion 6. Pose는 skeleton signature 호환 필요 |
 | **Quality** | Low·Medium·High, Overrides가 있으면 Custom. 기본 `AllowFallback=false`; 미지원 설정 대체는 명시적으로 허용 |
 | **SDK** | 정적 라이브러리. 소비자는 같은 architecture·compiler/toolset·configuration·C++ runtime을 사용함. MSVC로 빌드한 패키지는 ZIP 이름과 manifest의 `msvcToolset`에 컴파일러 `major.minor`를 표시하며 C++ 소비자의 컴파일러 ID와 `major.minor`를 `find_package`에서 검사함. 전체 컴파일러 버전은 `compiler`와 CMake의 `Minvex_COMPILER`에 기록함 |
@@ -949,4 +1020,4 @@ Minvex 자체 코드는 Apache-2.0을 적용함. SDK 설치 접두사 최상위�
 
 CPU-only 구성의 native 초기화·실행은 `UnsupportedFeature`를 반환함.
 
-Python wheel은 기본 renderer ON이며 CPU-only wheel은 `MINVEX_BUILD_RENDERER=OFF`로 구성함. Web은 Skin당 48 Joint·CPU Morph를 사용하며 Shadow/PCSS·HDR·BC3를 제공하지 않음. Asset Import는 문서화된 subset과 진단 경고를 따름. IBL·Emissive/Occlusion 렌더링·Rect shadow는 지원하지 않음.
+Python wheel은 기본 renderer ON이며 CPU-only wheel은 `MINVEX_BUILD_RENDERER=OFF`로 구성함. Web은 Skin당 48 Joint·CPU Morph와 LDR 출력을 사용하며 Shadow/PCSS·HDR·BC3를 제공하지 않음. Asset Import는 문서화된 subset과 진단 경고를 따름. 메시 조명의 지원 범위는 직접광과 전역 Ambient임.

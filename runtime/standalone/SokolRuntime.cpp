@@ -159,9 +159,9 @@ void Initialize(void* user) noexcept {
         runtime.State.Width = std::max(1,static_cast<int>(std::lround(sapp_widthf()/sapp_dpi_scale())));
         runtime.State.Height = std::max(1,static_cast<int>(std::lround(sapp_heightf()/sapp_dpi_scale())));
         runtime.State.UiLogicalWidth=sapp_widthf()/sapp_dpi_scale();runtime.State.UiLogicalHeight=sapp_heightf()/sapp_dpi_scale();
-        if (runtime.State.AutoFrame && !runtime.State.World.CollectRenderItems().empty()) {
+        if (runtime.State.AutoFrame) {
             const auto fit = runtime.Facade.FrameScene();
-            if (!fit) { runtime.Fail(fit.Error().Code,fit.Error().Message.c_str(),fit.Error().Hint.c_str()); return; }
+            if (!fit && fit.Error().Code != ErrorCode::InvalidState) { runtime.Fail(fit.Error().Code,fit.Error().Message.c_str(),fit.Error().Hint.c_str()); return; }
         }
         const auto quality=runtime.Surface.ApplyQuality(runtime.State.Quality.Requested,runtime.State.World,sapp_width(),sapp_height());
         if (!quality) {runtime.Fail(quality.Error().Code,quality.Error().Message.c_str(),quality.Error().Hint.c_str());return;}
@@ -252,6 +252,7 @@ void Frame(void* user) noexcept {
         if (!runtime.Surface.Due(cadence)) {SkipSceneFrame(runtime,std::chrono::milliseconds(1));return;}
         const auto elapsed=now-runtime.LastUpdate;runtime.LastUpdate=now;
         const ViewerFrameInfo info{runtime.Frames,std::isfinite(elapsed) ? std::clamp(elapsed,0.0,0.25) : 0.0,width,height};
+        if (runtime.Options.AdvanceCameraEffects) { runtime.State.World.MainCamera.Effects.Advance(info.DeltaTimeSeconds); }
         if (runtime.Options.AdvanceAnimations) { runtime.State.World.UpdateAnimations(info.DeltaTimeSeconds); }
         if (runtime.Options.OnFrame) {
             ProfileScope profileCallback(FramePhase::Callback);

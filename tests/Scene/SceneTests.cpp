@@ -118,10 +118,46 @@ void TestCameraLightAndDepth() {
     deep.RemoveObject(deep.GetObject(parent).Parent);
     Check(deep.Size() == 1999, "deep subtree removal is iterative");
 }
+void TestCinematicCamera() {
+    lv::Camera camera;
+    auto& settings = camera.Cinematic;
+    Check(Near(settings.EV100(), 10), "default lens and shutter produce EV100 10");
+    settings.ISO = 200;
+    Check(Near(settings.EV100(), 9), "doubling ISO lowers EV100 by one stop");
+    settings.Aperture = 8;
+    Check(Near(settings.EV100(), 11), "doubling the f-number raises EV100 by two stops");
+    settings.ShutterSeconds = 0;
+    Rejects([&] { settings.Validate(); }, "zero shutter duration is rejected");
+    settings = {};
+
+    auto& effects = camera.Effects;
+    const auto original = camera.ViewProjection(1).Elements;
+    effects.PlayShake({1, .08f, .07f, 9, 42});
+    auto copy = camera;
+    effects.Advance(.15);
+    copy.Effects.Advance(.15);
+    const auto shaken = camera.RenderPose();
+    Check(shaken.ViewProjection(1).Elements == copy.RenderPose().ViewProjection(1).Elements &&
+          shaken.ViewProjection(1).Elements != original && camera.ViewProjection(1).Elements == original &&
+          shaken.RenderPose().ViewProjection(1).Elements == shaken.ViewProjection(1).Elements,
+          "shake is deterministic per shot and evaluated without changing the camera it was sampled from");
+    effects.Advance(1);
+    Check(camera.RenderPose().ViewProjection(1).Elements == original, "the camera returns to its authored pose at the end");
+
+    effects.FadeOut(2);
+    effects.Advance(.5);
+    Check(Near(effects.FadeOpacity(), .25f), "fade out advances on the effect clock");
+    Rejects([&] { effects.FadeIn(-1); }, "negative transition time is rejected");
+    effects.FadeIn(1);
+    effects.Advance(.5);
+    Check(Near(effects.FadeOpacity(), .125f), "interrupted fade continues from the current opacity");
+    effects.FadeOut(0);
+    Check(Near(effects.FadeOpacity(), 1), "zero-second fade applies immediately");
+}
 } // namespace
 
 int main() {
-    try { TestTransforms(); TestScene(); TestCameraLightAndDepth(); }
+    try { TestTransforms(); TestScene(); TestCameraLightAndDepth(); TestCinematicCamera(); }
     catch (const std::exception& error) { Check(false, error.what()); }
     return Finish();
 }

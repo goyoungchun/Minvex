@@ -1,6 +1,7 @@
 #pragma once
 
 #include <minvex/Asset.h>
+#include <minvex/CinematicCamera.h>
 #include <minvex/Particles.h>
 #include <minvex/Skeleton.h>
 
@@ -11,11 +12,12 @@
 namespace lv {
 
 class Scene;
+struct Camera;
 namespace detail {
 class ParticleColliders;
 struct SceneParticles;
 class ParticleRenderer;
-std::uint64_t SceneRenderSignature(const Scene&, std::uint64_t geometry);
+std::uint64_t SceneRenderSignature(const Scene&, const Camera&, std::uint64_t geometry);
 }
 
 using ObjectId = std::uint64_t;
@@ -61,9 +63,16 @@ struct Camera {
     float FarPlane = 1000.0f;
     CameraProjection Projection = CameraProjection::Perspective;
     float OrthographicHeight = 10.0f; // Full vertical span in world units.
+    CinematicCameraSettings Cinematic{};
+    CameraEffects Effects{};
     Mat4 ProjectionMatrix(float aspect) const;
     Mat4 ViewProjection(float aspect) const;
+    Camera RenderPose() const; // Evaluated shake; effects timing stays caller-owned.
 };
+
+enum class CameraView { Perspective, Front, Back, Left, Right, Top, Bottom };
+// Retains the target and its vertical view span. The six axis views are orthographic.
+Camera MakeCameraView(Camera camera, CameraView view);
 
 // Screen coordinates use a top-left origin. ScreenPoint::Depth is the [0,1]
 // depth after projection (0 at the near plane). X and Y may lie outside the viewport.
@@ -247,7 +256,7 @@ private:
     friend class EditorDocument; // Private CPU history snapshots preserve object identities.
     friend class detail::ParticleColliders;
     friend class detail::ParticleRenderer;
-    friend std::uint64_t detail::SceneRenderSignature(const Scene&, std::uint64_t);
+    friend std::uint64_t detail::SceneRenderSignature(const Scene&, const Camera&, std::uint64_t);
     struct ParticleRenderTag { std::size_t Emitter; std::uint32_t Sequence; };
     void CollectParticleRenderData(std::vector<ParticleSprite>& sprites, std::vector<ParticleGpuSprite>* gpu,
                                    std::vector<ParticleEmitterDebugInfo>* diagnostics, std::vector<ParticleRenderTag>* tags) const;
@@ -258,7 +267,7 @@ private:
     std::unique_ptr<detail::SceneParticles> particles_;
     bool measureParticleUpdates_ = false;
     std::optional<ParticleUpdateStatistics> particleUpdateStatistics_;
-    std::vector<RenderItem> CollectRenderItems(const std::array<std::uint32_t, 2>* colliderGroups) const;
+    std::vector<RenderItem> CollectRenderItems(const std::array<std::uint32_t, 2>* colliderGroups, ObjectId only = NoObject) const;
     std::uint64_t ParticleRenderSignature() const;
     bool ParticleObjectVisible(ObjectId id) const;
     void EraseParticleEffect(ObjectId id) noexcept;

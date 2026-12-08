@@ -221,9 +221,27 @@ void TestCompatibility() {
 void TestPbr() {
     TemporaryDirectory temp;auto json=nlohmann::json::parse(Read(Fixture("SharedBox.gltf")));auto& material=json["materials"][0];
     material["pbrMetallicRoughness"]["metallicFactor"]=.75;material["pbrMetallicRoughness"]["roughnessFactor"]=.25;material["pbrMetallicRoughness"]["metallicRoughnessTexture"]={{"index",0}};
+    material["emissiveFactor"]={.25,.5,1};
+    material["emissiveTexture"]={{"index",0}};
+    material["occlusionTexture"]={{"index",0},{"strength",.6}};
+    material["extensions"]["KHR_materials_emissive_strength"]={{"emissiveStrength",4}};
+    json["extensionsUsed"]={"KHR_materials_emissive_strength"};
+    json["extensionsRequired"]=json["extensionsUsed"];
     const auto path=temp.File("Pbr.gltf");Write(path,json.dump());lv::AssetRegistry assets;const auto model=assets.LoadModel(path);const auto& m=model->Materials[0];
     Check(m.Shading == lv::ShadingModel::Pbr && Near(m.MetallicFactor,.75f) && Near(m.RoughnessFactor,.25f) && m.MetallicRoughnessTexture == 0,"glTF PBR factors and MR texture reference imported");
     Check(model->Images.size() == 1 && !model->Images[0].Rgba.empty(),"base/MR texture share one decoded source image");
+    Check(Near(m.EmissiveFactor.Y,.5f) && m.EmissiveStrength==4 && m.EmissiveTexture==0 &&
+          Near(m.OcclusionStrength,.6f) && m.OcclusionTexture==0,"glTF emissive strength and packed ambient occlusion are imported");
+    auto badMap=m;badMap.OcclusionStrength=1.1f;
+    Rejects([&]{lv::ValidateMaterial(badMap,*model);},"out-of-range AO strength rejected");
+    badMap=m;badMap.EmissiveTexture=999;
+    Rejects([&]{lv::ValidateMaterial(badMap,*model);},"foreign emissive image rejected");
+    json["materials"][0]["occlusionTexture"]["texCoord"]=1;
+    const auto secondUv=temp.File("PbrSecondUv.gltf");Write(secondUv,json.dump());
+    const auto limited=assets.LoadModel(secondUv);
+    Check(!limited->Materials[0].OcclusionTexture && limited->Materials[0].EmissiveTexture==0 &&
+          !limited->Warnings.empty(),"unsupported AO UV set preserves the model and reports the omitted map");
+    json["materials"][0]["occlusionTexture"].erase("texCoord");
     auto invalid=m;invalid.RoughnessFactor=-.1f;Rejects([&]{lv::ValidateMaterial(invalid,*model);},"negative roughness rejected");invalid=m;invalid.MetallicFactor=std::numeric_limits<float>::quiet_NaN();Rejects([&]{lv::ValidateMaterial(invalid,*model);},"nonfinite metallic rejected");invalid=m;invalid.MetallicRoughnessTexture=999;Rejects([&]{lv::ValidateMaterial(invalid,*model);},"foreign MR texture rejected");
     json["materials"][0]["pbrMetallicRoughness"]["roughnessFactor"]=1.2;Write(temp.File("InvalidPbr.gltf"),json.dump());ImportRejects([&]{assets.LoadModel(temp.File("InvalidPbr.gltf"));},lv::ImportErrorCode::InvalidData,"out-of-range imported roughness rejected");
     json["materials"][0]["pbrMetallicRoughness"]["roughnessFactor"]=.25;json["materials"][0]["pbrMetallicRoughness"]["metallicRoughnessTexture"]["texCoord"]=1;Write(temp.File("InvalidUv.gltf"),json.dump());ImportRejects([&]{assets.LoadModel(temp.File("InvalidUv.gltf"));},lv::ImportErrorCode::UnsupportedFeature,"unsupported MR UV set rejected");

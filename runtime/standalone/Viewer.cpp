@@ -327,7 +327,13 @@ Result<void> Viewer::SetCamera(const Camera& camera) {
         state_->AutoFrame = false;
         state_->Controls.Reset();
         return Result<void>::Success();
-    } catch (...) { return Result<void>::Failure(detail::CurrentException(ErrorCode::InvalidArgument, "Use a valid perspective camera and nonparallel view/up directions.")); }
+    } catch (...) { return Result<void>::Failure(detail::CurrentException(ErrorCode::InvalidArgument, "Use a valid camera projection and nonparallel view/up directions.")); }
+}
+
+Result<void> Viewer::SetCameraView(CameraView view) {
+    auto ready = Ready(*state_); if (!ready) { return ready; }
+    try { return SetCamera(MakeCameraView(state_->World.MainCamera, view)); }
+    catch (...) { return Result<void>::Failure(detail::CurrentException(ErrorCode::InvalidArgument, "Check the current camera and requested view.")); }
 }
 
 Result<void> Viewer::SetLight(const DirectionalLight& light) {
@@ -337,15 +343,23 @@ Result<void> Viewer::SetLight(const DirectionalLight& light) {
 }
 
 Result<void> Viewer::FrameScene() {
-    auto ready = Ready(*state_); if (!ready) { return ready; }
-    if (state_->World.CollectRenderItems().empty()) {
-        return Result<void>::Failure({ErrorCode::InvalidState, "There are no visible models to frame.", "Add a model and make its parent hierarchy visible.", {}});
-    }
+    auto ready = Ready(*state_);
+    return ready ? Frame(NoObject) : ready;
+}
+
+Result<void> Viewer::FrameObject(ObjectId id) {
+    auto ready = ObjectReady(*state_, id);
+    return ready ? Frame(id) : ready;
+}
+
+Result<void> Viewer::Frame(ObjectId focus) {
     try {
-        state_->World.MainCamera = detail::FitSceneCamera(state_->World,state_->Aspect());
-        state_->AutoFrame = state_->Options.AutoFrame;
+        state_->World.MainCamera = detail::FitSceneCamera(state_->World, state_->Aspect(), focus);
+        state_->AutoFrame = !focus && state_->Options.AutoFrame;
         state_->Controls.Reset();
         return Result<void>::Success();
+    } catch (const detail::NoVisibleModelsError& error) {
+        return Result<void>::Failure({ErrorCode::InvalidState, error.what(), "Add a model and make its parent hierarchy visible.", {}});
     } catch (...) { return Result<void>::Failure(detail::CurrentException(ErrorCode::InvalidArgument, "Check visible Scene transforms and camera projection settings.")); }
 }
 
@@ -488,7 +502,10 @@ Result<void> Viewer::ProcessInput(const ViewerInputEvent& event) {
         return Result<void>::Success();
     }
     if (event.Type == ViewerInputType::Resized) {
-        if (event.Width > 0 && event.Height > 0 && state_->AutoFrame && !state_->World.CollectRenderItems().empty()) { return FrameScene(); }
+        if (event.Width > 0 && event.Height > 0 && state_->AutoFrame) {
+            const auto framed = FrameScene();
+            if (!framed && framed.Error().Code != ErrorCode::InvalidState) { return framed; }
+        }
         return Result<void>::Success();
     }
     if (event.Type == ViewerInputType::FocusLost || event.Type == ViewerInputType::MouseUp) { return Result<void>::Success(); }

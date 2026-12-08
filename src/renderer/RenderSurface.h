@@ -10,6 +10,7 @@ class GraphicsTelemetry;
 class DebugRenderer;
 class UiRenderer;
 class LocalShadowAtlas;
+class CinematicPost;
 class RenderSurface final {
 public:
     RenderSurface();
@@ -47,6 +48,7 @@ private:
     struct ShadowTargets;
     struct DebugPreview;
     std::unique_ptr<Targets> targets_;
+    std::unique_ptr<CinematicPost> cinematicPost_;
     std::unique_ptr<UiRenderer> uiRenderer_;
     const UiCanvas* ui_=nullptr;
     std::uint64_t uiRevision_=0;
@@ -77,6 +79,7 @@ private:
     int outputWidth_=0,outputHeight_=0,failedWidth_=-1,failedHeight_=-1;
     bool applying_=false,dirty_=true;
     std::uint64_t frames_=0;
+    sg_view SceneTexture() const noexcept;
     Result<void> Fail(lv::Error error);
 };
 double RenderClockSeconds() noexcept;

@@ -20,11 +20,12 @@ double Distance(const lv::Camera& camera) {
 }
 bool Same(lv::Vec3 a, lv::Vec3 b) { return Near(a.X,b.X) && Near(a.Y,b.Y) && Near(a.Z,b.Z); }
 
-void CheckFramed(const lv::Viewer& viewer, float aspect) {
+void CheckFramed(const lv::Viewer& viewer, float aspect, lv::ObjectId only = lv::NoObject) {
     const auto& scene = viewer.GetScene();
     const auto projection = scene.MainCamera.ViewProjection(aspect);
     bool inside = true;
     for (const auto& item : scene.CollectRenderItems()) {
+        if (only && item.Object != only) { continue; }
         const auto matrix = projection * item.WorldTransform;
         const auto& b = item.Model->ModelBounds;
         for (unsigned mask = 0; mask < 8; ++mask) {
@@ -36,6 +37,66 @@ void CheckFramed(const lv::Viewer& viewer, float aspect) {
         }
     }
     Check(inside,"automatically fitted transformed bounds lie inside the camera frustum");
+}
+
+void TestCameraViewsAndFocus() {
+    lv::Viewer viewer;
+    auto& scene = viewer.GetScene();
+    auto camera = scene.MainCamera;
+    camera.Target = {3,2,-4};
+    camera.Position = {3,5,0};
+    viewer.SetCamera(camera).Value();
+    const double span = 2 * Distance(camera) * std::tan(double(camera.VerticalFovRadians) / 2);
+    const std::pair<lv::CameraView,lv::Vec3> axisViews[] = {
+        {lv::CameraView::Front,{0,0,5}}, {lv::CameraView::Back,{0,0,-5}},
+        {lv::CameraView::Left,{-5,0,0}}, {lv::CameraView::Right,{5,0,0}},
+        {lv::CameraView::Top,{0,5,0}}, {lv::CameraView::Bottom,{0,-5,0}}
+    };
+    for (const auto& [view,offset] : axisViews) {
+        viewer.SetCameraView(view).Value();
+        const auto& current = scene.MainCamera;
+        Check(current.Projection == lv::CameraProjection::Orthographic && Same(current.Target,camera.Target) &&
+            Same(current.Position,{camera.Target.X+offset.X,camera.Target.Y+offset.Y,camera.Target.Z+offset.Z}) &&
+            std::abs(current.OrthographicHeight-span) < .0001,"axis view keeps the inspection target and switches to the requested axis at the same scale");
+        const auto center = viewer.ScreenRay(640,360).Value();
+        Check(Same(center.Direction,{-offset.X/5,-offset.Y/5,-offset.Z/5}),"center ray uses the axis view including vertical views");
+    }
+    scene.MainCamera.OrthographicHeight *= .5f;
+    viewer.SetCameraView(lv::CameraView::Perspective).Value();
+    Check(scene.MainCamera.Projection == lv::CameraProjection::Perspective && Same(scene.MainCamera.Target,camera.Target) &&
+          std::abs(Distance(scene.MainCamera)-2.5) < .0001,"return to perspective preserves the zoomed target scale");
+    const auto before = scene.MainCamera;
+    ErrorIs(viewer.SetCameraView(static_cast<lv::CameraView>(99)),lv::ErrorCode::InvalidArgument,"invalid camera view is rejected");
+    Check(Same(scene.MainCamera.Position,before.Position),"invalid camera view leaves the camera intact");
+
+    const auto root = scene.CreateObject("Inspection assembly");
+    scene.SetTransform(root,{{7,2,-3},{},{-2,3,1}});
+    const auto child = viewer.AddModel(Fixture("SharedBox.glb"),{{},root}).Value();
+    lv::ModelOptions farAway;
+    farAway.Transform.Position = {-60,20,8};
+    viewer.AddModel(Fixture("SharedBox.glb"),farAway).Value();
+    viewer.SetCameraView(lv::CameraView::Top).Value();
+    viewer.FrameObject(root).Value();
+    const auto framed = scene.MainCamera;
+    const auto b = scene.GetModelBounds(child);
+    const auto expected = scene.GetWorldTransform(child).TransformPoint({(b.Min.X+b.Max.X)*.5f,
+        (b.Min.Y+b.Max.Y)*.5f,(b.Min.Z+b.Max.Z)*.5f});
+    Check(Same(framed.Target,expected) && framed.Projection == lv::CameraProjection::Orthographic,
+          "framing an assembly uses visible descendants and retains the chosen projection");
+    CheckFramed(viewer,1280.0f/720,child);
+    lv::ViewerInputEvent resized;
+    resized.Type = lv::ViewerInputType::Resized;
+    resized.Width = 900;
+    resized.Height = 600;
+    viewer.ProcessInput(resized).Value();
+    Check(Same(scene.MainCamera.Target,framed.Target),"resize respects explicit object focus");
+    scene.SetVisible(root,false);
+    ErrorIs(viewer.FrameObject(root),lv::ErrorCode::InvalidState,"hidden assembly fails without reframing unrelated objects");
+    ErrorIs(viewer.FrameObject(lv::NoObject),lv::ErrorCode::InvalidHandle,"no object is not a valid focus target");
+    Check(Same(scene.MainCamera.Position,framed.Position),"failed object focus leaves the camera intact");
+    scene.SetVisible(root,true);
+    viewer.FrameScene().Value();
+    CheckFramed(viewer,1.5f);
 }
 
 void TestFacade() {
@@ -356,6 +417,7 @@ int main() {
         TestDebugContracts();
         TestOptimizationContracts();
         TestOrthographicControls();
+        TestCameraViewsAndFocus();
         TestPicking();
         lv::EmbeddedRenderer embedded;lv::Scene scene;
         Check(!embedded.IsInitialized() && embedded.Shutdown().HasValue(),"Embedded inactive shutdown is idempotent");

@@ -311,7 +311,7 @@ TextureWrap Wrap(cgltf_wrap_mode mode) {
 
 void ImportMaterials(Context& context, const cgltf_data& data) {
     auto& model = context.Model;
-    // Keep source texture/image indices, decode only base-color images in use.
+    // Keep source texture/image indices and decode each referenced image once.
     model.Images.resize(data.images_count);
     model.Textures.resize(data.textures_count);
     std::vector<bool> decoded(data.images_count, false);
@@ -335,12 +335,24 @@ void ImportMaterials(Context& context, const cgltf_data& data) {
         for (float value : material.BaseColor) { if (!std::isfinite(value) || value < 0 || value > 1) { Invalid("Invalid base color factor."); } }
         material.NormalScale=source.normal_texture.texture ? source.normal_texture.scale:1.0f;
         if (!std::isfinite(material.NormalScale) || std::abs(material.NormalScale) > 16) {Invalid("Normal texture scale must be finite and in [-16,16].");}
-        for (int role=0;role<3;++role) {
-        const auto& view = role == 0 ? source.pbr_metallic_roughness.base_color_texture:role == 1 ? source.normal_texture:source.pbr_metallic_roughness.metallic_roughness_texture;
-        if (view.texture) {
-            if (view.texcoord != 0 || view.has_transform) { Unsupported("Material textures require TEXCOORD_0 without KHR_texture_transform."); }
+        material.EmissiveFactor = {source.emissive_factor[0], source.emissive_factor[1], source.emissive_factor[2]};
+        if (source.has_emissive_strength) { material.EmissiveStrength = source.emissive_strength.emissive_strength; }
+        if (source.occlusion_texture.texture) { material.OcclusionStrength = source.occlusion_texture.scale; }
+        const auto importTexture = [&](const cgltf_texture_view& view, std::optional<std::size_t>& slot, const char* optionalMap = nullptr) {
+            if (!view.texture) { return; }
+            if (view.texcoord != 0 || view.has_transform) {
+                constexpr auto reason = "Material textures require TEXCOORD_0 without KHR_texture_transform.";
+                if (!optionalMap) { Unsupported(reason); }
+                model.Warnings.push_back(std::string("Ignored ") + optionalMap + " texture. " + reason);
+                return;
+            }
             const auto& sourceTexture = *view.texture;
-            if (!sourceTexture.image) { Unsupported("Texture has no PNG/JPEG fallback image."); }
+            if (!sourceTexture.image) {
+                constexpr auto reason = "Texture has no PNG/JPEG fallback image.";
+                if (!optionalMap) { Unsupported(reason); }
+                model.Warnings.push_back(std::string("Ignored ") + optionalMap + " texture. " + reason);
+                return;
+            }
             const auto imageIndex = cgltf_image_index(&data, sourceTexture.image);
             const auto textureIndex = cgltf_texture_index(&data, view.texture);
             auto& texture = model.Textures[textureIndex];
@@ -361,7 +373,6 @@ void ImportMaterials(Context& context, const cgltf_data& data) {
                 if (sampler->mag_filter == cgltf_filter_type_nearest) { texture.MagFilter = TextureFilter::Nearest; }
                 else if (sampler->mag_filter != cgltf_filter_type_undefined && sampler->mag_filter != cgltf_filter_type_linear) { Invalid("Invalid texture magnification filter."); }
             }
-            if (!role) {material.BaseColorTexture=textureIndex;}else if (role == 1) {material.NormalTexture=textureIndex;}else {material.MetallicRoughnessTexture=textureIndex;}
             if (!decoded[imageIndex]) {
                 const auto& image = *sourceTexture.image;
                 std::vector<std::uint8_t> encoded;
@@ -374,7 +385,7 @@ void ImportMaterials(Context& context, const cgltf_data& data) {
                         const auto resource=std::filesystem::path(std::u8string(decodedUri.begin(),decodedUri.end()));
                         std::error_code ec;const auto alternative=model.Settings.TextureDirectory/resource.filename();
                         if (!model.Settings.TextureDirectory.empty() && std::filesystem::is_regular_file(alternative,ec)) {encoded=context.Read(alternative);}
-                        else {missing[imageIndex]=true;model.MissingDependencies.push_back(resource);model.Warnings.push_back("Missing texture: "+decodedUri+" (using material color).");}
+                        else {missing[imageIndex]=true;model.MissingDependencies.push_back(resource);model.Warnings.push_back("Missing texture: "+decodedUri+" (using material factors).");}
                     }
                 }
                 else if (image.buffer_view) {
@@ -382,8 +393,10 @@ void ImportMaterials(Context& context, const cgltf_data& data) {
                     if (image.buffer_view->size > model.Settings.MaxFileBytes) { Limit("Encoded image exceeds MaxFileBytes."); }
                     encoded.assign(bytes, bytes + image.buffer_view->size);
                 } else { Invalid("Image has no URI or buffer view."); }
-                if (missing[imageIndex]) {context.Reserve(4);model.Images[imageIndex]={1,1,{255,255,255,255}};decoded[imageIndex]=true;}
-                else {
+                if (missing[imageIndex]) {
+                    context.Reserve(4);model.Images[imageIndex]={1,1,{255,255,255,255}};decoded[imageIndex]=true;
+                    return;
+                }
                 if (encoded.empty() || encoded.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) { Invalid("Invalid encoded image size."); }
                 int width = 0, height = 0, channels = 0;
                 const auto byteCount = static_cast<int>(encoded.size());
@@ -395,11 +408,14 @@ void ImportMaterials(Context& context, const cgltf_data& data) {
                 if (!pixels) { Invalid("PNG/JPEG decoding failed."); }
                 model.Images[imageIndex] = {width, height, {pixels.get(), pixels.get() + decodedSize}};
                 decoded[imageIndex] = true;
-                }
             }
-            if (missing[imageIndex]) {if (!role) {material.BaseColorTexture.reset();}else if (role == 1) {material.NormalTexture.reset();}else {material.MetallicRoughnessTexture.reset();}}
-        }
-        }
+            if (!missing[imageIndex]) { slot = textureIndex; }
+        };
+        importTexture(source.pbr_metallic_roughness.base_color_texture, material.BaseColorTexture);
+        importTexture(source.normal_texture, material.NormalTexture);
+        importTexture(source.pbr_metallic_roughness.metallic_roughness_texture, material.MetallicRoughnessTexture);
+        importTexture(source.emissive_texture, material.EmissiveTexture, "emissive");
+        importTexture(source.occlusion_texture, material.OcclusionTexture, "occlusion");
         model.Materials.push_back(std::move(material));
     }
     model.Materials.push_back({}); // Default material, used when a primitive omits it.
@@ -583,7 +599,10 @@ std::shared_ptr<ModelAsset> ImportGltf(const std::filesystem::path& path, const 
     std::unique_ptr<cgltf_data, decltype(&cgltf_free)> data(parsed, cgltf_free);
     if (!data->asset.version || std::string_view(data->asset.version) != "2.0") { Unsupported("Only glTF 2.0 is supported."); }
     for (std::size_t i = 0; i < data->extensions_required_count; ++i) {
-        if (std::string_view(data->extensions_required[i]) != "KHR_materials_unlit") { Unsupported(std::string("Unsupported required extension: ") + data->extensions_required[i]); }
+        const std::string_view extension = data->extensions_required[i];
+        if (extension != "KHR_materials_unlit" && extension != "KHR_materials_emissive_strength") {
+            Unsupported(std::string("Unsupported required extension: ") + data->extensions_required[i]);
+        }
     }
     if (data->nodes_count > settings.MaxNodes) { Limit("Model exceeds MaxNodes."); }
     std::vector<std::vector<std::uint8_t>> buffers(data->buffers_count);
@@ -620,7 +639,6 @@ std::shared_ptr<ModelAsset> ImportGltf(const std::filesystem::path& path, const 
         try { AnimationPlayer reference; reference.Bind(model); model->ModelBounds = reference.GetBounds(); }
         catch (const std::invalid_argument& e) { Invalid(e.what()); }
     }
-    if (data->materials_count && std::any_of(data->materials,data->materials+data->materials_count,[](const auto& m) {return m.emissive_texture.texture || m.emissive_factor[0]!=0 || m.emissive_factor[1]!=0 || m.emissive_factor[2]!=0 || m.occlusion_texture.texture;})) {model->Warnings.push_back("Emissive/occlusion maps are not evaluated; PBR uses direct lighting without IBL.");}
     return model;
 }
 

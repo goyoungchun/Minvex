@@ -90,6 +90,7 @@ struct ViewerRunOptions {
     std::function<bool(Viewer&, const ViewerInputEvent&)> OnInput;
     bool AdvanceAnimations = true; // Advance before OnFrame; disable for manual Scene updates.
     bool AdvanceParticles = true; // Advance after OnFrame; disable for manual Scene updates.
+    bool AdvanceCameraEffects = true; // Advance before OnFrame.
 };
 
 // Synchronous standalone facade. Construct/use on the owning thread, run on the
@@ -125,8 +126,10 @@ public:
     Result<void> SetMorphWeights(ObjectId id, JointId node, std::span<const float> weights);
     Result<void> ClearMorphWeights(ObjectId id, JointId node);
     Result<void> SetCamera(const Camera& camera); // Disables automatic framing.
+    Result<void> SetCameraView(CameraView view); // Changes orientation about the current target.
     Result<void> SetLight(const DirectionalLight& light);
     Result<void> FrameScene();
+    Result<void> FrameObject(ObjectId id); // Fits visible models in this subtree and disables scene-wide auto framing.
     Result<void> PlayAnimation(ObjectId id, std::size_t clip);
     Result<void> CrossFadeAnimation(ObjectId id, std::size_t clip, double durationSeconds = .3);
     Result<void> PlayBlendTree(ObjectId id, BlendTreeHandle tree, bool restart = true);
@@ -184,6 +187,7 @@ public:
     bool IsRunning() const noexcept;
 
 private:
+    Result<void> Frame(ObjectId focus);
     std::unique_ptr<detail::ViewerState> state_;
 };
 

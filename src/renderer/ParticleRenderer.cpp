@@ -156,12 +156,11 @@ void ParticleRenderer::Initialize(const RenderSettings& settings) {
     } catch (...) { Destroy(); throw; }
 }
 
-void ParticleRenderer::Prepare(const Scene& scene, const RenderSettings& settings, std::optional<float> cullAspect) {
+void ParticleRenderer::Prepare(const Scene& scene, const Camera& camera, const RenderSettings& settings, std::optional<float> cullAspect) {
     instances_.clear();
     triangles_ = 0;
     runs_.clear();
     sortedAlpha_.clear();
-    const auto& camera = scene.MainCamera;
 #if !defined(__EMSCRIPTEN__)
     auto* gpu = sg_query_features().compute ? &gpuSprites_ : nullptr;
 #else

@@ -38,6 +38,7 @@ bool pbrTests = false;
 bool morphTests = false;
 bool pcssTests = false;
 bool particleTests = false;
+bool cinematicTests = false;
 
 void Log(const char* tag, std::uint32_t level, std::uint32_t item, const char* message,
          std::uint32_t line, const char* file, void* user) {
@@ -457,6 +458,157 @@ void RunCamera() {
     auto grid=std::make_shared<lv::ModelAsset>(*model);auto& primitive=grid->Meshes[0].Primitives[0];primitive.Geometry=OptimizationGrid();primitive.Lods=lv::GenerateMeshLods(primitive.Geometry);grid->ModelBounds={{-1,-1,0},{1,1,0}};scene.SetModel(object,grid);profile.Overrides.Lod=true;Require(bool(surface.ApplyQuality(profile,scene,Size,Size)),"Cannot prepare orthographic LOD.");
     (void)render();const auto triangles=surface.Stats().LastTriangles;camera.Position.Z=12;(void)render();Check(triangles<primitive.Geometry.Indices.size()/3 && triangles == surface.Stats().LastTriangles,"orthographic LOD depends on projected span rather than perspective distance");
 }
+void RunCinematic() {
+    lv::Scene scene;
+    auto& camera = scene.MainCamera;
+    auto& lens = camera.Cinematic;
+    auto profile = lv::MakeQualityProfile(lv::QualityPreset::Low);
+    profile.Overrides.TargetFps = 0;
+    profile.Overrides.OnDemand = lv::OnDemandMode::On;
+    lv::detail::RenderSurface surface;
+    surface.ApplyQuality(profile, scene, Size, Size).Value();
+    double clock = 1;
+    std::array<float,4> clear{.5f,.5f,.5f,1};
+    const auto render = [&] {
+        Require(surface.Render(scene, clock++, false, clear), "Cinematic setting did not trigger a render.");
+        sg_commit();
+        return ReadImage(surface.ColorImage(), Size, Size);
+    };
+    constexpr auto middle = (Size/2)*Size + Size/2;
+    const auto original = render();
+    const auto originalBytes = surface.Telemetry(lv::detail::RenderClockSeconds()).Resident.RenderTargetBytes;
+    lens.Vignette = 1;
+    const auto vignette = render();
+    Check(vignette[0][0] < original[0][0]/4 && vignette[middle] == original[middle], "vignette darkens corners and preserves the center");
+    lens.LetterboxAspect = 2.39f;
+    const auto bars = render();
+    Check(bars[Size/2][0] == 0 && bars[middle] == original[middle], "letterbox covers the top and keeps the center");
+    camera.Effects.FadeOut(1);
+    camera.Effects.Advance(.5);
+    const auto dimmed = render();
+    camera.Effects.Advance(.5);
+    const auto black = render();
+    camera.Effects.FadeIn(1);
+    camera.Effects.Advance(1);
+    const auto restored = render();
+    Check(std::abs(2*int(dimmed[middle][0])-int(original[middle][0])) <= 2 && black[middle][0] == 0 &&
+          restored == bars, "fades invalidate On-Demand output and restore the scene");
+
+    lens = {};
+    lens.LensFlare = 1;
+    lens.FlareThreshold = .2f;
+    lens.Aperture = 2;
+    const auto openFlare = render();
+    lens.Aperture = 16;
+    const auto stoppedFlare = render();
+    Check(openFlare[middle][0] > stoppedFlare[middle][0]+20 && stoppedFlare[middle][0] > original[middle][0],
+          "opening the aperture strengthens the screen-space lens flare");
+    lens = {};
+    lens.FocusMode = lv::DepthOfFieldMode::Manual;
+    lens.MaxBlurPixels = 0;
+    lens.ISO = 50;
+    const auto exposure = render();
+    Check(std::abs(2*int(exposure[middle][0])-int(original[middle][0])) <= 2, "manual EV100 applies exposure in stops");
+    lens = {};
+    Check(render() == original && surface.Telemetry(lv::detail::RenderClockSeconds()).Resident.RenderTargetBytes == originalBytes,
+          "disabling the effects releases the extra color target");
+    Check(!surface.Render(scene, clock++, false, clear), "unchanged cinematic camera can use cached output");
+
+    auto stripes = std::make_shared<lv::ModelAsset>();
+    auto panel = lv::MakeCube();
+    for (auto& vertex : panel.Vertices) {
+        vertex.Color = {1,1,1,1};
+        vertex.TexCoord = {vertex.Position[0]+.5f, .5f};
+    }
+    stripes->Meshes.push_back({"Stripes",{{std::move(panel),0,false}}});
+    stripes->Materials.push_back({});
+    stripes->Materials[0].Unlit = true;
+    stripes->Materials[0].BaseColorTexture = 0;
+    stripes->Parts.push_back({0});
+    stripes->ModelBounds = {{-.5f,-.5f,-.5f},{.5f,.5f,.5f}};
+    lv::ImageAsset image;
+    image.Width = 32;
+    image.Height = 1;
+    for (int x = 0; x < image.Width; ++x) {
+        const auto v = static_cast<std::uint8_t>(x%2 ? 255 : 0);
+        image.Rgba.insert(image.Rgba.end(), {v,v,v,255});
+    }
+    stripes->Images.push_back(std::move(image));
+    stripes->Textures.push_back({});
+    lv::Transform nearPanel, farPanel;
+    nearPanel.Position = {-.019f,0,-.22f};
+    nearPanel.Scale = {.06f,.04f,.001f};
+    farPanel.Position = {.044f,0,-.43f};
+    farPanel.Scale = {.04f,.075f,.001f};
+    scene.AddModel(stripes, nearPanel);
+    scene.AddModel(stripes, farPanel);
+    camera.Position = {};
+    camera.Target = {0,0,-1};
+    camera.NearPlane = .06f;
+    camera.FarPlane = 3;
+    camera.VerticalFovRadians = .32f;
+    clear = {0,0,0,1};
+    const auto sharp = render();
+    lens.FocusMode = lv::DepthOfFieldMode::Manual;
+    lens.ApplyManualExposure = false;
+    lens.Aperture = .7f;
+    lens.MaxBlurPixels = 16;
+    lens.FocusDistance = .2195f;
+    const auto nearFocus = render();
+    lens.FocusDistance = .4295f;
+    const auto farFocus = render();
+    const auto difference = [](const auto& a, const auto& b, int x0, int x1) {
+        int sum = 0;
+        for (int x = x0; x < x1; ++x) {
+            const auto i = (Size/2)*Size+x;
+            sum += std::abs(int(a[i][0])-int(b[i][0]));
+        }
+        return sum;
+    };
+    const auto nearSharp = difference(sharp,nearFocus,15,65);
+    const auto farBlurred = difference(sharp,nearFocus,92,120);
+    const auto nearBlurred = difference(sharp,farFocus,15,65);
+    const auto farSharp = difference(sharp,farFocus,92,120);
+    const bool selective = nearSharp < 50 && farBlurred > 150 && nearBlurred > 150 && farSharp < 50;
+    if (!selective) { std::printf("Depth of field pixel errors: %d, %d, %d, %d\n", nearSharp,farBlurred,nearBlurred,farSharp); }
+    Check(selective,
+          "manual depth of field selectively blurs geometry before and after the focal plane");
+    lens.FocusMode = lv::DepthOfFieldMode::Auto;
+    const auto automatic = render();
+    Check(difference(automatic,nearFocus,15,120) < 100, "autofocus takes the center depth instead of its far fallback");
+    if (surface.Quality().Capabilities.SampleCounts & (1u << 4)) {
+        profile.Overrides.MsaaSamples = 4;
+        surface.ApplyQuality(profile,scene,Size,Size).Value();
+        const auto multisampled = render();
+        Check(difference(multisampled,automatic,15,65) < 250, "autofocus keeps the subject sharp with multisample depth");
+    }
+    lens = {};
+    const auto still = render();
+    camera.Effects.PlayShake({.6f,.02f,.07f,13,55});
+    camera.Effects.Advance(.12);
+    const auto shaken = render();
+    camera.Effects.Advance(1);
+    Check(shaken != still && render() == still, "shake moves rendered geometry and restores its pose on completion");
+
+    if (surface.Quality().Capabilities.HdrPostProcessing) {
+        profile.Overrides.MsaaSamples = 1;
+        profile.Overrides.PostProcessing = true;
+        surface.ApplyQuality(profile,scene,Size,Size).Value();
+        clear = {2,2,2,1};
+        const auto hdr = render();
+        lens.FocusMode = lv::DepthOfFieldMode::Manual;
+        lens.MaxBlurPixels = 0;
+        lens.ISO = 50;
+        const auto hdrExposed = render();
+        Check(std::abs(int(hdr[1][0])-170) <= 2 && std::abs(int(hdrExposed[1][0])-128) <= 2,
+              "manual exposure is applied to the HDR source before tone mapping");
+    }
+    camera.Effects.FadeOut(0);
+    (void)render();
+    surface.Clear();
+    Check(surface.Inspect().Passes.empty() && !surface.ColorImage().id,
+          "clearing a surface retires active camera effects before device shutdown");
+}
 void RunBlend() {
     lv::AssetRegistry registry;auto model=std::make_shared<lv::ModelAsset>(*registry.LoadModel(Fixture("AnimatedRibbon.gltf")));
     auto clip=model->Animations[0];clip.Name="Constant bent pose";clip.Duration=0;for (auto& track:clip.Tracks) {track.Times={0};track.Values={track.Values[1]};}model->Animations.push_back(clip);
@@ -526,6 +678,50 @@ void RunPbr() {
     scene.ResetMaterial(id,0);Check(render() == mapped && surface.Stats().ResidentImages == 2,"ResetMaterial restores pixels and releases unused override texture");
     scene.MainCamera.Position.Z=-4;scene.Sun.Direction={-.6f,0,.8f};const auto back=render();shared=changed->Materials[0];shared.DoubleSided=true;scene.SetMaterial(id,0,shared);const auto twoSided=render();Check(back[center][0] == 0 && twoSided[center][0]>5,"DoubleSided override changes actual backface rasterization");
     scene.MainCamera.Position.Z=4;scene.Sun.Direction={-.6f,0,-.8f};scene.ResetMaterial(id,0);lv::Transform offset;offset.Position.X=.2f;const auto other=scene.AddModel(changed,offset);(void)render();Check(surface.Stats().LastDrawCalls == 1 && surface.Stats().Optimization.InstancedObjects == 2,"PBR materials support static GPU instancing");shared=changed->Materials[0];shared.MetallicFactor=1;scene.SetMaterial(other,0,shared);(void)render();Check(surface.Stats().LastDrawCalls == 2,"different instance materials cannot merge into one GPU batch");scene.RemoveObject(other);
+    scene.SetModel(id,textured);
+    auto maps=m;
+    maps.BaseColor={.4f,.4f,.4f,1};
+    maps.BaseColorTexture.reset();
+    maps.MetallicFactor=0;
+    maps.OcclusionTexture=1;
+    maps.OcclusionStrength=.75f;
+    scene.Sun.Intensity=0;
+    scene.Sun.Ambient=.5f;
+    scene.SetMaterial(id,0,maps);
+    const auto packed=render();
+    const auto close=[&](const auto& pixels,int channel,double radiance) {
+        return std::abs(int(pixels[center][channel])-std::lround(radiance*255))<=2;
+    };
+    Check(close(packed,0,.2*(.25+.75*32.0/255)) && surface.Stats().ResidentImages==1,
+          "packed ORM uses linear R for ambient occlusion and one shared image");
+    maps.OcclusionTexture=0;scene.SetMaterial(id,0,maps);
+    Check(close(render(),0,.2*(.25+.75*128.0/255)) && surface.Stats().ResidentImages==2,
+          "separate AO maps use their own linear red channel");
+    scene.Sun.Ambient=0;scene.Sun.Intensity=2;
+    const auto direct=render();
+    maps.OcclusionStrength=0;scene.SetMaterial(id,0,maps);
+    Check(render()==direct && surface.Stats().ResidentImages==1,"ambient occlusion does not attenuate direct light and zero strength releases its image");
+    scene.Sun.Intensity=0;
+    maps.EmissiveTexture=2;maps.EmissiveFactor={.5f,.2f,0};maps.EmissiveStrength=2;
+    scene.SetMaterial(id,0,maps);
+    const auto glow=render();
+    const auto glowCost=lv::EstimateQualityResources(profile,surface.Quality().Capabilities,scene,Size,Size);
+    Check(close(glow,0,linear) && close(glow,1,.4) && close(glow,2,0) &&
+          glowCost && glowCost.Value().Cost.TextureBytes==surface.Stats().LogicalTextureBytes,"sRGB emissive map contributes linear radiance and matches residency estimate");
+    maps.EmissiveStrength=1;scene.SetMaterial(id,0,maps);
+    Check(close(render(),1,.2),"emissive strength edit wakes On-Demand without a geometry change");
+    profile.Overrides.Pbr=false;surface.ApplyQuality(profile,scene,Size,Size).Value();
+    Check(close(render(),1,0) && surface.Stats().ResidentImages==0,"PBR-off bypasses emission and releases PBR-only GPU textures");
+    profile.Overrides.Pbr=true;surface.ApplyQuality(profile,scene,Size,Size).Value();
+    maps.EmissiveStrength=2;scene.SetMaterial(id,0,maps);
+    Check(render()==glow,"re-enabling PBR restores the authored output");
+    if (surface.Quality().Capabilities.HdrPostProcessing) {
+        profile.Overrides.PostProcessing=true;surface.ApplyQuality(profile,scene,Size,Size).Value();
+        maps.EmissiveStrength=12;scene.SetMaterial(id,0,maps);const auto hdr=render();
+        maps.EmissiveStrength=24;scene.SetMaterial(id,0,maps);
+        Check(render()[center][1]>hdr[center][1]+8,"HDR tone mapping distinguishes emissive radiance above one");
+        profile.Overrides.PostProcessing=false;surface.ApplyQuality(profile,scene,Size,Size).Value();
+    }
     lv::AssetRegistry assets;scene.SetModel(id,assets.LoadModel(Fixture("AnimatedRibbon.gltf")));scene.MainCamera.Position={0,1,5};scene.MainCamera.Target={0,1,0};scene.MainCamera.Projection=lv::CameraProjection::Perspective;const auto skin=render();scene.GetAnimation(id).Play(0);scene.GetAnimation(id).Seek(1);Check(render()!=skin && surface.Stats().LastDrawCalls == 1,"PBR and GPU skinning produce animated pixels");
 }
 void RunMorph() {
@@ -749,8 +945,8 @@ void RunCompatibility() {
 void Frame() {
     if (ran) { sapp_request_quit(); return; }
     ran = true;
-    if (particleTests) {
-        try { Require(sg_isvalid(), "Sokol initialization failed."); RunParticles(); }
+    if (particleTests || cinematicTests) {
+        try { Require(sg_isvalid(), "Sokol initialization failed."); if (cinematicTests) { RunCinematic(); } else { RunParticles(); } }
         catch (const std::exception& error) { Check(false, error.what()); }
         sapp_request_quit();
         return;
@@ -769,6 +965,7 @@ void Cleanup() { if (sg_isvalid()) { sg_shutdown(); } }
 
 int main(int argc, char** argv) {
     particleTests = argc > 1 && std::strcmp(argv[1], "--particles") == 0;
+    cinematicTests = argc > 1 && std::strcmp(argv[1], "--cinematic") == 0;
     leaderTests = argc > 1 && std::strcmp(argv[1],"--equipment-leader") == 0;
     socketTests = argc > 1 && std::strcmp(argv[1],"--equipment-sockets") == 0;
     animationTests = argc > 1 && std::strcmp(argv[1],"--animation") == 0;

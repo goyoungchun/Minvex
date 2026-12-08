@@ -17,7 +17,7 @@ public:
     ParticleRenderer(const ParticleRenderer&) = delete;
     ParticleRenderer& operator=(const ParticleRenderer&) = delete;
 
-    void Prepare(const Scene& scene, const RenderSettings& settings, std::optional<float> cullAspect);
+    void Prepare(const Scene& scene, const Camera& camera, const RenderSettings& settings, std::optional<float> cullAspect);
     std::size_t Draw(const Mat4& projection);
     std::size_t Count() const noexcept;
     std::size_t Triangles() const noexcept { return triangles_; }

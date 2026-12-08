@@ -115,6 +115,14 @@ try {
         const image = pixels();check(changed(base,image)>100,'GLB did not produce Canvas pixels');
         const quality = viewer.quality;check(quality.backend==='WebGL2' && quality.pbr && quality.maxSkinJoints===48,'Web capability contract');
         box.setMaterial({metallic:.2,roughness:.3,baseColor:[.9,.2,.1,1]});check(changed(image,pixels())>50,'PBR override did not affect pixels');
+        const beforeEmission=pixels();
+        box.setMaterial({emissiveFactor:[.05,.7,.3],emissiveStrength:2});
+        const emission=pixels();check(changed(beforeEmission,emission)>50,'emissive factor did not affect WebGL pixels');
+        viewer.setQuality({preset:'medium',pbr:false,shadow:'off',targetFps:0});
+        check(!viewer.quality.pbr && changed(emission,pixels())>50,'PBR off did not bypass WebGL emission');
+        viewer.setQuality({preset:'medium',pbr:true,shadow:'off',targetFps:0});
+        check(viewer.quality.pbr && changed(emission,pixels())===0,'PBR reactivation did not restore WebGL emission');
+        box.setMaterial({emissiveStrength:0});
         const materialPixels=pixels();
         for (const index of [.5,4294967296,-4294967296]) await expect('InvalidArgument',()=>box.setMaterial({metallic:1},index));
         check(changed(materialPixels,pixels())===0,'Rejected material index mutated another material');

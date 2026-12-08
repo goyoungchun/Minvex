@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "renderer/MeshRenderer.h"
+#include "renderer/MaterialTextures.h"
 #include "mesh.glsl.h"
 #include "renderer/TextureData.h"
 #include "telemetry/ResourceSignature.h"
@@ -86,7 +87,7 @@ struct SceneRenderer::GpuModel {
             for (const auto& primitive : mesh.Primitives) {
                 const auto& material=Asset->Materials.at(primitive.MaterialIndex);auto renderer=std::make_unique<MeshRenderer>();
                 try {
-                    renderer->Initialize(primitive.Geometry,material.DoubleSided,primitive.HasSkinning,settings.MsaaSamples,settings.PostProcessing ? SG_PIXELFORMAT_RGBA16F:SG_PIXELFORMAT_NONE,settings.Shadow!=ShadowMode::Off,settings.Lod ? std::span<const MeshLod>(primitive.Lods):std::span<const MeshLod>{},primitive.MorphTargets,&primitive,extendedLighting,resources);
+                    renderer->Initialize(primitive.Geometry,material.DoubleSided,primitive.HasSkinning,settings.MsaaSamples,settings.PostProcessing ? SG_PIXELFORMAT_RGBA16F:SG_PIXELFORMAT_NONE,settings.Shadow!=ShadowMode::Off,settings.Lod ? std::span<const MeshLod>(primitive.Lods):std::span<const MeshLod>{},primitive.MorphTargets,&primitive,extendedLighting,settings.Pbr,resources);
                 } catch (const GpuPoolExhausted& e) {
                     const auto name = mesh.Name.empty() ? std::to_string(part.MeshIndex) : "'" + mesh.Name + "'";
                     throw GpuPoolExhausted("Mesh " + name + " primitive " + std::to_string(primitives.size()) + ": " + e.what());
@@ -147,7 +148,12 @@ auto& bounds=MorphBounds[part.MeshIndex];bounds.resize(primitive.MorphTargets.si
         const auto candidate=sg_make_sampler(sampler);if (sg_query_sampler_state(candidate)!=SG_RESOURCESTATE_VALID) {if (candidate.id) {sg_destroy_sampler(candidate);}throw std::runtime_error("Cannot create material sampler.");}Samplers[*index]=candidate;
     }
     void UseMaterial(const MaterialAsset& material,const RenderSettings& settings) {
-        UseTexture(material.BaseColorTexture,false,settings);if (settings.Lighting==LightingMode::Advanced) {UseTexture(material.NormalTexture,true,settings);if (settings.Pbr && material.Shading==ShadingModel::Pbr && !material.Unlit) {UseTexture(material.MetallicRoughnessTexture,true,settings);}}
+        const auto textures = SelectMaterialTextures(material,settings);
+        UseTexture(textures.Base,false,settings);
+        UseTexture(textures.Normal,true,settings);
+        UseTexture(textures.MetallicRoughness,true,settings);
+        UseTexture(textures.Emissive,false,settings);
+        if (textures.Occlusion != textures.MetallicRoughness) { UseTexture(textures.Occlusion,true,settings); }
     }
     void EndMaterials() {
         TextureBytes=0;
@@ -163,15 +169,15 @@ struct SceneRenderer::Batch {
 SceneRenderer::SceneRenderer(RenderSettings settings, std::shared_ptr<MeshResourceCache> cache)
     : meshResources_(cache ? std::move(cache) : CreateMeshResourceCache()), settings_(settings) {}
 SceneRenderer::~SceneRenderer() = default;
-unsigned SceneRenderer::Lod(const Scene& scene,const Bounds& b,const Mat4& world,std::size_t levels) const {
+unsigned SceneRenderer::Lod(const Camera& c,const Bounds& b,const Mat4& world,std::size_t levels) const {
     if (!settings_.Lod || !levels || debug_.View == DebugView::Wireframe) {return 0;}
     const Vec3 center=world.TransformPoint({(b.Min.X+b.Max.X)*.5f,(b.Min.Y+b.Max.Y)*.5f,(b.Min.Z+b.Max.Z)*.5f});const auto& e=world.Elements;
     const float scale=std::sqrt(e[0]*e[0]+e[1]*e[1]+e[2]*e[2]+e[4]*e[4]+e[5]*e[5]+e[6]*e[6]+e[8]*e[8]+e[9]*e[9]+e[10]*e[10]); // Conservative upper bound, including hierarchy-induced shear.
-    const float radius=.5f*std::hypot(b.Max.X-b.Min.X,b.Max.Y-b.Min.Y,b.Max.Z-b.Min.Z)*scale;const auto& c=scene.MainCamera;
+    const float radius=.5f*std::hypot(b.Max.X-b.Min.X,b.Max.Y-b.Min.Y,b.Max.Z-b.Min.Z)*scale;
     const float distance=std::max(c.NearPlane,std::hypot(center.X-c.Position.X,center.Y-c.Position.Y,center.Z-c.Position.Z)-radius);
     const float pixels=c.Projection == CameraProjection::Orthographic ? 2*radius*height_/c.OrthographicHeight:radius*height_/(std::tan(c.VerticalFovRadians*.5f)*distance);return std::isfinite(pixels) ? SelectMeshLod(pixels,settings_.LodBias,levels):0;
 }
-void SceneRenderer::PrepareBatches(const Scene& scene) {
+void SceneRenderer::PrepareBatches(const Camera& camera) {
     stats_.Optimization={};
     instancingDiagnostics_.clear();
     const bool batchingPass=debug_.View!=DebugView::Wireframe && (viewportKnown_ || !settings_.FrustumCulling);
@@ -193,7 +199,7 @@ void SceneRenderer::PrepareBatches(const Scene& scene) {
         return;
     }
     for (auto& [key,batch]:batches_) {(void)key;batch->Transforms.clear();batch->Drawn=false;}
-    const auto vp=scene.MainCamera.ViewProjection(aspect_);
+    const auto vp=camera.ViewProjection(aspect_);
     std::vector<std::pair<std::size_t,BatchKey>> candidates;
     if (debug_.InspectInstancing) {instancingDiagnostics_.reserve(items_.size());}
     for (const auto& item:items_) {
@@ -238,7 +244,7 @@ void SceneRenderer::PrepareBatches(const Scene& scene) {
                     group->Transforms.push_back(transform);
                 };
                 if (visible && debug_.View!=DebugView::ShadowMap) {
-                    const BatchKey key{mesh,Lod(scene,model.MeshBounds[part.MeshIndex],transform,primitive.Lods.size()),mirrored,false};
+                    const BatchKey key{mesh,Lod(camera,model.MeshBounds[part.MeshIndex],transform,primitive.Lods.size()),mirrored,false};
                     append(key);
                     if (info) {candidates.emplace_back(index,key);}
                 } else if (info) {
@@ -268,12 +274,16 @@ void SceneRenderer::Prepare(const Scene& scene) {
 }
 
 void SceneRenderer::Prepare(const Scene& scene, std::vector<RenderItem> items) {
+    Prepare(scene, std::move(items), scene.MainCamera);
+}
+
+void SceneRenderer::Prepare(const Scene& scene, std::vector<RenderItem> items, const Camera& camera) {
     items_ = std::move(items);
     scene.ValidateLighting();
     if (!sg_isvalid()) {throw std::logic_error("Initialize Sokol GFX before preparing a Scene.");}
     const bool extended=settings_.Lighting==LightingMode::Advanced&&(!scene.RectLights.empty()||(settings_.Shadow!=ShadowMode::Off&&(std::any_of(scene.PointLights.begin(),scene.PointLights.end(),[](const auto& l){return l.Shadow.Enabled&&l.Intensity>0;})||std::any_of(scene.SpotLights.begin(),scene.SpotLights.end(),[](const auto& l){return l.Shadow.Enabled&&l.Intensity>0;}))));
     if(extended!=extendedLighting_){batches_.clear();models_.clear();extendedLighting_=extended;}
-    if (settings_.Lighting==LightingMode::Advanced&&!scene.RectLights.empty()) {if (!area_) {area_=std::make_unique<AreaLookup>();}}else {area_.reset();}
+    if (settings_.Lighting==LightingMode::Advanced && settings_.Pbr && !scene.RectLights.empty()) {if (!area_) {area_=std::make_unique<AreaLookup>();}}else {area_.reset();}
 
     std::unordered_set<const ModelAsset*> needed;
     std::uint64_t signature=14695981039346656037ull;
@@ -328,11 +338,11 @@ void SceneRenderer::Prepare(const Scene& scene, std::vector<RenderItem> items) {
 #endif
     if (stats_.ResidentPrimitives) {stats_.LogicalTextureBytes+=4;}
     if (area_) {stats_.LogicalTextureBytes+=65536;}
-    PrepareBatches(scene);
+    PrepareBatches(camera);
     if (!scene.HasParticleEffects()) { particles_.reset(); }
     else if (debug_.View == DebugView::Lit || debug_.View == DebugView::Unlit) {
         if (!particles_) { particles_ = std::make_unique<ParticleRenderer>(); }
-        particles_->Prepare(scene, settings_, viewportKnown_ ? std::optional{aspect_} : std::nullopt);
+        particles_->Prepare(scene, camera, settings_, viewportKnown_ ? std::optional{aspect_} : std::nullopt);
     }
     if (particles_) {
         stats_.LogicalBufferBytes += particles_->BufferBytes();
@@ -342,15 +352,19 @@ void SceneRenderer::Prepare(const Scene& scene, std::vector<RenderItem> items) {
 }
 
 void SceneRenderer::Draw(const Scene& scene,float aspect,const ShadowSampling& shadow) {
+    Draw(scene, scene.MainCamera, aspect, shadow);
+}
+
+void SceneRenderer::Draw(const Scene& scene,const Camera& camera,float aspect,const ShadowSampling& shadow) {
     stats_.LastWireLines = 0;
-    DrawImpl(scene, scene.MainCamera.ViewProjection(aspect), false, shadow);
+    DrawImpl(scene, camera, camera.ViewProjection(aspect), false, shadow);
     if (particles_ && particles_->Count() && (debug_.View == DebugView::Lit || debug_.View == DebugView::Unlit)) {
-        stats_.LastDrawCalls += particles_->Draw(scene.MainCamera.ProjectionMatrix(aspect));
+        stats_.LastDrawCalls += particles_->Draw(camera.ProjectionMatrix(aspect));
         stats_.LastTriangles += particles_->Triangles();
     }
 }
-void SceneRenderer::DrawShadow(const Scene& scene,const Mat4& matrix,ShaderVec4 radial,bool append) {if (!append) {stats_.LastShadowDrawCalls=stats_.LastShadowTriangles=0;}for (auto& [key,batch]:batches_) {if(key.Shadow){batch->Drawn=false;}}DrawImpl(scene,matrix,true,{},radial);}
-void SceneRenderer::DrawImpl(const Scene& scene,const Mat4& viewProjection,bool shadowPass,const ShadowSampling& shadow,ShaderVec4 radial) {
+void SceneRenderer::DrawShadow(const Scene& scene,const Mat4& matrix,ShaderVec4 radial,bool append) {if (!append) {stats_.LastShadowDrawCalls=stats_.LastShadowTriangles=0;}for (auto& [key,batch]:batches_) {if(key.Shadow){batch->Drawn=false;}}DrawImpl(scene,scene.MainCamera,matrix,true,{},radial);}
+void SceneRenderer::DrawImpl(const Scene& scene,const Camera& camera,const Mat4& viewProjection,bool shadowPass,const ShadowSampling& shadow,ShaderVec4 radial) {
     scene.ValidateLighting();
     if (!shadowPass) {stats_.LastDrawCalls=0;stats_.LastCulledParts=0;stats_.LastTriangles=0;if (settings_.Shadow == ShadowMode::Off) {stats_.LastShadowDrawCalls=stats_.LastShadowTriangles=0;}}
 
@@ -377,7 +391,6 @@ void SceneRenderer::DrawImpl(const Scene& scene,const Mat4& viewProjection,bool 
     struct alignas(16) MaterialUniforms { material_params_t Values; };
     std::optional<MaterialUniforms> fragment;
     if (!shadowPass) {
-        const auto& camera = scene.MainCamera;
         frameLighting.Advanced = settings_.Lighting == LightingMode::Advanced;
         frameLighting.Points = scene.PointLights;
         frameLighting.Spots = scene.SpotLights;
@@ -405,9 +418,21 @@ void SceneRenderer::DrawImpl(const Scene& scene,const Mat4& viewProjection,bool 
         const auto& mesh = item.Model->Meshes[part.MeshIndex];
         auto lighting = frameLighting;
         lighting.MorphWeights=weights;lighting.Object=item.Object;lighting.Node=part.Node;
-        if (lighting.Pbr && material.Shading==ShadingModel::Pbr && !material.Unlit && material.MetallicRoughnessTexture) {const auto index=*material.MetallicRoughnessTexture;lighting.MetallicRoughnessTexture=model.Images.at(item.Model->Textures.at(index).ImageIndex+item.Model->Images.size()).View;lighting.MetallicRoughnessSampler=model.Samplers.at(index);}
-        if (lighting.Advanced && material.NormalTexture) {const auto index=*material.NormalTexture;lighting.NormalTexture=model.Images.at(item.Model->Textures.at(index).ImageIndex+item.Model->Images.size()).View;lighting.NormalSampler=model.Samplers.at(index);}
-        auto* renderer=model.Meshes.at(part.MeshIndex).at(i).get();const auto level=part.SkinIndex || !weights.empty() ? 0:Lod(scene,model.MeshBounds[part.MeshIndex],transform,mesh.Primitives[i].Lods.size());lighting.Lod=level;
+        const auto textures = SelectMaterialTextures(material,settings_);
+        const auto bindMap = [&](std::optional<std::size_t> textureIndex, bool linear, sg_view& view, sg_sampler& mapSampler) {
+            if (!textureIndex) { return; }
+            const auto imageIndex = item.Model->Textures.at(*textureIndex).ImageIndex;
+            view = model.Images.at(imageIndex + (linear ? item.Model->Images.size() : 0)).View;
+            mapSampler = model.Samplers.at(*textureIndex);
+        };
+        bindMap(textures.Normal,true,lighting.NormalTexture,lighting.NormalSampler);
+        if (lighting.Pbr) {
+            bindMap(textures.MetallicRoughness,true,lighting.MetallicRoughnessTexture,lighting.MetallicRoughnessSampler);
+            bindMap(textures.Emissive,false,lighting.EmissiveTexture,lighting.EmissiveSampler);
+            lighting.PackedOcclusion = textures.Occlusion && textures.Occlusion == textures.MetallicRoughness;
+            if (!lighting.PackedOcclusion) { bindMap(textures.Occlusion,true,lighting.OcclusionTexture,lighting.OcclusionSampler); }
+        }
+        auto* renderer=model.Meshes.at(part.MeshIndex).at(i).get();const auto level=part.SkinIndex || !weights.empty() ? 0:Lod(camera,model.MeshBounds[part.MeshIndex],transform,mesh.Primitives[i].Lods.size());lighting.Lod=level;
         const bool eligible=!batches_.empty() && !material.AlphaBlend && (!item.MaterialOverrides || item.MaterialOverrides->empty()) && !mesh.Primitives[i].HasSkinning && !item.Pose;
         std::size_t count=1;Mat4 drawTransform=transform;
         if (eligible) {
@@ -496,7 +521,7 @@ void SceneRenderer::DrawImpl(const Scene& scene,const Mat4& viewProjection,bool 
                     ++stats_.LastShadowDrawCalls;
                     stats_.LastShadowTriangles += mesh.Primitives[i].Geometry.Indices.size()/3*count;
                 } else if (sortBlended && material.AlphaBlend) {
-                    if (!view) { view = Mat4::LookAt(scene.MainCamera.Position, scene.MainCamera.Target, scene.MainCamera.Up); }
+                    if (!view) { view = Mat4::LookAt(camera.Position, camera.Target, camera.Up); }
                     const auto center = transform.TransformPoint(model.PrimitiveCenters[part.MeshIndex][i]);
                     const auto& m = view->Elements;
                     const auto depth = double(m[2]) * center.X + double(m[6]) * center.Y + double(m[10]) * center.Z + m[14];

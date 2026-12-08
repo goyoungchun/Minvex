@@ -44,16 +44,16 @@ void ValidateViewerOptions(const ViewerOptions& options) {
 
 Camera FitSceneCamera(const Scene& scene, float aspect,ObjectId focus) {
     auto camera = scene.MainCamera;
-    (void)camera.ViewProjection(aspect);
     const auto items = scene.CollectRenderItems();
-    if (items.empty()) { throw std::invalid_argument("There are no visible models to frame."); }
+    if (items.empty()) { throw NoVisibleModelsError("There are no visible models to frame."); }
+    (void)camera.ViewProjection(aspect);
     double low[3]{}, high[3]{};
     bool first = true;
     if (focus) {(void)scene.GetObject(focus);}
     for (const auto& item : items) {
         if (focus) {auto ancestor=item.Object;while (ancestor && ancestor != focus) {ancestor=scene.GetObject(ancestor).Parent;}if (!ancestor) {continue;}}
         (void)item.WorldTransform.NormalMatrix();
-        const auto bounds = scene.GetModelBounds(item.Object);
+        const auto bounds = item.Pose ? item.Animation->GetBounds(*item.Pose) : item.Model->ModelBounds;
         for (unsigned mask = 0; mask < 8; ++mask) {
             const auto point = item.WorldTransform.TransformPoint({mask & 1 ? bounds.Max.X : bounds.Min.X,
                 mask & 2 ? bounds.Max.Y : bounds.Min.Y, mask & 4 ? bounds.Max.Z : bounds.Min.Z});
@@ -66,7 +66,7 @@ Camera FitSceneCamera(const Scene& scene, float aspect,ObjectId focus) {
             first = false;
         }
     }
-    if (first) {throw std::invalid_argument("The selected object/subtree has no visible models to focus.");}
+    if (first) { throw NoVisibleModelsError("The selected object/subtree has no visible models to focus."); }
     const double radius = std::max(std::hypot(high[0]-low[0], high[1]-low[1], high[2]-low[2]) * 0.5, 0.0001);
     const double vertical = camera.VerticalFovRadians * 0.5;
     const double horizontal = std::atan(std::tan(vertical) * aspect);

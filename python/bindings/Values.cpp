@@ -53,7 +53,12 @@ void BindValues(py::module_& m) {
         .def_readwrite("shading",&lv::MaterialAsset::Shading)
         .def_readwrite("metallic_factor",&lv::MaterialAsset::MetallicFactor)
         .def_readwrite("roughness_factor",&lv::MaterialAsset::RoughnessFactor)
-        .def_readwrite("metallic_roughness_texture",&lv::MaterialAsset::MetallicRoughnessTexture);
+        .def_readwrite("metallic_roughness_texture",&lv::MaterialAsset::MetallicRoughnessTexture)
+        .def_readwrite("emissive_factor",&lv::MaterialAsset::EmissiveFactor)
+        .def_readwrite("emissive_strength",&lv::MaterialAsset::EmissiveStrength)
+        .def_readwrite("emissive_texture",&lv::MaterialAsset::EmissiveTexture)
+        .def_readwrite("occlusion_strength",&lv::MaterialAsset::OcclusionStrength)
+        .def_readwrite("occlusion_texture",&lv::MaterialAsset::OcclusionTexture);
     py::class_<lv::Camera>(m,"Camera").def(py::init<>())
         .def_readwrite("position",&lv::Camera::Position)
         .def_readwrite("target",&lv::Camera::Target)

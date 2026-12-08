@@ -140,7 +140,38 @@ MeshRenderer::~MeshRenderer() {
     Shutdown();
 }
 
-void MeshRenderer::Initialize(const MeshData& mesh, bool doubleSided, bool skinned, int samples,sg_pixel_format colorFormat,bool shadow,std::span<const MeshLod> lods,std::span<const MorphTarget> morphs,[[maybe_unused]] const MeshPrimitive* source,bool extendedLighting,std::shared_ptr<MeshResourceCache> cache) {
+const sg_shader_desc* MeshRenderer::ColorShader(bool instanced) const {
+    using Shader = decltype(&mesh_shader_desc);
+    struct Variants {
+        Shader Static, Skinned, Instanced;
+#if !defined(__EMSCRIPTEN__)
+        Shader Morph, MorphSkinned;
+#endif
+    };
+#if defined(__EMSCRIPTEN__)
+    const Variants simple{simple_mesh_shader_desc,simple_skin_shader_desc,simple_mesh_instances_shader_desc};
+    const Variants litSimple{lit_simple_mesh_shader_desc,lit_simple_skin_shader_desc,lit_simple_mesh_instances_shader_desc};
+    const Variants pbr{mesh_shader_desc,skin_shader_desc,mesh_instances_shader_desc};
+    const Variants litPbr{lit_mesh_shader_desc,lit_skin_shader_desc,lit_mesh_instances_shader_desc};
+#else
+    const Variants simple{simple_mesh_shader_desc,simple_skin_shader_desc,simple_mesh_instances_shader_desc,
+        simple_morph_mesh_shader_desc,simple_morph_skin_shader_desc};
+    const Variants litSimple{lit_simple_mesh_shader_desc,lit_simple_skin_shader_desc,lit_simple_mesh_instances_shader_desc,
+        lit_simple_morph_mesh_shader_desc,lit_simple_morph_skin_shader_desc};
+    const Variants pbr{mesh_shader_desc,skin_shader_desc,mesh_instances_shader_desc,morph_mesh_shader_desc,morph_skin_shader_desc};
+    const Variants litPbr{lit_mesh_shader_desc,lit_skin_shader_desc,lit_mesh_instances_shader_desc,
+        lit_morph_mesh_shader_desc,lit_morph_skin_shader_desc};
+#endif
+    const auto& variants = extendedLighting_ ? (pbr_ ? litPbr : litSimple) : (pbr_ ? pbr : simple);
+    const auto backend = sg_query_backend();
+    if (instanced) { return variants.Instanced(backend); }
+#if !defined(__EMSCRIPTEN__)
+    if (morphCount_) { return (skinned_ ? variants.MorphSkinned : variants.Morph)(backend); }
+#endif
+    return (skinned_ ? variants.Skinned : variants.Static)(backend);
+}
+
+void MeshRenderer::Initialize(const MeshData& mesh, bool doubleSided, bool skinned, int samples,sg_pixel_format colorFormat,bool shadow,std::span<const MeshLod> lods,std::span<const MorphTarget> morphs,[[maybe_unused]] const MeshPrimitive* source,bool extendedLighting,bool pbr,std::shared_ptr<MeshResourceCache> cache) {
     if (vertices_.id || indices_.id || shader_.id || pipelines_[0].id) {
         throw std::logic_error("MeshRenderer is already initialized.");
     }
@@ -155,6 +186,7 @@ void MeshRenderer::Initialize(const MeshData& mesh, bool doubleSided, bool skinn
     cache_ = cache ? std::move(cache) : CreateMeshResourceCache();
     ValidateMesh(mesh);
     extendedLighting_=extendedLighting;
+    pbr_=pbr;
     const auto optimized=OptimizeMesh(mesh,lods);const auto& data=optimized.Geometry;
     vertexRemap_=optimized.VertexRemap;
     const auto indexType=IndexElementBytes(mesh.Vertices.size())==2 ? SG_INDEXTYPE_UINT16:SG_INDEXTYPE_UINT32;
@@ -199,11 +231,7 @@ void MeshRenderer::Initialize(const MeshData& mesh, bool doubleSided, bool skinn
 #endif
     skinned_ = skinned;
     doubleSided_=doubleSided;
-#if defined(__EMSCRIPTEN__)
-    shader_=UseShader(extendedLighting_ ? (skinned ? lit_skin_shader_desc(sg_query_backend()):lit_mesh_shader_desc(sg_query_backend())):(skinned ? skin_shader_desc(sg_query_backend()):mesh_shader_desc(sg_query_backend())), "mesh shader");
-#else
-    shader_ = UseShader(extendedLighting_ ? (morphCount_ ? (skinned ? lit_morph_skin_shader_desc(sg_query_backend()):lit_morph_mesh_shader_desc(sg_query_backend())):(skinned ? lit_skin_shader_desc(sg_query_backend()):lit_mesh_shader_desc(sg_query_backend()))):(morphCount_ ? (skinned ? morph_skin_shader_desc(sg_query_backend()):morph_mesh_shader_desc(sg_query_backend())):(skinned ? skin_shader_desc(sg_query_backend()):mesh_shader_desc(sg_query_backend()))), "mesh shader");
-#endif
+    shader_ = UseShader(ColorShader(false), "mesh shader");
 
 
 
@@ -309,7 +337,17 @@ void MeshRenderer::DrawPrepared(const Mat4& model,const Mat4& viewProjection,mat
     fragment.base_color = {material.BaseColor[0], material.BaseColor[1], material.BaseColor[2], material.BaseColor[3]};
     fragment.options.X = material.AlphaCutoff;
     fragment.options.Y = material.Unlit || material.Shading == ShadingModel::Unlit || forceUnlit ? 1.0f : 0.0f;
-    fragment.pbr_options={material.MetallicFactor,material.RoughnessFactor,lighting.Pbr && material.Shading == ShadingModel::Pbr ? 1.0f:0.0f,0};
+    const bool pbr = pbr_ && lighting.Pbr && material.Shading == ShadingModel::Pbr && fragment.options.Y == 0;
+    if (pbr) {
+        fragment.pbr_options={material.MetallicFactor,material.RoughnessFactor,1,lighting.MetallicRoughnessTexture.id ? 1.0f:0.0f};
+        const auto& color = material.EmissiveFactor;
+        const auto strength = material.EmissiveStrength;
+        fragment.emissive_color={color.X*strength,color.Y*strength,color.Z*strength,lighting.EmissiveTexture.id ? 1.0f:0.0f};
+        fragment.occlusion_options={lighting.OcclusionTexture.id ? material.OcclusionStrength:0,
+            lighting.PackedOcclusion ? material.OcclusionStrength:0,0,0};
+    } else {
+        fragment.pbr_options.Z=0;
+    }
     fragment.normal_options={material.NormalScale,lighting.Advanced && lighting.NormalTexture.id ? 1.0f:0.0f,blended ? 1.0f:0.0f,0};
     sg_bindings bindings{};
     bindings.vertex_buffers[0] = vertices_;
@@ -318,12 +356,22 @@ void MeshRenderer::DrawPrepared(const Mat4& model,const Mat4& viewProjection,mat
     bindings.samplers[SMP_base_sampler] = sampler.id ? sampler : fallback_->Linear;
     bindings.views[VIEW_normal_texture]=lighting.NormalTexture.id ? lighting.NormalTexture:fallback_->View;bindings.samplers[SMP_normal_sampler]=lighting.NormalSampler.id ? lighting.NormalSampler:fallback_->Linear;
     bindings.views[VIEW_shadow_texture]=lighting.Shadow && lighting.Shadow->Texture.id ? lighting.Shadow->Texture:fallback_->View;bindings.samplers[SMP_shadow_sampler]=lighting.Shadow && lighting.Shadow->Sampler.id ? lighting.Shadow->Sampler:fallback_->Nearest;
-    bindings.views[VIEW_metallic_roughness_texture]=lighting.MetallicRoughnessTexture.id ? lighting.MetallicRoughnessTexture:fallback_->View;bindings.samplers[SMP_metallic_roughness_sampler]=lighting.MetallicRoughnessSampler.id ? lighting.MetallicRoughnessSampler:fallback_->Linear;
+    if (pbr_) {
+        const auto bindMap = [&](int viewSlot, int samplerSlot, sg_view view, sg_sampler mapSampler) {
+            bindings.views[viewSlot] = view.id ? view : fallback_->View;
+            bindings.samplers[samplerSlot] = mapSampler.id ? mapSampler : fallback_->Linear;
+        };
+        bindMap(VIEW_metallic_roughness_texture,SMP_metallic_roughness_sampler,lighting.MetallicRoughnessTexture,lighting.MetallicRoughnessSampler);
+        bindMap(VIEW_emissive_texture,SMP_emissive_sampler,lighting.EmissiveTexture,lighting.EmissiveSampler);
+        bindMap(VIEW_occlusion_texture,SMP_occlusion_sampler,lighting.OcclusionTexture,lighting.OcclusionSampler);
+        if (extendedLighting_) {
+            bindMap(VIEW_ltc_matrix_texture,SMP_ltc_matrix_sampler,lighting.LtcMatrix,lighting.LtcSampler);
+            bindMap(VIEW_ltc_amplitude_texture,SMP_ltc_amplitude_sampler,lighting.LtcAmplitude,lighting.LtcSampler);
+        }
+    }
     const auto* atlas=lighting.Shadow ? lighting.Shadow->Local:nullptr;
     if (extendedLighting_) {
         bindings.views[VIEW_local_shadow_texture]=atlas ? atlas->Texture:fallback_->View;bindings.samplers[SMP_local_shadow_sampler]=atlas ? atlas->Sampler:fallback_->Nearest;
-        bindings.views[VIEW_ltc_matrix_texture]=lighting.LtcMatrix.id ? lighting.LtcMatrix:fallback_->View;bindings.samplers[SMP_ltc_matrix_sampler]=lighting.LtcSampler.id ? lighting.LtcSampler:fallback_->Linear;
-        bindings.views[VIEW_ltc_amplitude_texture]=lighting.LtcAmplitude.id ? lighting.LtcAmplitude:fallback_->View;bindings.samplers[SMP_ltc_amplitude_sampler]=lighting.LtcSampler.id ? lighting.LtcSampler:fallback_->Linear;
     }
 #if defined(__EMSCRIPTEN__)
     if (morphCount_) {bindings.vertex_buffers[0]=WebMorph(lighting);}
@@ -415,7 +463,7 @@ void MeshRenderer::PrepareInstances() {
         }
     };
     const auto backend = sg_query_backend();
-    prepare(instanceShader_, extendedLighting_ ? lit_mesh_instances_shader_desc(backend) : mesh_instances_shader_desc(backend),
+    prepare(instanceShader_, ColorShader(true),
         instancePipelines_, doubleSided_ ? doubleSidedPipelines_ : pipelines_,
         ATTR_mesh_instances_instance0, "static instancing");
     if (shadowShader_.id) {

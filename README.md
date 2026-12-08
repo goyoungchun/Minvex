@@ -140,14 +140,21 @@ cmake --preset windows-release
 cmake --build --preset windows-release --parallel 4
 ./out/build/windows-release/bin/minvex_standalone.exe "path/to/model.glb"
 ./out/build/windows-release/bin/minvex_editor.exe
-# 금속/비금속·거칠기 비교 예제
-./out/build/windows-release/bin/minvex_rendering_enhancement.exe --pbr
+# 같은 장면에서 PBR 비교
+./out/build/windows-release/bin/minvex_rendering_enhancement.exe --preset high --pbr-on
+./out/build/windows-release/bin/minvex_rendering_enhancement.exe --preset high --pbr-off
 ./out/build/windows-release/bin/minvex_rendering_enhancement.exe --morph
 ./out/build/windows-release/bin/minvex_equipment.exe
 ./out/build/windows-release/bin/minvex_particles.exe
 ./out/build/windows-release/bin/minvex_ui_overlay.exe
 ./out/build/windows-release/bin/minvex_fitting.exe
 ```
+
+`minvex_standalone`에서 `1`~`7`은 원근·정면·후면·좌측·우측·상면·하면을 각각 선택합니다. `--view top`처럼 시작 시점을 지정할 수 있고 `F`로 전체 장면을 화면에 맞춥니다. Editor에서는 **Viewport → Camera View**에서 같은 시점을 선택하고 **Frame Selection**으로 선택한 부품이나 조립체를 화면에 맞춥니다. [C++ 카메라 API](docs/API.md#카메라-시점과-객체-프레이밍)
+
+C++ SDK의 시네마틱 카메라는 비네트, 레터박스, 페이드 인·아웃, 카메라 흔들림, 조리개와 연동되는 플레어를 제공합니다. 네이티브 렌더러의 원근 Lit 뷰에서 수동 초점과 EV100 노출, 화면 중앙 깊이를 사용하는 자동 초점을 선택할 수 있습니다. Editor의 **Camera → Cinematic**에서 렌즈 설정을 편집하고 장면에 저장합니다. [시네마틱 카메라 API](docs/API.md#시네마틱-카메라)
+
+PBR은 Low·Medium에서 기본으로 꺼지고 High에서 켜집니다. Editor 품질 설정의 **PBR materials**나 C++의 `QualityOverrides::Pbr`로 조절할 수 있습니다. 예제 장면에는 금속·거칠기 차이, 면적광 하이라이트, 발광 스트립, 오클루전이 적용된 바닥 틈새가 있습니다. [PBR 재질 API](docs/API.md#pbr-material)
 
 ### macOS
 **macOS 14.0+ 대상 Apple Silicon arm64 · CMake 3.24+, Xcode Command Line Tools, Ninja**
@@ -176,7 +183,7 @@ macOS에서는 `out/build/macos-release`를 사용합니다. 설치한 SDK의 `o
 | **Mesh**                 | Static/Skeletal Mesh, GPU Skinning, 정점당 최대 4개 Bone 영향                                                                                                   |
 | **Morph**                | Morph Target, GPU Morph, 노드별 독립 Weight, Weight Animation                                                                                                |
 | **Material·Lighting**    | Base Color·Texture·Normal Map, 독립 Ambient·Directional·Point·Spot·LTC Rect Light, Sun Basic/PCF/PCSS·Point/Spot Hard/PCF 그림자, HDR·FXAA                                                            |
-| **PBR**                  | Metallic/Roughness Material·Texture                                                                                                                     |
+| **PBR**                  | Metallic/Roughness, HDR 발광, 텍스처 기반 앰비언트 오클루전, 품질별 ON/OFF |
 | **Camera**               | Perspective/Orthographic, Orbit·Pan·Zoom, 자동 Focus, Standalone Viewer·Editor Bounds Picking                                                             |
 | **화면 UI**                | 텍스트·버튼·패널·숫자 입력, 시스템/Font 폴더 폰트, 계층·Row/Column/Grid 자동 배치·Fixed/Fill/Hug·scroll/clip, 리치텍스트, UI Undo/Redo, 상태별 디자인, UI Designer·별도 UI 파일                      |
 | **Skeleton·Pose**        | Bone Transform, Reference/Full/Partial Pose, Override, Pose 저장·불러오기, Shared Skeleton·Leader Pose 의상/파츠 동기화                                              |

@@ -3,6 +3,7 @@
 #include "ResourceSignature.h"
 #include "optimization/IndexPacking.h"
 #include "renderer/LightMath.h"
+#include "renderer/MaterialTextures.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -20,7 +21,7 @@ ResourceCost Cost(const Scene& scene,const QualityState& quality,std::uint64_t& 
     signature=14695981039346656037ull;
     ResourceCost cost;const auto& settings=*quality.Effective;
     cost.RenderTargetBytes=RenderTargetBytes(settings,quality.RenderWidth,quality.RenderHeight);
-    if(settings.Lighting==LightingMode::Advanced){if(!scene.RectLights.empty()){cost.TextureBytes+=65536;}if(settings.Shadow!=ShadowMode::Off){cost.RenderTargetBytes+=detail::ShadowLayout(scene).Bytes();}}
+    if(settings.Lighting==LightingMode::Advanced){if(settings.Pbr&&!scene.RectLights.empty()){cost.TextureBytes+=65536;}if(settings.Shadow!=ShadowMode::Off){cost.RenderTargetBytes+=detail::ShadowLayout(scene).Bytes();}}
     std::unordered_set<const ModelAsset*> assets;
     std::unordered_map<const ModelAsset*,std::unordered_set<std::size_t>> meshes,images;
     bool usesMeshFallback = false;
@@ -36,17 +37,21 @@ ResourceCost Cost(const Scene& scene,const QualityState& quality,std::uint64_t& 
                     if (settings.Lod) {for (const auto& lod:primitive.Lods) {cost.BufferBytes=Add(cost.BufferBytes,Multiply(lod.Indices.size(),detail::IndexElementBytes(primitive.Geometry.Vertices.size())));}}cost.BufferBytes=Add(cost.BufferBytes,Multiply(Multiply(primitive.Geometry.Vertices.size(),primitive.MorphTargets.size()),48));
                     usesMeshFallback = true;
                 }
-                const auto& material=scene.GetMaterial(item.Object,primitive.MaterialIndex);
-                for (int role=0;role<3;++role) {
-                    const auto texture=role==0 ? material.BaseColorTexture:role==1 ? material.NormalTexture:material.MetallicRoughnessTexture;
-                    if (!texture || (role>0 && settings.Lighting!=LightingMode::Advanced) || (role==2 && (!settings.Pbr || material.Shading!=ShadingModel::Pbr || material.Unlit))) {continue;}
-                    const auto imageIndex=asset.Textures.at(*texture).ImageIndex;const auto key=imageIndex+(role>0 ? asset.Images.size():0);
-                    if (!images[item.Model.get()].insert(key).second) {continue;}
+                const auto textures = detail::SelectMaterialTextures(scene.GetMaterial(item.Object,primitive.MaterialIndex),settings);
+                const auto countImage = [&](std::optional<std::size_t> texture, bool linear) {
+                    if (!texture) { return; }
+                    const auto imageIndex=asset.Textures.at(*texture).ImageIndex;const auto key=imageIndex+(linear ? asset.Images.size():0);
+                    if (!images[item.Model.get()].insert(key).second) { return; }
                     const auto& image=asset.Images.at(imageIndex);int w=image.Width,h=image.Height;
                     if (w<=0 || h<=0 || w>32768 || h>32768 || Multiply(Multiply(w,h),4)!=image.Rgba.size()) {throw std::invalid_argument("Invalid source image in resource estimate.");}
                     while (w>settings.MaxTextureSize || h>settings.MaxTextureSize) {w=std::max(1,w/2);h=std::max(1,h/2);}
                     cost.TextureBytes=Add(cost.TextureBytes,TextureMipBytes(w,h,settings.Compression==TextureCompression::Bc3 && w>=4 && h>=4 && w%4==0 && h%4==0));
-                }
+                };
+                countImage(textures.Base,false);
+                countImage(textures.Normal,true);
+                countImage(textures.MetallicRoughness,true);
+                countImage(textures.Emissive,false);
+                countImage(textures.Occlusion,true);
             }
         }
     }
@@ -113,7 +118,7 @@ Result<QualityEstimate> EstimateQualityResources(const QualityProfile& p,const Q
         const auto layout=e.Quality.Effective->Lighting==LightingMode::Advanced&&e.Quality.Effective->Shadow!=ShadowMode::Off ? detail::ShadowLayout(scene):detail::LocalShadowLayout{};
         e.LocalShadowFaces=layout.Faces;e.LocalShadowResolution=layout.Faces ? layout.Resolution:0;
         if(layout.Faces&&!caps.LocalShadowMapping){return Result<QualityEstimate>::Failure({ErrorCode::UnsupportedFeature,"Local shadow mapping is unavailable.","Disable Point/Spot shadows or use a compatible native device.",{}});}
-        if(!scene.RectLights.empty()&&e.Quality.Effective->Lighting==LightingMode::Advanced&&!caps.RectAreaLighting){return Result<QualityEstimate>::Failure({ErrorCode::UnsupportedFeature,"Rectangle lighting lookup sampling is unavailable.","Use a device with filterable RGBA16F textures.",{}});}
+        if(!scene.RectLights.empty()&&e.Quality.Effective->Pbr&&!caps.RectAreaLighting){return Result<QualityEstimate>::Failure({ErrorCode::UnsupportedFeature,"Rectangle lighting lookup sampling is unavailable.","Disable PBR or use a device with filterable RGBA16F textures.",{}});}
         if(layout.Width()>caps.MaxRenderSize||layout.Height()>caps.MaxRenderSize||e.Cost.RenderTargetBytes>caps.RenderTargetBudgetBytes){return Result<QualityEstimate>::Failure({ErrorCode::InsufficientResource,"Local shadow atlas exceeds the device extent or attachment budget.","Reduce Scene.LocalShadowResolution or shadowed light count.",{}});}
         if (current && current->Quality.Effective) {
             const auto& old=*current->Quality.Effective;const auto& next=*e.Quality.Effective;

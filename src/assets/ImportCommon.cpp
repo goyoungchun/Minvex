@@ -59,7 +59,12 @@ void ValidateMaterial(const MaterialAsset& m,const ModelAsset& model) {
     require(std::isfinite(m.MetallicFactor) && m.MetallicFactor>=0 && m.MetallicFactor<=1 && std::isfinite(m.RoughnessFactor) && m.RoughnessFactor>=0 && m.RoughnessFactor<=1,"Metallic/roughness factors must be in [0,1].");
     require(std::isfinite(m.AlphaCutoff) && m.AlphaCutoff<=1 && std::isfinite(m.NormalScale) && std::abs(m.NormalScale)<=16,"Invalid material cutoff/normal scale.");
     require(!m.AlphaBlend || m.AlphaCutoff < 0, "A material cannot combine alpha masking with blending.");
-    for (auto texture:{m.BaseColorTexture,m.NormalTexture,m.MetallicRoughnessTexture}) {if (texture) {require(*texture<model.Textures.size(),"Invalid material texture index.");const auto image=model.Textures[*texture].ImageIndex;require(image<model.Images.size() && !model.Images[image].Rgba.empty(),"Material references an undecoded image.");}}
+    for (float channel : {m.EmissiveFactor.X, m.EmissiveFactor.Y, m.EmissiveFactor.Z}) {
+        require(std::isfinite(channel) && channel >= 0 && channel <= 1,"Emissive color must be finite and in [0,1].");
+    }
+    require(std::isfinite(m.EmissiveStrength) && m.EmissiveStrength >= 0,"Emissive strength must be finite and nonnegative.");
+    require(std::isfinite(m.OcclusionStrength) && m.OcclusionStrength >= 0 && m.OcclusionStrength <= 1,"Occlusion strength must be finite and in [0,1].");
+    for (auto texture:{m.BaseColorTexture,m.NormalTexture,m.MetallicRoughnessTexture,m.EmissiveTexture,m.OcclusionTexture}) {if (texture) {require(*texture<model.Textures.size(),"Invalid material texture index.");const auto image=model.Textures[*texture].ImageIndex;require(image<model.Images.size() && !model.Images[image].Rgba.empty(),"Material references an undecoded image.");}}
 }
 void ValidateModel(const ModelAsset& model) {
     detail::ValidateImportSettings(model.Settings);ValidateMorphModel(model);

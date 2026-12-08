@@ -76,6 +76,11 @@ struct MaterialAsset {
     float MetallicFactor = 1.0f, RoughnessFactor = 1.0f;
     std::optional<std::size_t> MetallicRoughnessTexture; // Linear data: G roughness, B metallic.
     bool AlphaBlend = false; // Straight alpha, depth-tested without writing depth.
+    Vec3 EmissiveFactor{}; // Linear RGB in [0,1].
+    float EmissiveStrength = 1.0f; // Nonnegative multiplier, including HDR values.
+    std::optional<std::size_t> EmissiveTexture; // sRGB color, TEXCOORD_0.
+    float OcclusionStrength = 1.0f; // Ambient attenuation in [0,1].
+    std::optional<std::size_t> OcclusionTexture; // Linear R, TEXCOORD_0.
 };
 
 struct MorphTarget {

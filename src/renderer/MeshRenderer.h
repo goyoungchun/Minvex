@@ -57,6 +57,9 @@ struct MeshLighting {
     bool Pbr=false;
     Vec3 Eye{},ViewDirection{0,0,1};
     sg_view MetallicRoughnessTexture{};sg_sampler MetallicRoughnessSampler{};
+    sg_view EmissiveTexture{},OcclusionTexture{};
+    sg_sampler EmissiveSampler{},OcclusionSampler{};
+    bool PackedOcclusion=false;
     std::span<const float> MorphWeights;
     ObjectId Object=NoObject;JointId Node=NoJoint;
     sg_buffer Instances{};int InstanceCount=0;unsigned Lod=0;bool Mirrored=false;
@@ -73,7 +76,7 @@ public:
     MeshRenderer(const MeshRenderer&) = delete;
     MeshRenderer& operator=(const MeshRenderer&) = delete;
 
-    void Initialize(const MeshData& mesh, bool doubleSided = false, bool skinned = false, int samples = 1, sg_pixel_format colorFormat=SG_PIXELFORMAT_NONE, bool shadow=false,std::span<const MeshLod> lods={},std::span<const MorphTarget> morphs={},const MeshPrimitive* source=nullptr,bool extendedLighting=false,std::shared_ptr<MeshResourceCache> cache={});
+    void Initialize(const MeshData& mesh, bool doubleSided = false, bool skinned = false, int samples = 1, sg_pixel_format colorFormat=SG_PIXELFORMAT_NONE, bool shadow=false,std::span<const MeshLod> lods={},std::span<const MorphTarget> morphs={},const MeshPrimitive* source=nullptr,bool extendedLighting=false,bool pbr=false,std::shared_ptr<MeshResourceCache> cache={});
 #if defined(__EMSCRIPTEN__)
     void PruneWebMorph(std::span<const ObjectId> live);
     std::uint64_t WebMorphBytes() const noexcept;
@@ -98,11 +101,12 @@ private:
     std::vector<std::shared_ptr<sg_shader>> shaderRefs_;
     std::vector<std::shared_ptr<sg_pipeline>> pipelineRefs_;
     sg_shader UseShader(const sg_shader_desc* desc, const char* name);
+    const sg_shader_desc* ColorShader(bool instanced) const;
     sg_pipeline UsePipeline(const sg_pipeline_desc& desc, const char* name);
     sg_buffer vertices_{};
     sg_buffer indices_{};
     std::vector<std::uint32_t> vertexRemap_;
-    bool extendedLighting_=false;
+    bool extendedLighting_=false,pbr_=false;
     sg_shader shader_{};
     sg_pipeline pipelines_[2]{};
     sg_pipeline doubleSidedPipelines_[2]{},doubleSidedShadowPipelines_[2]{};

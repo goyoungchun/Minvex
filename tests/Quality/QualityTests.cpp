@@ -91,6 +91,38 @@ void CullingAndPacing() {
     Check(!lv::IntersectsFrustum(b,lv::Mat4::Translation({0,0,100}),vp),"behind-camera rejection");
     Check(lv::IntersectsFrustum(b,lv::Mat4::Scale({-2,1,1}),vp),"mirrored AABB retained");
     Rejects([&]{(void)lv::IntersectsFrustum({{1,0,0},{0,0,0}},lv::Mat4::Identity(),vp);},"invalid bounds rejected");
+    const auto identity = lv::Mat4::Identity();
+    Check(lv::IntersectsFrustum({{-2,-.1f,.5f},{-1,.1f,.5f}},identity,identity),"box touching a side plane stays visible");
+    Check(lv::IntersectsFrustum({{0,0,0},{0,0,0}},identity,identity),"point on near plane stays visible");
+    Check(lv::IntersectsFrustum({{0,0,1},{0,0,1}},identity,identity),"point on far plane stays visible");
+    Check(!lv::IntersectsFrustum({{0,0,1.001f},{0,0,2}},identity,identity),"far-plane rejection in zero-to-one clip space");
+    auto invalid = lv::Mat4::Translation({10,0,-10});
+    invalid.Elements[6] = std::numeric_limits<float>::infinity();
+    Rejects([&] { (void)lv::IntersectsFrustum(b,invalid,identity); },"nonfinite matrix is rejected even when another plane can reject the box");
+    const auto reference = [&](const lv::Mat4& world, const lv::Mat4& projection) {
+        const auto m = (projection * world).Elements;
+        unsigned outside = 63;
+        for (unsigned corner = 0; corner < 8; ++corner) {
+            const double p[]{corner&1 ? b.Max.X : b.Min.X, corner&2 ? b.Max.Y : b.Min.Y, corner&4 ? b.Max.Z : b.Min.Z, 1};
+            double c[4]{};
+            for (int row = 0; row < 4; ++row) {
+                for (int col = 0; col < 4; ++col) { c[row] += m[col * 4 + row] * p[col]; }
+            }
+            outside &= (c[0]<-c[3]?1u:0u)|(c[0]>c[3]?2u:0u)|(c[1]<-c[3]?4u:0u)|(c[1]>c[3]?8u:0u)|(c[2]<0?16u:0u)|(c[2]>c[3]?32u:0u);
+        }
+        return outside == 0;
+    };
+    lv::Camera ortho;
+    ortho.Projection = lv::CameraProjection::Orthographic;
+    bool matches = true;
+    for (const auto& projection : {vp, ortho.ViewProjection(.7f)}) {
+        for (int i = 0; i < 2048; ++i) {
+            const auto world = lv::Mat4::Translation({float(i % 41 - 20)*.73f, float(i % 17 - 8)*.83f, float(i % 31 - 15)*1.37f}) *
+                lv::Mat4::Scale({-2,1,.5f}) * lv::Mat4::RotationY(i * .13f);
+            matches &= lv::IntersectsFrustum(b,world,projection) == reference(world,projection);
+        }
+    }
+    Check(matches,"plane support points match the eight-corner reference for mirrored and sheared perspective and orthographic cases");
     lv::RenderScheduler scheduler;Check(scheduler.Due(1,30) && scheduler.NeedsRender(lv::OnDemandMode::Auto,10,false),"first static frame renders");scheduler.Submitted(1,10);
     Check(!scheduler.Due(1.01,30) && scheduler.Due(1+1.0/30,30),"target frame pacing uses elapsed time");
     const auto wait=scheduler.SecondsUntilDue(1.01,30);

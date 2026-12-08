@@ -101,6 +101,10 @@ void ImportsAndPicking() {
         Check(!viewer.PickSurface(screen.X,screen.Y,id).Value(),"hidden ancestor excludes the surface");
         scene.SetVisible(parent,true);
         auto ray = viewer.ScreenRay(screen.X,screen.Y).Value();
+        Check(!scene.PickSurface(ray,parent),"filtered pick only tests that object's geometry, even when its descendants hit");
+        const auto removed = scene.CreateObject("Removed");
+        scene.RemoveObject(removed);
+        Check(!scene.PickSurface(ray,removed),"filtered pick with a removed object ID misses");
         ray.MaxDistance = 30;
         Check(!scene.PickSurface(ray,id),"surface intersection respects the ray range");
     }

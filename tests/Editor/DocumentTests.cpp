@@ -82,7 +82,7 @@ void InvalidArchives() {
     auto legacyBrand = valid; legacyBrand["format"] = "MinuvexScene"; Write(file, legacyBrand.dump());
     Check(bool(lv::LoadScene(file, registry)), "pre-rename Scene format remains readable");
     const auto rejects = [&](Json j,const char* label) { Write(file,j.dump()); auto result = lv::LoadScene(file,registry); Check(!result && result.Error().Code == lv::ErrorCode::InvalidData,label); };
-    auto j = valid; j["version"] = 18; rejects(j,"future scene versions rejected");
+    auto j = valid; j["version"] = 65535; rejects(j,"future scene versions rejected");
     j = valid; j["objects"][0]["userKey"] = "tank"; rejects(j,"user keys are rejected in a legacy archive");
     j["version"] = 17; j["objects"][1]["userKey"] = "tank"; rejects(j,"duplicate user keys are rejected on load");
     j = valid; j["version"] = 17; j["objects"][0]["metadata"] = {{"valve", 1}}; rejects(j,"metadata archive values must be strings");
@@ -278,6 +278,23 @@ void MaterialOverrides() {
     corrupt=saved;corrupt["objects"][0]["materials"].push_back(corrupt["objects"][0]["materials"][0]);Write(path,corrupt.dump());Check(!loaded.Open(path),"duplicate material override rejected");
     auto legacy=saved;legacy["version"]=6;for (auto& object:legacy["objects"]) {object.erase("materials");}Write(path,legacy.dump());Check(bool(loaded.Open(path)) && loaded.GetScene().GetObject(loaded.GetScene().ObjectIds()[0]).MaterialOverrides.empty(),"Scene v6 remains readable without material overrides");
     Check(bool(doc.ReimportModel(asset)) && doc.GetScene().GetMaterial(a,0).RoughnessFactor == .2f,"compatible reimport retains material overrides");
+    material.EmissiveFactor={.25f,.5f,1};material.EmissiveStrength=4;material.EmissiveTexture=0;
+    material.OcclusionTexture=0;material.OcclusionStrength=.65f;
+    Check(bool(doc.SetMaterial(a,0,material)),"editor accepts emissive and occlusion overrides");
+    lv::Scene both;
+    const auto combined=both.AddModel(doc.GetScene().GetObject(a).Model);
+    both.SetMaterial(combined,0,doc.GetScene().GetMaterial(a,0));
+    both.SetParticleCollisionGroups(combined,7);
+    Check(bool(lv::SaveScene(both,path)),"new PBR fields and particle groups can be saved together");
+    auto maps=Json::parse(Read(path));
+    Check(maps["version"]==19 && bool(loaded.Open(path)),"Scene v19 reads PBR material maps");
+    const auto loadedObject=loaded.GetScene().ObjectIds()[0];
+    const auto& restored=loaded.GetScene().GetMaterial(loadedObject,0);
+    Check(restored.EmissiveFactor.Y==.5f && restored.EmissiveStrength==4 && restored.EmissiveTexture==0 &&
+          restored.OcclusionTexture==0 && restored.OcclusionStrength==.65f &&
+          loaded.GetScene().GetObject(loadedObject).ParticleCollisionGroups==7,"PBR material data survives a Scene round trip");
+    maps["version"]=18;Write(path,maps.dump());
+    Check(!loaded.Open(path),"legacy Scene versions reject the PBR map override block");
     Check(bool(doc.ResetMaterial(a,0)) && doc.GetScene().GetObject(a).MaterialOverrides.empty(),"ResetMaterial restores shared source material");
 }
 void ModelAssignment() {
@@ -479,10 +496,40 @@ void AdvancedParticleDocument() {
     Write(path, invalid.dump());
     Check(!loaded.Open(path), "advanced modules cannot be loaded under the legacy version tag");
 }
+void CinematicDocument() {
+    TemporaryDirectory temp;
+    const auto path = temp.File("Cinematic.mvxscene.json");
+    lv::EditorDocument document;
+    auto camera = document.GetScene().MainCamera;
+    camera.Cinematic.FocusMode = lv::DepthOfFieldMode::Auto;
+    camera.Cinematic.FocusDistance = 2.5f;
+    camera.Cinematic.Aperture = 1.4f;
+    camera.Cinematic.LetterboxAspect = 2.39f;
+    camera.Cinematic.Vignette = .2f;
+    camera.Cinematic.LensFlare = .3f;
+    camera.Effects.FadeOut(0);
+    document.SetCamera(camera).Value();
+    document.Save(path).Value();
+    auto saved = Json::parse(Read(path));
+    lv::EditorDocument reopened;
+    reopened.Open(path).Value();
+    Check(saved.at("version") == 20 && reopened.GetScene().MainCamera.Cinematic == camera.Cinematic &&
+          reopened.GetScene().MainCamera.Effects.FadeOpacity() == 0, "Scene v20 restores lens settings with zero initial fade opacity");
+    saved["camera"]["cinematic"]["aperture"] = 0;
+    Write(path, saved.dump());
+    Check(!reopened.Open(path) && reopened.GetScene().MainCamera.Cinematic == camera.Cinematic,
+          "a malformed lens leaves the current document intact");
+    saved["camera"].erase("cinematic");
+    saved["version"] = 19;
+    Write(path, saved.dump());
+    reopened.Open(path).Value();
+    Check(reopened.GetScene().MainCamera.Cinematic == lv::CinematicCameraSettings{}, "older scenes use the default optics");
+}
+
 int main() {
     try {
         RoundTrip(); InvalidArchives(); QuickOpenAndPreferences(); CompatibilityDocument();
-        HistoryAndOrthographic(); MaterialOverrides(); ModelAssignment(); MorphDocument(); ParticleDocument(); AdvancedParticleDocument();
+        HistoryAndOrthographic(); MaterialOverrides(); ModelAssignment(); MorphDocument(); ParticleDocument(); AdvancedParticleDocument(); CinematicDocument();
 #if MINVEX_TEST_EDITOR_BOX_PREVIEW
         PhysicsPreview();
 #endif

@@ -436,7 +436,7 @@ void EditorUI::Inspector() {
             EquipmentControls(id);
             if (ImGui::Button("Delete subtree...")) { deleteObject_=id; }
             if (object.Model && object.Model == Document.GetScene().GetObject(id).Model && ImGui::CollapsingHeader("Materials")) {
-                ImGui::TextUnformatted("PBR uses Advanced lighting + PBR quality. Direct lights; no IBL.");
+                ImGui::TextUnformatted("PBR uses Advanced lighting and the PBR quality setting.");
                 for (std::size_t index=0;index<object.Model->Materials.size();++index) {ImGui::PushID(static_cast<int>(index));auto material=Document.GetScene().GetMaterial(id,index);
                     const auto label=material.Name.empty() ? "Material "+std::to_string(index):material.Name;
                     if (ImGui::TreeNode("Material","%zu: %s",index,label.c_str())) {
@@ -454,6 +454,19 @@ void EditorUI::Inspector() {
                         materialChanged=ImGui::SliderFloat("Normal scale",&material.NormalScale,-16,16) || materialChanged;materialChanged=ImGui::Checkbox("Double sided",&material.DoubleSided) || materialChanged;
                         const auto texture=[&](const char* name,std::optional<std::size_t>& slot) {const auto preview=slot ? std::to_string(*slot):"<none>";bool edit=false;if (ImGui::BeginCombo(name,preview.c_str())) {if (ImGui::Selectable("<none>",!slot)) {slot.reset();edit=true;}for (std::size_t i=0;i<object.Model->Textures.size();++i) {const auto image=object.Model->Textures[i].ImageIndex;if (image>=object.Model->Images.size() || object.Model->Images[image].Rgba.empty()) {continue;}const auto text=std::to_string(i);if (ImGui::Selectable(text.c_str(),slot == i)) {slot=i;edit=true;}}ImGui::EndCombo();}return edit;};
                         materialChanged=texture("Base texture",material.BaseColorTexture) || materialChanged;materialChanged=texture("Metallic/Roughness texture",material.MetallicRoughnessTexture) || materialChanged;materialChanged=texture("Normal texture",material.NormalTexture) || materialChanged;
+                        if (shading == static_cast<int>(ShadingModel::Pbr)) {
+                            float emissive[]{material.EmissiveFactor.X,material.EmissiveFactor.Y,material.EmissiveFactor.Z};
+                            if (ImGui::ColorEdit3("Emissive color",emissive,ImGuiColorEditFlags_Float)) {
+                                material.EmissiveFactor={emissive[0],emissive[1],emissive[2]};
+                                materialChanged=true;
+                            }
+                            if (ImGui::DragFloat("Emissive strength",&material.EmissiveStrength,.05f,0,FLT_MAX,"%.3f",ImGuiSliderFlags_AlwaysClamp)) {materialChanged=true;}
+                            materialChanged=texture("Emissive texture",material.EmissiveTexture) || materialChanged;
+                            materialChanged=texture("Ambient occlusion texture",material.OcclusionTexture) || materialChanged;
+                            if (material.OcclusionTexture) {
+                                materialChanged=ImGui::SliderFloat("Occlusion strength",&material.OcclusionStrength,0,1,"%.3f",ImGuiSliderFlags_AlwaysClamp) || materialChanged;
+                            }
+                        }
                         if (materialChanged) {Report(Document.SetMaterial(id,index,material));}if (ImGui::Button("Reset material")) {Report(Document.ResetMaterial(id,index));}ImGui::TreePop();
                     }ImGui::PopID();
                 }
@@ -475,6 +488,44 @@ void EditorUI::Inspector() {
             float fov = camera.VerticalFovRadians*180/std::numbers::pi_v<float>;
             if (ImGui::DragFloat("FOV (deg)",&fov,0.2f,1,175)) { camera.VerticalFovRadians = fov*std::numbers::pi_v<float>/180; changed = true; }
             changed = ImGui::DragFloat("Near",&camera.NearPlane,0.01f) || changed; changed = ImGui::DragFloat("Far",&camera.FarPlane,1) || changed;
+            if (ImGui::TreeNode("Cinematic")) {
+                auto& lens = camera.Cinematic;
+                auto slider = [&](const char* label, float& value, float low, float high, const char* format = "%.2f",
+                                  ImGuiSliderFlags flags = ImGuiSliderFlags_None) {
+                    changed = ImGui::SliderFloat(label, &value, low, high, format, flags | ImGuiSliderFlags_AlwaysClamp) || changed;
+                };
+                int focus = static_cast<int>(lens.FocusMode);
+                if (ImGui::Combo("Depth of field", &focus, "Off\0Manual\0Auto\0")) {
+                    lens.FocusMode = static_cast<DepthOfFieldMode>(focus);
+                    changed = true;
+                }
+                if (lens.FocusMode != DepthOfFieldMode::Off) {
+                    slider(lens.FocusMode == DepthOfFieldMode::Auto ? "Fallback distance (m)" : "Focus distance (m)",
+                           lens.FocusDistance, .001f, 1e6f, "%.3f", ImGuiSliderFlags_Logarithmic);
+                    slider("Max blur at 720p (px)", lens.MaxBlurPixels, 0, 16);
+                    if (camera.Projection == CameraProjection::Orthographic) {
+                        ImGui::TextUnformatted("Depth blur requires a perspective camera.");
+                    }
+                }
+                slider("Aperture (f-stop)", lens.Aperture, .7f, 64, "%.2f", ImGuiSliderFlags_Logarithmic);
+                if (lens.FocusMode == DepthOfFieldMode::Manual) {
+                    changed = ImGui::Checkbox("Apply manual exposure", &lens.ApplyManualExposure) || changed;
+                    slider("Shutter (s)", lens.ShutterSeconds, 1.f/32000, 60, "%.5f", ImGuiSliderFlags_Logarithmic);
+                    slider("ISO", lens.ISO, 1, 204800, "%.0f", ImGuiSliderFlags_Logarithmic);
+                    if (lens.ApplyManualExposure) { slider("Exposure compensation (EV)", lens.ExposureCompensation, -10, 10); }
+                    ImGui::Text("EV100 %.2f", lens.EV100());
+                }
+                slider("Vignette", lens.Vignette, 0, 1);
+                bool letterbox = lens.LetterboxAspect > 0;
+                if (ImGui::Checkbox("Letterbox", &letterbox)) {
+                    lens.LetterboxAspect = letterbox ? 2.39f : 0;
+                    changed = true;
+                }
+                if (letterbox) { slider("Letterbox aspect", lens.LetterboxAspect, 1, 4); }
+                slider("Lens flare", lens.LensFlare, 0, 1);
+                if (lens.LensFlare > 0) { slider("Flare threshold", lens.FlareThreshold, 0, 64); }
+                ImGui::TreePop();
+            }
             if (changed) { Report(Document.SetCamera(camera)); }
             if (ImGui::Button("Focus selected")) { FrameScene(); }
         }
@@ -644,7 +695,12 @@ void EditorUI::QualitySettings() {
             if (ImGui::Combo("MSAA",&samples,"Off\0x2\0x4\0x8\0")) {o.MsaaSamples=1<<samples;}
             int texture=static_cast<int>(s.Textures);if (ImGui::Combo("Textures",&texture,"Low (512)\0Medium (2048)\0High (8192)\0")) {o.Textures=static_cast<TextureQuality>(texture);}
             if (ImGui::SliderInt("Anisotropy",&s.Anisotropy,1,16)) {o.Anisotropy=s.Anisotropy;}
-            int lighting=static_cast<int>(s.Lighting);if (ImGui::Combo("Lighting",&lighting,"Unlit\0Basic\0Advanced (normal maps + local lights)\0")) {o.Lighting=static_cast<LightingMode>(lighting);}
+            int lighting=static_cast<int>(s.Lighting);
+            if (ImGui::Combo("Lighting",&lighting,"Unlit\0Basic\0Advanced (normal maps + local lights)\0")) {
+                s.Lighting=static_cast<LightingMode>(lighting);
+                o.Lighting=s.Lighting;
+                if (s.Pbr && s.Lighting != LightingMode::Advanced) { s.Pbr=false;o.Pbr=false; }
+            }
             if (ImGui::Checkbox("Frustum culling",&s.FrustumCulling)) {o.FrustumCulling=s.FrustumCulling;}
             int demand=static_cast<int>(s.OnDemand);if (ImGui::Combo("On demand",&demand,"Off\0On\0Auto\0")) {o.OnDemand=static_cast<OnDemandMode>(demand);}
             int shadow=static_cast<int>(s.Shadow);if (ImGui::Combo("Sun shadow",&shadow,"Off\0Basic\0PCF (3x3)\0PCSS (contact softening)\0")) {o.Shadow=static_cast<ShadowMode>(shadow);}
@@ -663,7 +719,10 @@ void EditorUI::QualitySettings() {
             if (ImGui::Checkbox("Automatic rigid LOD",&s.Lod)) {o.Lod=s.Lod;}
             if (ImGui::SliderFloat("LOD bias",&s.LodBias,-4,4,"%.2f")) {o.LodBias=s.LodBias;}
             if (ImGui::Checkbox("Static GPU instancing",&s.Instancing)) {o.Instancing=s.Instancing;}
-            if (ImGui::Checkbox("PBR materials (Advanced)",&s.Pbr)) {o.Pbr=s.Pbr;}
+            if (ImGui::Checkbox("PBR materials",&s.Pbr)) {
+                o.Pbr=s.Pbr;
+                if (s.Pbr && s.Lighting != LightingMode::Advanced) { o.Lighting=LightingMode::Advanced; }
+            }
             int compression=static_cast<int>(s.Compression);if (ImGui::Combo("Texture compression",&compression,"None\0Auto\0BC3\0")) {o.Compression=static_cast<TextureCompression>(compression);}
             ImGui::TextWrapped("PCSS softens the directional Sun shadow with receiver distance. Low disables shadows by default.");
         } else {ImGui::TextWrapped("%s",expanded.Error().Message.c_str());}
@@ -780,6 +839,23 @@ void EditorUI::ViewportPanel() {
             if (surfacePick_) { surfacePanel_ = true; terrainTool_ = 0; ImGui::SetWindowFocus("Surface Measure"); }
         }
         ImGui::SameLine(); ImGui::Checkbox("Grid / Axis",&grid_);
+        ImGui::SameLine();
+        ImGui::BeginDisabled(Document.IsEditing());
+        if (ImGui::Button("Camera View")) { ImGui::OpenPopup("camera-views"); }
+        ImGui::EndDisabled();
+        if (ImGui::BeginPopup("camera-views")) {
+            constexpr std::pair<const char*, CameraView> views[] = {
+                {"Perspective", CameraView::Perspective}, {"Front", CameraView::Front}, {"Back", CameraView::Back},
+                {"Left", CameraView::Left}, {"Right", CameraView::Right}, {"Top", CameraView::Top}, {"Bottom", CameraView::Bottom}
+            };
+            for (const auto& [label, view] : views) {
+                if (ImGui::MenuItem(label)) {
+                    try { Report(Document.SetCamera(MakeCameraView(Document.GetScene().MainCamera, view))); }
+                    catch (const std::exception& e) { ShowError({ErrorCode::InvalidArgument,e.what(),"Check the viewport camera settings.",{}}); }
+                }
+            }
+            ImGui::EndPopup();
+        }
         ImGui::SameLine(); ImGui::TextDisabled("Controls");
         ImGui::SetItemTooltip("Left: Select / Gizmo\nRight: Orbit\nMiddle: Pan\nWheel: Zoom\nEsc: Cancel");
         const auto available = ImGui::GetContentRegionAvail(); const auto& io = ImGui::GetIO();

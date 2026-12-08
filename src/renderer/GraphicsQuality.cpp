@@ -54,14 +54,38 @@ QualityCapabilities QueryQualityCapabilities() {
 #endif
     return caps;
 }
-std::uint64_t SceneGeometrySignature(std::span<const RenderItem> items) {
+std::uint64_t SceneGeometrySignature(std::span<const RenderItem> items,std::uint64_t* pbrMaps) {
     std::uint64_t hash=14695981039346656037ull;
-    const auto integer=[&](std::uint64_t value){for (int i=0;i<8;++i) {hash^=(value>>(i*8))&255;hash*=1099511628211ull;}};
+    const auto hashInteger=[](std::uint64_t& dst,std::uint64_t value){for (int i=0;i<8;++i) {dst^=(value>>(i*8))&255;dst*=1099511628211ull;}};
+    const auto integer=[&](std::uint64_t value){hashInteger(hash,value);};
     const auto scalar=[&](float value){integer(std::bit_cast<std::uint32_t>(value));};
     const auto vector=[&](Vec3 value){scalar(value.X);scalar(value.Y);scalar(value.Z);};
     for (const auto& item:items) {
         integer(item.Object);integer(reinterpret_cast<std::uintptr_t>(item.Model.get()));
-        if (item.MaterialOverrides) {integer(item.MaterialOverrides->size());for (std::size_t index=0;index<item.Model->Materials.size();++index) {const auto found=item.MaterialOverrides->find(index);if (found == item.MaterialOverrides->end()) {continue;}integer(index);const auto& m=found->second;for (auto value:m.BaseColor) {scalar(value);}scalar(m.AlphaCutoff);scalar(m.NormalScale);scalar(m.MetallicFactor);scalar(m.RoughnessFactor);integer(static_cast<unsigned>(m.Shading));integer(m.Unlit);integer(m.DoubleSided);integer(m.AlphaBlend);for (auto texture:{m.BaseColorTexture,m.NormalTexture,m.MetallicRoughnessTexture}) {integer(texture.has_value());integer(texture.value_or(0));}}}
+        if (item.MaterialOverrides) {
+            integer(item.MaterialOverrides->size());
+            for (std::size_t index=0;index<item.Model->Materials.size();++index) {
+                const auto found=item.MaterialOverrides->find(index);
+                if (found == item.MaterialOverrides->end()) {continue;}
+                integer(index);
+                const auto& m=found->second;
+                for (auto value:m.BaseColor) {scalar(value);}
+                scalar(m.AlphaCutoff);scalar(m.NormalScale);scalar(m.MetallicFactor);scalar(m.RoughnessFactor);
+                integer(static_cast<unsigned>(m.Shading));integer(m.Unlit);integer(m.DoubleSided);integer(m.AlphaBlend);
+                for (auto texture:{m.BaseColorTexture,m.NormalTexture,m.MetallicRoughnessTexture}) {
+                    integer(texture.has_value());integer(texture.value_or(0));
+                }
+                // Surface-only maps change the cached color, independently of the caster geometry.
+                if (pbrMaps && m.Shading == ShadingModel::Pbr && !m.Unlit) {
+                    for (auto value:{m.EmissiveFactor.X,m.EmissiveFactor.Y,m.EmissiveFactor.Z,m.EmissiveStrength,m.OcclusionStrength}) {
+                        hashInteger(*pbrMaps,std::bit_cast<std::uint32_t>(value));
+                    }
+                    for (auto texture:{m.EmissiveTexture,m.OcclusionTexture}) {
+                        hashInteger(*pbrMaps,texture.has_value());hashInteger(*pbrMaps,texture.value_or(0));
+                    }
+                }
+            }
+        }
         for (auto value:item.WorldTransform.Elements) {scalar(value);}
         if (item.Pose) { for (const auto& matrix : item.Pose->Global) { for (auto value : matrix.Elements) { scalar(value); } } }
         if (item.Animation) {
@@ -76,7 +100,7 @@ std::uint64_t SceneGeometrySignature(std::span<const RenderItem> items) {
         }
     } return hash;
 }
-std::uint64_t SceneRenderSignature(const Scene& scene, std::uint64_t geometry) {
+std::uint64_t SceneRenderSignature(const Scene& scene, const Camera& c, std::uint64_t geometry) {
     std::uint64_t hash=geometry;
     const auto integer=[&](std::uint64_t value){for(int i=0;i<8;++i){hash^=(value>>(i*8))&255;hash*=1099511628211ull;}};
     const auto scalar=[&](float value){integer(std::bit_cast<std::uint32_t>(value));};
@@ -87,8 +111,16 @@ std::uint64_t SceneRenderSignature(const Scene& scene, std::uint64_t geometry) {
     integer(reinterpret_cast<std::uintptr_t>(panorama.Image.get()));
     scalar(panorama.RotationRadians);
     scalar(panorama.Intensity);
-    const auto& c=scene.MainCamera;vector(c.Position);vector(c.Target);vector(c.Up);scalar(c.VerticalFovRadians);scalar(c.NearPlane);scalar(c.FarPlane);
+    vector(c.Position);vector(c.Target);vector(c.Up);scalar(c.VerticalFovRadians);scalar(c.NearPlane);scalar(c.FarPlane);
     integer(static_cast<unsigned>(c.Projection));scalar(c.OrthographicHeight);
+    const auto& cinematic = c.Cinematic;
+    integer(static_cast<unsigned>(cinematic.FocusMode));
+    integer(cinematic.ApplyManualExposure);
+    for (float value : {cinematic.FocusDistance, cinematic.Aperture, cinematic.ShutterSeconds, cinematic.ISO,
+                        cinematic.ExposureCompensation, cinematic.MaxBlurPixels, cinematic.Vignette,
+                        cinematic.LetterboxAspect, cinematic.LensFlare, cinematic.FlareThreshold, c.Effects.FadeOpacity()}) {
+        scalar(value);
+    }
     const auto& l=scene.Sun;vector(l.Direction);vector(l.Color);scalar(l.Intensity);scalar(l.Ambient);
     integer(scene.PointLights.size());for (const auto& light:scene.PointLights) {vector(light.Position);vector(light.Color);scalar(light.Intensity);scalar(light.Range);}
     integer(scene.SpotLights.size());for (const auto& light:scene.SpotLights) {vector(light.Position);vector(light.Direction);vector(light.Color);scalar(light.Intensity);scalar(light.Range);scalar(light.InnerConeRadians);scalar(light.OuterConeRadians);}

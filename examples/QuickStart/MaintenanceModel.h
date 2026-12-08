@@ -53,6 +53,8 @@ inline lv::ModelHandle MakePartModel(const lv::ModelAsset& source, std::size_t m
             copyTexture(value.BaseColorTexture);
             copyTexture(value.NormalTexture);
             copyTexture(value.MetallicRoughnessTexture);
+            copyTexture(value.EmissiveTexture);
+            copyTexture(value.OcclusionTexture);
             model->Materials.push_back(std::move(value));
         }
         primitive.MaterialIndex = material->second;

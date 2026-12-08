@@ -21,6 +21,8 @@ constexpr std::uint64_t SceneVersion = 13, TerrainSceneVersion = 14, ParticleSce
 constexpr std::uint64_t AdvancedParticleSceneVersion = 16;
 constexpr std::uint64_t ExtendedSceneVersion = 17;
 constexpr std::uint64_t CollisionGroupsSceneVersion = 18;
+constexpr std::uint64_t PbrMaterialSceneVersion = 19;
+constexpr std::uint64_t CinematicCameraSceneVersion = 20;
 void Require(bool valid, const char* message) { if (!valid) { throw std::invalid_argument(message); } }
 std::string Utf8(const std::filesystem::path& path) {
     const auto text = path.generic_u8string(); return {text.begin(),text.end()};
@@ -44,6 +46,36 @@ float Float(const Json& value) {
     const auto number = Number(value);
     Require(std::isfinite(number) && std::abs(number) <= std::numeric_limits<float>::max(),"Scene number is nonfinite or too large.");
     return static_cast<float>(number);
+}
+Json WriteCinematicCamera(const CinematicCameraSettings& camera) {
+    const char* focus = "off";
+    if (camera.FocusMode == DepthOfFieldMode::Manual) { focus = "manual"; }
+    if (camera.FocusMode == DepthOfFieldMode::Auto) { focus = "auto"; }
+    return {{"focusMode",focus},{"focusDistance",camera.FocusDistance},{"aperture",camera.Aperture},
+            {"shutterSeconds",camera.ShutterSeconds},{"iso",camera.ISO},{"applyManualExposure",camera.ApplyManualExposure},
+            {"exposureCompensation",camera.ExposureCompensation},{"maxBlurPixels",camera.MaxBlurPixels},
+            {"vignette",camera.Vignette},{"letterboxAspect",camera.LetterboxAspect},
+            {"lensFlare",camera.LensFlare},{"flareThreshold",camera.FlareThreshold}};
+}
+CinematicCameraSettings ReadCinematicCamera(const Json& entry) {
+    CinematicCameraSettings camera;
+    const auto focus = String(entry.at("focusMode"));
+    Require(focus == "off" || focus == "manual" || focus == "auto", "Unknown cinematic focus mode.");
+    if (focus == "manual") { camera.FocusMode = DepthOfFieldMode::Manual; }
+    if (focus == "auto") { camera.FocusMode = DepthOfFieldMode::Auto; }
+    camera.FocusDistance = Float(entry.at("focusDistance"));
+    camera.Aperture = Float(entry.at("aperture"));
+    camera.ShutterSeconds = Float(entry.at("shutterSeconds"));
+    camera.ISO = Float(entry.at("iso"));
+    camera.ApplyManualExposure = entry.at("applyManualExposure").get<bool>();
+    camera.ExposureCompensation = Float(entry.at("exposureCompensation"));
+    camera.MaxBlurPixels = Float(entry.at("maxBlurPixels"));
+    camera.Vignette = Float(entry.at("vignette"));
+    camera.LetterboxAspect = Float(entry.at("letterboxAspect"));
+    camera.LensFlare = Float(entry.at("lensFlare"));
+    camera.FlareThreshold = Float(entry.at("flareThreshold"));
+    camera.Validate();
+    return camera;
 }
 Json Terrain(const TerrainGrid& grid) {
     const auto& layout = grid.Layout();
@@ -141,6 +173,13 @@ Json Materials(const SceneObject& object) {
     for (std::size_t index=0;index<object.Model->Materials.size();++index) {const auto found=object.MaterialOverrides.find(index);if (found == object.MaterialOverrides.end()) {continue;}const auto& m=found->second;ValidateMaterial(m,*object.Model);
         Json entry{{"index",index},{"sourceName",String(object.Model->Materials[index].Name)},{"name",String(m.Name)},{"baseColor",m.BaseColor},{"doubleSided",m.DoubleSided},{"unlit",m.Unlit},{"alphaCutoff",m.AlphaCutoff},{"normalScale",m.NormalScale},{"shading",static_cast<unsigned>(m.Shading)},{"metallic",m.MetallicFactor},{"roughness",m.RoughnessFactor},{"baseTexture",nullptr},{"normalTexture",nullptr},{"metallicRoughnessTexture",nullptr}};
         if (m.AlphaBlend) { entry["alphaBlend"] = true; }
+        if (m.EmissiveFactor.X != 0 || m.EmissiveFactor.Y != 0 || m.EmissiveFactor.Z != 0 ||
+            m.EmissiveStrength != 1 || m.EmissiveTexture || m.OcclusionStrength != 1 || m.OcclusionTexture) {
+            entry["pbrMaps"] = {{"emissiveFactor",{m.EmissiveFactor.X,m.EmissiveFactor.Y,m.EmissiveFactor.Z}},{"emissiveStrength",m.EmissiveStrength},
+                {"emissiveTexture",nullptr},{"occlusionStrength",m.OcclusionStrength},{"occlusionTexture",nullptr}};
+            if (m.EmissiveTexture) { entry["pbrMaps"]["emissiveTexture"] = *m.EmissiveTexture; }
+            if (m.OcclusionTexture) { entry["pbrMaps"]["occlusionTexture"] = *m.OcclusionTexture; }
+        }
         if (m.BaseColorTexture) {entry["baseTexture"]=*m.BaseColorTexture;}if (m.NormalTexture) {entry["normalTexture"]=*m.NormalTexture;}if (m.MetallicRoughnessTexture) {entry["metallicRoughnessTexture"]=*m.MetallicRoughnessTexture;}result.push_back(std::move(entry));
     }Require(result.size() == object.MaterialOverrides.size(),"Invalid overridden material index.");return result;
 }
@@ -152,7 +191,21 @@ void Materials(const Json& entries,Scene& scene,ObjectId id,std::uint64_t versio
         m.DoubleSided=entry.at("doubleSided").get<bool>();m.Unlit=entry.at("unlit").get<bool>();m.AlphaCutoff=Float(entry.at("alphaCutoff"));m.NormalScale=Float(entry.at("normalScale"));m.Shading=static_cast<ShadingModel>(UInt(entry.at("shading"),2));m.MetallicFactor=Float(entry.at("metallic"));m.RoughnessFactor=Float(entry.at("roughness"));
         Require(version >= ExtendedSceneVersion || !entry.contains("alphaBlend"), "Alpha blend overrides require Scene v17.");
         m.AlphaBlend = entry.value("alphaBlend", false);
-        const auto texture=[&](const char* key)->std::optional<std::size_t> {const auto& value=entry.at(key);return value.is_null() ? std::nullopt:std::optional<std::size_t>(static_cast<std::size_t>(UInt(value)));};m.BaseColorTexture=texture("baseTexture");m.NormalTexture=texture("normalTexture");m.MetallicRoughnessTexture=texture("metallicRoughnessTexture");scene.SetMaterial(id,index,m);
+        const auto texture=[](const Json& object, const char* key)->std::optional<std::size_t> {
+            const auto& value=object.at(key);
+            return value.is_null() ? std::nullopt:std::optional<std::size_t>(static_cast<std::size_t>(UInt(value)));
+        };
+        m.BaseColorTexture=texture(entry,"baseTexture");m.NormalTexture=texture(entry,"normalTexture");m.MetallicRoughnessTexture=texture(entry,"metallicRoughnessTexture");
+        Require(version >= PbrMaterialSceneVersion || !entry.contains("pbrMaps"), "PBR map overrides require Scene v19.");
+        m.EmissiveFactor={};m.EmissiveStrength=1;m.EmissiveTexture.reset();m.OcclusionStrength=1;m.OcclusionTexture.reset();
+        if (const auto maps = entry.find("pbrMaps"); maps != entry.end()) {
+            m.EmissiveFactor = Vector(maps->at("emissiveFactor"));
+            m.EmissiveStrength = Float(maps->at("emissiveStrength"));
+            m.EmissiveTexture = texture(*maps,"emissiveTexture");
+            m.OcclusionStrength = Float(maps->at("occlusionStrength"));
+            m.OcclusionTexture = texture(*maps,"occlusionTexture");
+        }
+        scene.SetMaterial(id,index,m);
     }
 }
 std::string Fingerprint(std::uint64_t value) {char text[17];std::snprintf(text,sizeof(text),"%016llx",static_cast<unsigned long long>(value));return text;}
@@ -578,9 +631,12 @@ Result<void> SaveScene(const Scene& scene, const std::filesystem::path& path, st
             if (!object.UserMetadata.empty()) { root["objects"].back()["metadata"] = object.UserMetadata; }
             const bool blends = std::ranges::any_of(object.MaterialOverrides, [](const auto& entry) { return entry.second.AlphaBlend; });
             if (!object.UserKey.empty() || !object.UserMetadata.empty() || blends) { version = std::max(version, ExtendedSceneVersion); }
+            if (std::ranges::any_of(root["objects"].back()["materials"], [](const Json& material) { return material.contains("pbrMaps"); })) {
+                version = std::max(version, PbrMaterialSceneVersion);
+            }
             if (object.ParticleCollisionGroups != DefaultParticleCollisionGroup) {
                 root["objects"].back()["particleCollisionGroups"] = object.ParticleCollisionGroups;
-                version = CollisionGroupsSceneVersion;
+                version = std::max(version, CollisionGroupsSceneVersion);
             }
             if (hasParticles) {
                 const auto binding = scene.GetParticleEffect(id);
@@ -589,7 +645,7 @@ Result<void> SaveScene(const Scene& scene, const std::filesystem::path& path, st
                     if (added) {
                         for (const auto& emitter : binding.Effect->Emitters()) {
                             if (HasAdvancedParticles(emitter)) { version = std::max(version, AdvancedParticleSceneVersion); }
-                            if (emitter.Collision.TargetGroups != AllParticleCollisionGroups) { version = CollisionGroupsSceneVersion; }
+                            if (emitter.Collision.TargetGroups != AllParticleCollisionGroups) { version = std::max(version, CollisionGroupsSceneVersion); }
                             if (emitter.Geometry.Mesh) {
                                 Require(!emitter.Geometry.Mesh->SourcePath.empty() || bool(emitter.Geometry.Mesh->Terrain),
                                         "A custom particle mesh requires a Scene asset source.");
@@ -612,11 +668,14 @@ Result<void> SaveScene(const Scene& scene, const std::filesystem::path& path, st
                 }
             }
         }
+        const auto& c = scene.MainCamera; const auto& l = scene.Sun;
+        const bool cinematic = c.Cinematic != CinematicCameraSettings{};
+        if (cinematic) { version = CinematicCameraSceneVersion; }
         root["version"] = version;
         if (version >= ParticleSceneVersion && !hasParticles) { root["particleEffects"] = Json::array(); }
-        const auto& c = scene.MainCamera; const auto& l = scene.Sun;
         root["camera"] = {{"position",Vector(c.Position)},{"target",Vector(c.Target)},{"up",Vector(c.Up)},
             {"fov",c.VerticalFovRadians},{"near",c.NearPlane},{"far",c.FarPlane},{"projection",c.Projection == CameraProjection::Orthographic ? "orthographic":"perspective"},{"orthographicHeight",c.OrthographicHeight}};
+        if (cinematic) { root["camera"]["cinematic"] = WriteCinematicCamera(c.Cinematic); }
         root["light"] = {{"direction",Vector(l.Direction)},{"color",Vector(l.Color)},{"intensity",l.Intensity},{"ambient",l.Ambient}};
         root["ambientLight"]={{"color",Vector(scene.Ambient.Color)},{"intensity",scene.Ambient.Intensity}};root["localShadowResolution"]=scene.LocalShadowResolution;
         root["pointLights"]=Json::array();for (const auto& light:scene.PointLights) {root["pointLights"].push_back({{"position",Vector(light.Position)},{"color",Vector(light.Color)},{"intensity",light.Intensity},{"range",light.Range},{"shadow",Shadow(light.Shadow)}});}
@@ -632,7 +691,7 @@ Result<void> SaveScene(const Scene& scene, const std::filesystem::path& path, st
 Result<SceneArchive> LoadScene(const std::filesystem::path& path, AssetRegistry& registry) {
     try {
         const auto root = ReadJson(path); const auto version = UInt(root.at("version"));
-        Require(detail::MatchesDocumentFormat(root.at("format"), "MinvexScene") && (version >= 1 && version <= CollisionGroupsSceneVersion),"Unsupported scene format/version.");
+        Require(detail::MatchesDocumentFormat(root.at("format"), "MinvexScene") && (version >= 1 && version <= CinematicCameraSceneVersion),"Unsupported scene format/version.");
         const auto& assets = root.at("assets"); const auto& objects = root.at("objects");
         Require(assets.is_array() && assets.size() <= MaxAssets,"Invalid scene asset list.");
         Require(objects.is_array() && objects.size() <= MaxObjects,"Invalid scene object list.");
@@ -691,6 +750,10 @@ Result<SceneArchive> LoadScene(const std::filesystem::path& path, AssetRegistry&
         const auto& c = root.at("camera");
         scene.MainCamera = {Vector(c.at("position")),Vector(c.at("target")),Vector(c.at("up")),Float(c.at("fov")),Float(c.at("near")),Float(c.at("far"))};
         if (version >= 5) {const auto projection=String(c.at("projection"));Require(projection == "perspective" || projection == "orthographic","Unknown camera projection.");scene.MainCamera.Projection=projection == "orthographic" ? CameraProjection::Orthographic:CameraProjection::Perspective;scene.MainCamera.OrthographicHeight=Float(c.at("orthographicHeight"));}
+        Require(c.contains("cinematic") == (version >= CinematicCameraSceneVersion), "Cinematic camera settings require Scene v20.");
+        if (version >= CinematicCameraSceneVersion) {
+            scene.MainCamera.Cinematic = ReadCinematicCamera(c.at("cinematic"));
+        }
         const auto& l = root.at("light");
         scene.Sun = {Vector(l.at("direction")),Vector(l.at("color")),Float(l.at("intensity")),Float(l.at("ambient"))};
         if (version >= 3) {
