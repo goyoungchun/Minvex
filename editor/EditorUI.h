@@ -52,6 +52,7 @@ public:
     void SetUiPreview(bool enabled) noexcept {uiPreview_=enabled;}
     bool QuitRequested() const noexcept { return quit_; }
     void SetDirectory(std::filesystem::path path) { directory_ = std::move(path); }
+    void SetGarmentSourceDirectory(std::filesystem::path directory) { garmentSourceDirectory_=std::move(directory); }
     void ShowError(const Error& error,ObjectId object=NoObject);
     void LoadQualityProfile(const std::filesystem::path& path);
     Result<void> ApplyQualityProfile(const QualityProfile& profile);
@@ -183,10 +184,13 @@ private:
     std::weak_ptr<const lv::ModelAsset> garmentDraftSource_;
     lv::GarmentSpec garmentDraft_;
     lv::GarmentSpec customGarmentDraft_;
+    std::filesystem::path garmentSourceDirectory_;
+    lv::AssetRegistry garmentSources_;
     bool showGarmentAlignment_ = false;
     std::uint32_t garmentPinDraft_ = 0;
     std::optional<GarmentSpec> garmentAlignmentSpec_;
     DebugDraw garmentAlignmentDraw_;
+    std::optional<Bounds> garmentAlignmentBounds_;
     std::string garmentAlignmentError_;
     std::optional<GarmentContactReport> garmentContacts_;
     void GarmentMenu(lv::ObjectId human);

@@ -1,6 +1,22 @@
 #include <minvex/Scene.h>
+#include "core/HeelStance.h"
 
 namespace lv {
+
+std::optional<float> Scene::HighHeelLift(const SceneObject& wearer) const {
+    if (!wearer.Model || wearer.Model->Skins.empty() || wearer.Model->Garment || wearer.LeaderPose ||
+        wearer.Animation.Clip() || wearer.Animation.Tree()) { return std::nullopt; }
+    for (const auto id:order_) {
+        const auto& child=GetObject(id);
+        if (!child.Visible || child.Parent!=wearer.Id || !child.Model || !child.Model->Garment) { continue; }
+        const auto& garment=*child.Model->Garment;
+        if (garment.Body==wearer.Model && garment.Spec.Style==GarmentStyle::HighHeel && garment.Spec.Source) {
+            return garment.HeelLiftMeters;
+        }
+    }
+    return std::nullopt;
+}
+
 void Scene::ValidateLeaderBinding(ObjectId id, const SkeletonBinding& binding) const {
     const auto& object = GetObject(id);
     const auto validate = [](const SkeletonBinding& follower, const SkeletonBinding& leader) {
@@ -59,6 +75,15 @@ std::shared_ptr<const EvaluatedPose> Scene::ResolvePose(ObjectId id, PoseCache& 
     (void)GetObject(id);
     const auto& requested = GetObject(id);
     if (const auto wearer = GarmentWearer(requested); wearer && !requested.Model->Skins.empty()) {
+        if (const auto world=HandbagWorld(id)) {
+            if (const auto it=cache.find(id);it!=cache.end()) { return it->second; }
+            auto pose=std::make_shared<EvaluatedPose>(*ResolvePose(wearer,cache));
+            const auto& skin=requested.Model->Skins.front();
+            const auto bone=requested.Model->Meshes.front().Primitives.front().Geometry.Vertices.front().Joints[0];
+            pose->Global[skin.Joints[bone]]=GetWorldTransform(id).InverseAffine()*(*world)*skin.InverseBindMatrices[bone].InverseAffine();
+            cache.emplace(id,pose);
+            return pose;
+        }
         return ResolvePose(wearer,cache);
     }
     std::vector<ObjectId> chain;
@@ -66,7 +91,12 @@ std::shared_ptr<const EvaluatedPose> Scene::ResolvePose(ObjectId id, PoseCache& 
     for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
         const auto& object = GetObject(*it);
         if (!object.Model || object.Animation.Model() != object.Model) { throw std::invalid_argument("Scene pose requires its original model-bound player."); }
-        if (!object.LeaderPose) { cache.emplace(*it, std::make_shared<EvaluatedPose>(object.Animation.Evaluate())); continue; }
+        if (!object.LeaderPose) {
+            auto pose=std::make_shared<EvaluatedPose>(object.Animation.Evaluate());
+            if (const auto lift=HighHeelLift(object)) { detail::ArticulateHeeledFeet(*pose,object.Model->Skeleton,*lift); }
+            cache.emplace(*it,std::move(pose));
+            continue;
+        }
         const auto& leader = GetObject(object.LeaderPose);
         if (object.Model == leader.Model) { cache.emplace(*it, cache.at(leader.Id)); continue; }
         const auto& source = *cache.at(leader.Id);

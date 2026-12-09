@@ -50,9 +50,16 @@ void EditorUI::GarmentMenu(ObjectId human) {
             for (unsigned index = 0; index < static_cast<unsigned>(GarmentStyle::Custom); ++index) {
                 const auto style = static_cast<GarmentStyle>(index);
                 if (GetGarmentRegion(style) == region && ImGui::MenuItem(GarmentName(style))) {
-                    GarmentSpec spec;
-                    spec.Style = style;
-                    Report(Document.WearGarment(human,spec));
+                    try {
+                        GarmentSpec spec;
+                        spec.Style=style;
+                        if (!garmentSourceDirectory_.empty()) {
+                            spec.Source=garmentSources_.LoadModel(garmentSourceDirectory_/GarmentSourceFilename(style));
+                        }
+                        Report(Document.WearGarment(human,spec));
+                    } catch (const std::exception& error) {
+                        ShowError({ErrorCode::InvalidArgument,error.what(),{},{}},human);
+                    }
                 }
             }
             ImGui::EndMenu();
@@ -62,7 +69,7 @@ void EditorUI::GarmentMenu(ObjectId human) {
             auto& draft = customGarmentDraft_;
             draft.Style = GarmentStyle::Custom;
             SourceFitControls(draft);
-            ImGui::TextWrapped("Use a static mesh aligned to the selected human reference pose in meters.");
+            ImGui::TextWrapped("Export one static triangle primitive in metres. Align to the reference T-pose with +Y up and +Z forward.");
             const auto library = Document.Assets();
             for (const auto& model : library) {
                 const auto path = model->SourcePath.filename().u8string();
@@ -105,17 +112,32 @@ void EditorUI::GarmentControls(ObjectId id,ModelHandle model) {
         for (unsigned index = 0; index < static_cast<unsigned>(GarmentStyle::Custom); ++index) {
             const auto style = static_cast<GarmentStyle>(index);
             if (GetGarmentRegion(style) == region && ImGui::Selectable(GarmentName(style),style == draft.Style)) {
-                draft.Style = style;
+                if (style != draft.Style) {
+                    try {
+                        ModelHandle source;
+                        if (draft.Source) {
+                            const auto directory=garmentSourceDirectory_.empty() ? draft.Source->SourcePath.parent_path() : garmentSourceDirectory_;
+                            source=garmentSources_.LoadModel(directory/GarmentSourceFilename(style));
+                        }
+                        draft.Style=style;
+                        draft.Source=std::move(source);
+                    } catch (const std::exception& error) {
+                        ShowError({ErrorCode::InvalidArgument,error.what(),{},{}},id);
+                    }
+                }
             }
         }
         ImGui::EndCombo();
     }
-    if (custom) {
-        SourceFitControls(draft);
+    if (custom || draft.Source) {
+        if (custom) { SourceFitControls(draft); }
+        const auto path=draft.Source->SourcePath.filename().u8string();
+        const std::string name(path.begin(),path.end());
+        ImGui::Text("Source: %s",name.c_str());
         if (ImGui::TreeNode("Source alignment")) {
             ImGui::DragFloat3("Offset (m)",draft.OffsetMeters.data(),.005f);
             ImGui::DragFloat3("Rotation (deg)",draft.RotationDegrees.data(),.5f,-360,360,"%.1f",ImGuiSliderFlags_AlwaysClamp);
-            ImGui::DragFloat("Scale",&draft.SourceScale,.01f,.00001f,100,"%.4f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::DragFloat("Scale",&draft.SourceScale,.01f,custom ? .00001f : .01f,custom ? 100.f : 3.f,"%.4f",ImGuiSliderFlags_AlwaysClamp);
             ImGui::TreePop();
         }
     }
@@ -180,13 +202,24 @@ void EditorUI::GarmentControls(ObjectId id,ModelHandle model) {
 
     const auto& scene = Document.GetScene();
     if (const auto motion = scene.GetClothMotion(id)) {
-        ImGui::Text("%s | peak %.1f mm/s",motion->IsSettled() ? "Settled" : "Settling",1000*motion->PeakSpeed);
+        ImGui::Text("%s | peak %.1f mm/s | mesh travel %.1f mm",motion->IsSettled() ? "Settled" : "Settling",
+                    1000*motion->PeakSpeed,1000*motion->PeakPublishedDisplacement);
     }
     if (custom) {
         ImGui::Checkbox("Show source alignment",&showGarmentAlignment_);
         if (showGarmentAlignment_) {
             if (garmentAlignmentSpec_ != draft) { BuildGarmentAlignment(draft); }
             ImGui::TextWrapped("Reference body in blue, aligned pattern in white, pins in orange and collision capsules in green.");
+            ImGui::TextWrapped("Reference T-pose: +Y up, +Z forward. Use Offset, Rotation and Scale to align the pattern.");
+            if (garmentAlignmentBounds_) {
+                const auto [alignedMin,alignedMax] = *garmentAlignmentBounds_;
+                const auto span = std::max({alignedMax.X-alignedMin.X,alignedMax.Y-alignedMin.Y,alignedMax.Z-alignedMin.Z});
+                ImGui::Text("Aligned width / height / depth: %.3f / %.3f / %.3f m",
+                            alignedMax.X-alignedMin.X,alignedMax.Y-alignedMin.Y,alignedMax.Z-alignedMin.Z);
+                if (span > 3.f || span < .015f) {
+                    ImGui::TextWrapped("Check the source units and Scale. A centimetre export needs a ×0.01 conversion to metres.");
+                }
+            }
             if (!garmentAlignmentError_.empty()) { ImGui::TextWrapped("%s",garmentAlignmentError_.c_str()); }
         }
     }
@@ -207,6 +240,7 @@ void EditorUI::GarmentControls(ObjectId id,ModelHandle model) {
 void EditorUI::BuildGarmentAlignment(const GarmentSpec& spec) {
     garmentAlignmentSpec_ = spec;
     garmentAlignmentDraw_.Clear();
+    garmentAlignmentBounds_.reset();
     garmentAlignmentError_.clear();
     auto draft = spec;
     draft.Fit.FollowBody = false;
@@ -219,6 +253,7 @@ void EditorUI::BuildGarmentAlignment(const GarmentSpec& spec) {
         draft.Fit.SimulateCloth = false;
         draft.CustomPins.clear();
         const auto rigid = MakeGarmentModel(reference,draft);
+        garmentAlignmentBounds_ = rigid->ModelBounds;
         DrawMesh(garmentAlignmentDraw_,FirstMesh(*rigid),PatternColor);
         draft.Fit.SimulateCloth = true;
         draft.CustomPins = spec.CustomPins;

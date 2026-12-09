@@ -941,7 +941,7 @@ std::size_t Scene::ParticleCount(ObjectId id) const {
     return 0;
 }
 
-bool Scene::ParticleObjectVisible(ObjectId id) const {
+bool Scene::HierarchyVisible(ObjectId id) const {
     while (id) {
         const auto& object = GetObject(id);
         if (!object.Visible) { return false; }
@@ -977,7 +977,7 @@ void Scene::CollectParticleRenderData(std::vector<ParticleSprite>& sprites, std:
     if (sprites.capacity() < particles_->Live) { sprites.reserve(std::bit_ceil(particles_->Live)); }
     std::size_t trailBudget = MaxParticleTrailsPerScene;
     for (const auto& [id, instance] : particles_->Instances) {
-        const bool visible = instance.Live && ParticleObjectVisible(id);
+        const bool visible = instance.Live && HierarchyVisible(id);
         if (!visible && !diagnostics) { continue; }
         std::optional<Mat4> world;
         for (std::size_t i = 0; i < instance.States.size(); ++i) {
@@ -1082,7 +1082,7 @@ std::uint64_t Scene::ParticleRenderSignature() const {
     std::uint64_t hash = 0;
     const auto mix = [&](std::uint64_t value) { hash = (hash ^ value) * 1099511628211ull; };
     for (const auto& [id, instance] : particles_->Instances) {
-        if (!instance.Live || !ParticleObjectVisible(id)) { continue; }
+        if (!instance.Live || !HierarchyVisible(id)) { continue; }
         mix(id);
         mix(instance.Revision);
         for (std::size_t i = 0; i < instance.States.size(); ++i) {

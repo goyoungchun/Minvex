@@ -368,13 +368,13 @@ Json SaveGarment(const GarmentData& garment,std::size_t body,std::size_t source)
 }
 ModelHandle ReadGarment(const Json& recipe,const std::unordered_map<std::uint64_t,ModelHandle>& models) {
     const auto body = UInt(recipe.at("body"));
-    Require(models.contains(body) && models.at(body)->Human,"Unknown garment human reference.");
+    Require(models.contains(body) && CanFitGarments(*models.at(body)),"Invalid garment body reference.");
     GarmentSpec spec;
     spec.Style = static_cast<GarmentStyle>(UInt(recipe.at("style"),static_cast<unsigned>(GarmentStyle::Custom)));
     spec.Fit = {Float(recipe.at("size")),Float(recipe.at("shoeLengthMm")),Float(recipe.at("widthPercent")),
         Float(recipe.at("lengthPercent")),recipe.at("followBody").get<bool>(),recipe.at("simulateCloth").get<bool>()};
-    Require(recipe.contains("custom") == (spec.Style == GarmentStyle::Custom),"Invalid custom garment recipe.");
-    if (spec.Style == GarmentStyle::Custom) {
+    Require(spec.Style != GarmentStyle::Custom || recipe.contains("custom"),"Invalid custom garment recipe.");
+    if (recipe.contains("custom")) {
         const auto& custom = recipe.at("custom");
         const auto source = UInt(custom.at("asset"));
         Require(models.contains(source) && !models.at(source)->Garment,"Unknown garment source reference.");
@@ -665,7 +665,7 @@ Result<void> SaveScene(const Scene& scene, const std::filesystem::path& path, st
             Require(bool(model),"Asset library contains an empty model handle.");
             if (assetIds.contains(model.get())) { return; }
             if (const auto& garment = model->Garment) {
-                Require(garment->Body && garment->Body->Human,"Invalid garment wearer asset.");
+                Require(garment->Body && CanFitGarments(*garment->Body),"Invalid garment wearer asset.");
                 addAsset(garment->Body);
                 if (const auto& source = garment->Spec.Source) {
                     Require(!source->SourcePath.empty() && !source->Garment,"Save custom garment source geometry as an importable asset.");

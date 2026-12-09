@@ -443,9 +443,9 @@ void EditorUI::Inspector() {
             }
             ImGui::SetItemTooltip("Replace or detach the mesh on this object. The hierarchy and transform stay in place. Model animation and material overrides reset.");
             ImGui::EndDisabled();
-            if (object.Model && object.Model->Human && object.Model == Document.GetScene().GetObject(id).Model) {
+            if (object.Model && CanFitGarments(*object.Model) && object.Model == Document.GetScene().GetObject(id).Model) {
                 GarmentMenu(id);
-                HumanControls(id, object.Model);
+                if (object.Model->Human) { HumanControls(id, object.Model); }
             }
             if (object.Model && object.Model->Garment && object.Model == Document.GetScene().GetObject(id).Model) {
                 GarmentControls(id,object.Model);

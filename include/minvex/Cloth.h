@@ -45,8 +45,12 @@ struct ClothEnvironment {
     Vec3 WindVelocity{}; // World m/s. Change this over time to drive gusts.
     std::optional<float> GroundHeight; // Optional horizontal collision plane at world Y.
     std::vector<ClothCapsule> Capsules;
-    // A worn garment can collide against earlier simulated garments on the same wearer.
+    // Simulated tops follow visible bottoms on the same wearer, independent of equip order.
+    // Custom garments use GarmentSpec::Region. Simulated pairs default to two-way contact.
+    // Other layers use earlier simulated garments on the same wearer.
     bool CollideWithInnerGarments = false;
+    // Requires CollideWithInnerGarments. Contacts share corrections between movable particles.
+    bool ShareLayerCorrection = false;
 };
 
 struct ClothSurface {
@@ -60,7 +64,16 @@ inline constexpr float ClothSettlingSpeed = .03f; // World metres per second.
 struct ClothMotion {
     float PeakSpeed = 0; // Fastest particle, including pins, across the most recent simulated update.
     double SlowSeconds = 0; // Consecutive simulated time at or below ClothSettlingSpeed.
+    float PeakPublishedDisplacement = 0; // Max world-space vertex displacement since the preceding published surface, in metres.
     bool IsSettled() const noexcept { return SlowSeconds >= .5; }
+};
+
+struct ClothUpdateTiming {
+    double BodyCollisionMs = 0; // Posed collision surface preparation and mesh contact.
+    double LayerCollisionMs = 0; // Layer surface preparation and contact resolution.
+    double BagCollisionMs=0; // Garment broad phase and rigid bag contact, including its reaction.
+    std::size_t BagGarmentPairs=0, BagOverlappingPairs=0;
+    std::size_t BagSamplesConsidered=0, BagNarrowTests=0, BagContacts=0; // Vertices and edge midpoints in overlapping pairs.
 };
 
 } // namespace lv

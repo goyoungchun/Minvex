@@ -1,9 +1,11 @@
 #include "TestHarness.h"
+#include "../../src/scene/GarmentBodySurface.h"
 
 #include <minvex/EditorDocument.h>
 
 #include <limits>
 #include <numbers>
+#include <numeric>
 
 namespace {
 
@@ -134,8 +136,13 @@ void WardrobeCatalog() {
                 const auto id = scene.WearGarment(body,spec);
                 const auto& model = scene.GetObject(id).Model;
                 const auto info = lv::InspectModel(*model);
+                const bool woven = lv::IsFabricGarment(spec.Style) || spec.Style == lv::GarmentStyle::BaseballCap;
                 test::Check(info.Primitives == 1 && info.Vertices < 1800 && info.Indices < 10000 &&
-                    !info.Images && model->SourcePath.empty(),"built-in style uses a compact generated mesh without external files");
+                    model->SourcePath.empty() && model->Dependencies.empty(),"built-in style uses a compact generated mesh without external files");
+                if (woven) {
+                    test::Check(info.Images == 1 && info.ImageBytes == 64*64*4 && model->Materials.front().BaseColorTexture == 0,
+                        "fabric styles carry their generated weave texture in the asset");
+                }
                 const auto before = scene.GetClothSurface(id);
                 test::Check(bool(before) == lv::IsFabricGarment(spec.Style),"fabric and rigid styles use the correct deformation path");
                 if (before) {
@@ -152,7 +159,7 @@ void WardrobeCatalog() {
 }
 
 void RotateInReferenceSpace(lv::PoseAsset& overrides, const lv::SkeletonAsset& skeleton,
-                            const lv::EvaluatedPose& reference, const char* name, lv::Vec3 axis, float degrees) {
+                            const lv::EvaluatedPose& reference, std::string_view name, lv::Vec3 axis, float degrees) {
     const auto joint = lv::FindSkeletonJoint(skeleton,name);
     auto local = skeleton.Joints[joint].ReferenceLocal;
     const auto parentInverse = reference.Global[skeleton.Joints[joint].Parent].InverseAffine();
@@ -282,13 +289,30 @@ void GarmentContacts() {
                 "contact report is independent of visibility and stable under world rotation and translation");
 }
 
-void BentLegContact() {
+void BentLegContact(lv::GarmentStyle style) {
     lv::Scene scene;
     const auto body = lv::MakeHumanModel(lv::HumanPreset::Female);
     const auto human = scene.AddModel(body);
     lv::GarmentSpec spec;
-    spec.Style = lv::GarmentStyle::WideLegJeans;
-    const auto jeans = scene.WearGarment(human,spec);
+    spec.Style = style;
+    lv::AssetRegistry assets;
+    const bool skirt=style==lv::GarmentStyle::PleatedSkirt;
+    lv::ObjectId top=lv::NoObject;
+    if (skirt) {
+        lv::GarmentSpec shirt;
+        shirt.Style=lv::GarmentStyle::FittedTee;
+        shirt.Source=assets.LoadModel(std::filesystem::path(MINVEX_GARMENT_FIXTURE_DIR)/lv::GarmentSourceFilename(shirt.Style));
+        top=scene.WearGarment(human,shirt);
+        spec.Source=assets.LoadModel(std::filesystem::path(MINVEX_GARMENT_FIXTURE_DIR)/lv::GarmentSourceFilename(style));
+    }
+    const auto worn = scene.WearGarment(human,spec);
+    lv::ObjectId shoes=lv::NoObject;
+    if (style==lv::GarmentStyle::WideLegJeans) {
+        lv::GarmentSpec sneaker;
+        sneaker.Style=lv::GarmentStyle::Sneaker;
+        sneaker.Source=assets.LoadModel(std::filesystem::path(MINVEX_GARMENT_FIXTURE_DIR)/lv::GarmentSourceFilename(sneaker.Style));
+        shoes=scene.WearGarment(human,sneaker);
+    }
     const auto reference = scene.EvaluatePose(human);
     for (unsigned frame = 1; frame <= 60; ++frame) {
         lv::PoseAsset pose;
@@ -302,14 +326,54 @@ void BentLegContact() {
         }
         scene.GetAnimation(human).ApplyPose(pose);
         scene.UpdateCloth(1.0/60);
+        if (shoes && frame%15==0) {
+            test::Check(scene.InspectGarmentLayerContact(worn,shoes).CrossingCount==0,
+                        "denim cuffs clear the shoes through the sitting transition");
+        }
     }
     for (unsigned frame = 0; frame < 60; ++frame) { scene.UpdateCloth(1.0/60); }
-    const auto contact = scene.InspectGarmentContact(jeans);
-    const auto& garment = *scene.GetObject(jeans).Model;
-    std::printf("Seated jeans: %zu of %zu samples deeper than 1 mm, maximum %.3f mm\n",
-                contact.Penetrations.size(),contact.SampleCount,1000*contact.MaxDepth);
-    test::Check(contact.SampleCount > garment.Meshes[0].Primitives[0].Geometry.Vertices.size() && contact.MaxDepth < .025f,
-                "seated wide-leg jeans retain bounded body penetration around the legs and hips");
+    const auto contact = scene.InspectGarmentContact(worn);
+    const auto& mesh=scene.GetObject(worn).Model->Meshes.front().Primitives.front().Geometry;
+    std::printf("Seated %s: %zu of %zu samples deeper than 1 mm, maximum %.3f mm\n",
+                lv::GarmentName(style),contact.Penetrations.size(),contact.SampleCount,1000*contact.MaxDepth);
+    test::Check(contact.SampleCount>mesh.Vertices.size() && contact.MaxDepth<(skirt ? .005f : .025f),
+                "seated garment clears the thighs and pelvis");
+    if (skirt) {
+        const auto posed=scene.GetClothSurface(worn);
+        test::Check(scene.InspectGarmentLayerContact(top,worn).CrossingCount==0,
+                    "the seated shirt clears the visible skirt even when the shirt was equipped first");
+        const auto& shirt=scene.GetObject(top).Model->Meshes.front().Primitives.front().Geometry;
+        const auto seated=scene.GetClothSurface(top);
+        const auto hem=std::ranges::min_element(shirt.Vertices,{},[](const lv::Vertex& v){return v.Position[1];})->Position[1];
+        std::vector<float> gaps;
+        for (std::size_t i=0;i<shirt.Vertices.size();++i) {
+            if (shirt.Vertices[i].Position[1]>hem+.012f) { continue; }
+            const auto p=seated->Vertices[i].Position;
+            float nearest=std::numeric_limits<float>::max();
+            for (const auto& vertex:posed->Vertices) {
+                const auto q=vertex.Position;
+                const float x=p[0]-q[0],y=p[1]-q[1],z=p[2]-q[2];
+                nearest=std::min(nearest,x*x+y*y+z*z);
+            }
+            gaps.push_back(std::sqrt(nearest));
+        }
+        std::ranges::sort(gaps);
+        test::Check(!gaps.empty() && gaps[gaps.size()*9/10]<.040f,
+                    "the seated hem follows the pleats around the lap as well as clearing them");
+        std::size_t tested=0,overstretched=0;
+        for (std::size_t i=0;i<mesh.Indices.size();++i) {
+            const auto a=mesh.Indices[i],b=mesh.Indices[i-i%3+(i+1)%3];
+            const auto length=[&](const auto& vertices) {
+                const auto p=vertices[a].Position,q=vertices[b].Position;
+                return std::hypot(p[0]-q[0],p[1]-q[1],p[2]-q[2]);
+            };
+            const auto rest=length(mesh.Vertices);
+            if (rest<.002f) { continue; }
+            ++tested;
+            overstretched+=length(posed->Vertices)>2*rest;
+        }
+        test::Check(tested>0 && overstretched*1000<tested,"the seated lap preserves the pleated panels' edge lengths");
+    }
 }
 
 void GarmentLayers() {
@@ -346,11 +410,33 @@ void GarmentLayers() {
     };
     scene.UpdateCloth(1.0/60);
     test::Check(centerY(outer) < centerY(inner),"layer contact can remain disabled for independent garments");
+    test::Check(scene.InspectGarmentLayerContact(inner,outer).CrossingCount == 0,
+                "parallel surfaces do not count as layer crossings");
     environment.CollideWithInnerGarments = true;
     scene.SetClothEnvironment(outer,environment);
     scene.UpdateCloth(1.0/60);
     test::Check(centerY(outer) >= centerY(inner)+.015f && test::Near(centerY(inner),2),
                 "outer cloth separates from a previous inner snapshot while the inner garment remains in place");
+    scene.ResetCloth(inner);
+    scene.ResetCloth(outer);
+    environment.ShareLayerCorrection = true;
+    scene.SetClothEnvironment(outer,environment);
+    lv::ClothUpdateTiming timing;
+    scene.UpdateCloth(1.0/120,timing);
+    test::Check(centerY(outer) > 1.996f && centerY(inner) < 2.f,
+                "shared layer contact moves the free vertices on both garments in one substep");
+    test::Check(scene.GetClothMotion(inner)->PeakPublishedDisplacement > 0 &&
+                scene.GetClothMotion(outer)->PeakPublishedDisplacement > 0 && timing.LayerCollisionMs > 0,
+                "published displacement and layer timing include shared correction");
+    spec.Fit.SimulateCloth = false;
+    spec.RotationDegrees[2] = 90;
+    spec.OffsetMeters = {2,2,0};
+    const auto crossing = scene.WearGarment(body,spec);
+    const auto report = scene.InspectGarmentLayerContact(inner,crossing);
+    test::Check(report.CrossingCount > 0 && !report.Crossings.empty() &&
+                report.CrossingCount == scene.InspectGarmentLayerContact(crossing,inner).CrossingCount,
+                "posed and simulated triangle crossings are reported in either order");
+    test::Rejects([&] { scene.InspectGarmentLayerContact(inner,inner); },"layer inspection rejects a repeated garment ID");
 }
 
 void FitAndPersistence() {
@@ -453,6 +539,400 @@ void FitAndPersistence() {
                 restored.Assets().size() == 1 && bool(world.GetClothSurface(reopenedCustom.Id)),
                 "scene round trip restores a future imported garment source and pin recipe");
 }
+
+void RefitPreservesClothPins() {
+    lv::Scene scene;
+    const auto human=scene.AddModel(lv::MakeHumanModel(lv::HumanPreset::Female));
+    lv::GarmentSpec spec;
+    spec.Style=lv::GarmentStyle::CrewNeckTee;
+    const auto shirt=scene.WearGarment(human,spec);
+    const auto& model=*scene.GetObject(shirt).Model;
+    const auto pins=model.Garment->Pins;
+    const auto original=scene.GetClothSurface(shirt);
+    std::vector<lv::Vec3> targets;
+    for (const auto pin:pins) {
+        const auto p=original->Vertices[pin].Position;
+        targets.push_back({p[0],p[1]+.02f,p[2]});
+    }
+    scene.SetClothPinTargets(shirt,targets);
+    spec.Fit.Size=1;
+    scene.SetGarment(shirt,spec);
+    scene.UpdateCloth(1.0/60);
+    const auto refitted=scene.GetClothSurface(shirt);
+    for (std::size_t i=0;i<pins.size();++i) {
+        const auto p=refitted->Vertices[pins[i]].Position;
+        if (test::Near(p[0],targets[i].X) && test::Near(p[1],targets[i].Y) && test::Near(p[2],targets[i].Z)) { continue; }
+        test::Check(false,"resizing a fitted garment preserves explicit cloth pin targets");
+        return;
+    }
+    test::Check(!pins.empty(),"resizing a fitted garment preserves explicit cloth pin targets");
+}
+
+// A UV island may duplicate positions, but both cuffs and the neckline (or
+// the waistband and both hems) must belong to one piece of cloth.
+bool JoinedPanels(const lv::MeshData& mesh,bool shorts) {
+    std::vector<std::uint32_t> parent(mesh.Vertices.size());
+    std::iota(parent.begin(),parent.end(),0);
+    const auto root=[&](std::uint32_t i) {
+        while (parent[i]!=i) { parent[i]=parent[parent[i]]; i=parent[i]; }
+        return i;
+    };
+    std::map<std::array<float,3>,std::uint32_t> vertices;
+    for (std::uint32_t i=0;i<parent.size();++i) {
+        parent[i]=vertices.try_emplace(mesh.Vertices[i].Position,i).first->second;
+    }
+    for (std::size_t t=0;t<mesh.Indices.size();t+=3) {
+        const auto a=root(mesh.Indices[t]);
+        parent[root(mesh.Indices[t+1])]=a;
+        parent[root(mesh.Indices[t+2])]=a;
+    }
+    const auto component=[&](auto score) {
+        const auto it=std::ranges::max_element(mesh.Vertices,{},score);
+        return root(static_cast<std::uint32_t>(it-mesh.Vertices.begin()));
+    };
+    if (shorts) {
+        const auto waist=component([](const auto& v){ return v.Position[1]; });
+        return std::ranges::all_of(parent,[&](auto i){ return root(i)==waist; });
+    }
+    const auto hem=component([](const auto& v){return -v.Position[1]-.15f*std::abs(v.Position[0]);});
+    return hem==component([](const auto& v){return v.Position[0];}) &&
+           hem==component([](const auto& v){return -v.Position[0];});
+}
+
+void AuthoredWardrobe() {
+    const std::filesystem::path sources=MINVEX_GARMENT_FIXTURE_DIR;
+    lv::AssetRegistry registry;
+    lv::Scene scene;
+    const auto body = scene.AddModel(lv::MakeHumanModel(lv::HumanPreset::Male));
+    for (auto i=0u;i<static_cast<unsigned>(lv::GarmentStyle::Custom);++i) {
+        lv::GarmentSpec spec;
+        spec.Style=static_cast<lv::GarmentStyle>(i);
+        spec.Source=registry.LoadModel(sources/lv::GarmentSourceFilename(spec.Style));
+        const auto id=scene.WearGarment(body,spec);
+        const auto& fitted=*scene.GetObject(id).Model;
+        const auto& original=spec.Source->Meshes.front().Primitives.front().Geometry;
+        const auto& render=fitted.Meshes.front().Primitives.front().Geometry;
+        const auto copies=lv::GetGarmentRegion(spec.Style)==lv::GarmentRegion::Footwear ? 2u : 1u;
+        test::Check(fitted.Garment->Spec.Source==spec.Source && render.Vertices.size()==copies*original.Vertices.size() &&
+                    render.Indices.size()<=copies*original.Indices.size() && render.Indices.size()>copies*original.Indices.size()*4/5,
+                    "catalog preserves the authored vertices and exterior topology");
+        const auto sameUV=std::equal(original.Vertices.begin(),original.Vertices.end(),render.Vertices.begin(),
+                                    [](const auto& a,const auto& b) { return a.TexCoord==b.TexCoord; });
+        const auto sameImages=fitted.Images.size()==spec.Source->Images.size() &&
+            std::equal(fitted.Images.begin(),fitted.Images.end(),spec.Source->Images.begin(),
+                       [](const auto& a,const auto& b) { return a.Width==b.Width && a.Height==b.Height && a.Rgba==b.Rgba; });
+        const auto& material=fitted.Materials.front();
+        const auto& originalMaterial=spec.Source->Materials.front();
+        test::Check(sameUV && sameImages && material.BaseColorTexture==originalMaterial.BaseColorTexture &&
+                     material.NormalTexture==originalMaterial.NormalTexture &&
+                     material.MetallicRoughnessTexture==originalMaterial.MetallicRoughnessTexture,
+                    "catalog fitting preserves original UVs and texture maps");
+        if (lv::IsFabricGarment(spec.Style)) {
+            const auto proxy=fitted.Garment->SimulationMesh;
+            const auto before=scene.GetClothSurface(id);
+            scene.UpdateCloth(1.0/60);
+            const auto after=scene.GetClothSurface(id);
+            test::Check(proxy && proxy->Geometry.Vertices.size()<lv::MaxClothVertices &&
+                        proxy->Geometry.Indices.size()/3<lv::MaxClothTriangles &&
+                        proxy->Attachments.size()==render.Vertices.size() &&
+                        before && after && before->Vertices.size()==render.Vertices.size() &&
+                        after->Revision>before->Revision && after->Vertices.back().TexCoord==render.Vertices.back().TexCoord,
+                        "cloth advances a lightweight proxy and publishes the original UV topology");
+            if (lv::GetGarmentRegion(spec.Style)==lv::GarmentRegion::UpperBody || spec.Style==lv::GarmentStyle::GymShorts) {
+                const bool shorts=spec.Style==lv::GarmentStyle::GymShorts;
+                test::Check(JoinedPanels(render,shorts) && JoinedPanels(proxy->Geometry,shorts),
+                            "sleeves or trouser legs are sewn into both the visible and simulated garment");
+                test::Check(material.MetallicFactor==0 && material.RoughnessFactor>=.6f,
+                            "cotton and nylon use a rough dielectric surface");
+                std::map<std::array<float,3>,std::size_t> seams;
+                bool continuous=true,hasSeams=false;
+                for (std::size_t vertex=0;vertex<original.Vertices.size();++vertex) {
+                    const auto [same,inserted]=seams.try_emplace(original.Vertices[vertex].Position,vertex);
+                    if (inserted) { continue; }
+                    const auto previous=same->second;
+                    hasSeams=true;
+                    continuous &= render.Vertices[previous].Joints==render.Vertices[vertex].Joints &&
+                                  after->Vertices[previous].Position==after->Vertices[vertex].Position;
+                }
+                test::Check(hasSeams && continuous,"authored UV seams stay closed through fitting and cloth deformation");
+                if (shorts || spec.Style==lv::GarmentStyle::CrewNeckTee) {
+                    const auto meanHemHeight=[&](lv::Vec3 gravity) {
+                        lv::ClothEnvironment environment;
+                        environment.Gravity=gravity;
+                        scene.SetClothEnvironment(id,environment);
+                        scene.ResetCloth(id);
+                        for (int frame=0;frame<18;++frame) { scene.UpdateCloth(1.0/60); }
+                        const auto posed=scene.GetClothSurface(id);
+                        const float bottom=fitted.ModelBounds.Min.Y+.025f;
+                        double sum=0;
+                        std::size_t count=0;
+                        for (std::size_t j=0;j<render.Vertices.size();++j) {
+                            if (render.Vertices[j].Position[1]>bottom) { continue; }
+                            sum+=posed->Vertices[j].Position[1];
+                            ++count;
+                        }
+                        return sum/count;
+                    };
+                    const auto weightless=meanHemHeight({});
+                    const auto hanging=meanHemHeight(lv::ClothEnvironment{}.Gravity);
+                    test::Check(hanging+.0001<weightless,"the free hem hangs lower under gravity in the same body pose");
+                }
+            }
+        }
+        scene.RemoveObject(id);
+    }
+
+    test::TemporaryDirectory files;
+    lv::EditorDocument doc;
+    const auto human=doc.CreateHuman(lv::HumanPreset::Female).Value();
+    lv::GarmentSpec spec;
+    spec.Style=lv::GarmentStyle::Hoodie;
+    spec.Source=registry.LoadModel(sources/lv::GarmentSourceFilename(spec.Style));
+    spec.OffsetMeters={.001f,.002f,.003f};
+    doc.WearGarment(human,spec).Value();
+    const auto path=files.File("authored-outfit.mvxscene.json");
+    doc.Save(path).Value();
+    lv::EditorDocument reopened;
+    reopened.Open(path).Value();
+    const auto& restored=reopened.GetScene();
+    const auto id=restored.ObjectIds().at(1);
+    const auto data=restored.GetObject(id).Model->Garment;
+    test::Check(data->Spec.Style==spec.Style && data->Spec.Source &&
+                data->Spec.Source->ContentHash==spec.Source->ContentHash && data->Spec.OffsetMeters==spec.OffsetMeters &&
+                data->SimulationMesh && restored.GetClothSurface(id),"scene round trip restores the named style and the original GLB recipe");
+}
+
+void SkirtIgnoresHands() {
+    // Importers preserve node order. Here both the finger and its parent
+    // precede the upper arm, just as in a child-first glTF export.
+    lv::ModelAsset body;
+    body.Skeleton.Joints={{"Finger.L",1},{"Palm.L",2},{"UpperArm.L",4},{"UpperArm.R",4},{"Pelvis"}};
+    body.Skins.emplace_back().Joints={4,0};
+    auto& mesh=body.Meshes.emplace_back().Primitives.emplace_back().Geometry;
+    for (std::uint16_t joint=0;joint<2;++joint) {
+        const float x=joint==0 ? .2f : .45f;
+        for (auto [y,z]:{std::pair{-1.f,-1.f},std::pair{1.f,-1.f},std::pair{0.f,1.f}}) {
+            lv::Vertex v{};
+            v.Position={x,y,z};
+            v.Joints[0]=joint;
+            mesh.Vertices.push_back(v);
+        }
+    }
+    mesh.Indices={0,1,2,3,4,5};
+    lv::detail::GarmentContactSurface bodySurface(body,{},lv::Mat4::Identity());
+    test::Check(std::abs(bodySurface.OutermostDistance({},{1,0,0},.6f)-.45f)<1e-5f &&
+                std::abs(bodySurface.OutermostDistance({},{1,0,0},.6f,true)-.2f)<1e-5f,
+                "the skirt clears the pelvis without stretching to fingers on a child-first skeleton");
+}
+
+void HandbagGripAndRelease() {
+    lv::Scene scene;
+    const auto model=lv::MakeHumanModel(lv::HumanPreset::Female);
+    const auto human=scene.AddModel(model);
+    const auto rest=scene.EvaluatePose(human);
+    lv::PoseAsset closed;
+    closed.SkeletonSignature=model->Skeleton.Signature;
+    for (auto finger:{"Index","Middle"}) {
+        for (int joint=1;joint<=3;++joint) {
+            RotateInReferenceSpace(closed,model->Skeleton,rest,std::string(finger)+std::to_string(joint)+".R",
+                                   {0,0,1},joint==1 ? 50.f : 76.f);
+        }
+    }
+    scene.GetAnimation(human).ApplyPose(closed);
+    lv::GarmentSpec spec;
+    spec.Style=lv::GarmentStyle::Handbag;
+    const auto bag=scene.WearGarment(human,spec);
+    const auto palm=lv::FindSkeletonJoint(model->Skeleton,"Palm.R");
+    const auto point=[&] { return scene.EvaluatePose(bag).Global[palm].TransformPoint({}); };
+    for (int i=0;i<12;++i) { scene.UpdateCloth(1./60); }
+    test::Check(!scene.HasCloth() && scene.HasGarmentDynamics() && scene.IsHandbagHeld(bag),
+                "curled fingers support a bag even when no cloth is equipped");
+    const auto raised=point();
+    const auto& skin=model->Skins.front();
+    const auto palmIndex=std::ranges::find(skin.Joints,palm)-skin.Joints.begin();
+    const auto bagMatrix=[&] {
+        return scene.GetWorldTransform(bag)*scene.EvaluatePose(bag).Global[palm]*skin.InverseBindMatrices[palmIndex];
+    };
+    lv::Vec3 grasp{};
+    const auto hand=scene.EvaluatePose(human);
+    for (const auto name:{"Index1.R","Index3.R","Middle1.R","Middle3.R"}) {
+        const auto p=hand.Global[lv::FindSkeletonJoint(model->Skeleton,name)].TransformPoint({});
+        grasp.X+=.25f*p.X; grasp.Y+=.25f*p.Y; grasp.Z+=.25f*p.Z;
+    }
+    const auto handle=bagMatrix().InverseAffine().TransformPoint(grasp);
+    lv::PoseAsset open;
+    open.SkeletonSignature=model->Skeleton.Signature;
+    scene.GetAnimation(human).ApplyPose(open);
+    for (int i=0;i<65;++i) { scene.UpdateCloth(1./60); }
+    test::Check(!scene.IsHandbagHeld(bag) && point().Y<raised.Y-.25f,"opening the hand releases the handle under gravity");
+    scene.GetAnimation(human).ApplyPose(closed);
+    for (int i=0;i<30;++i) { scene.UpdateCloth(1./60); }
+    test::Check(!scene.IsHandbagHeld(bag),"closing a distant hand does not retrieve a dropped bag");
+    const auto dropped=bagMatrix().TransformPoint(handle);
+    lv::Transform reach;
+    reach.Position={dropped.X-grasp.X,dropped.Y-grasp.Y,dropped.Z-grasp.Z};
+    scene.SetTransform(human,reach);
+    scene.UpdateCloth(1./60);
+    test::Check(scene.IsHandbagHeld(bag),"curled fingers can pick up the fallen handle at its actual world position");
+    scene.RemoveObject(bag);
+    test::Check(!scene.HasGarmentDynamics(),"removing the last bag clears its dynamics");
+}
+
+void HandbagMovesSkirt() {
+    const std::filesystem::path sources=MINVEX_GARMENT_FIXTURE_DIR;
+    lv::AssetRegistry assets;
+    lv::Scene scene;
+    const auto body=scene.AddModel(lv::MakeHumanModel(lv::HumanPreset::Female));
+    lv::GarmentSpec spec;
+    spec.ReferenceBody=lv::HumanPreset::Female;
+    spec.Style=lv::GarmentStyle::PleatedSkirt;
+    spec.Source=assets.LoadModel(sources/lv::GarmentSourceFilename(spec.Style));
+    const auto skirt=scene.WearGarment(body,spec);
+    spec.Style=lv::GarmentStyle::Handbag;
+    spec.Source=assets.LoadModel(sources/lv::GarmentSourceFilename(spec.Style));
+    const auto bag=scene.WearGarment(body,spec);
+    const auto bounds=scene.GetObject(bag).Model->ModelBounds;
+    const auto skirtBounds=scene.GetObject(skirt).Model->ModelBounds;
+    const auto surface=scene.GetClothSurface(skirt);
+    const auto height=(skirtBounds.Min.Y+skirtBounds.Max.Y)*.5f;
+    float front=0;
+    for (const auto& vertex:surface->Vertices) {
+        if (std::abs(vertex.Position[0])<.04f && std::abs(vertex.Position[1]-height)<.025f) {
+            front=std::max(front,vertex.Position[2]);
+        }
+    }
+    lv::Transform position;
+    position.Position={-(bounds.Min.X+bounds.Max.X)*.5f,height-std::lerp(bounds.Min.Y,bounds.Max.Y,.30f),
+                       front-(bounds.Min.Z+bounds.Max.Z)*.5f};
+    scene.SetTransform(bag,position);
+    scene.SetVisible(bag,false);
+    for (int i=0;i<12;++i) { scene.UpdateCloth(1.0/60); }
+    const auto unobstructed=scene.GetClothSurface(skirt);
+    scene.ResetCloth(skirt);
+    scene.SetVisible(bag,true);
+    for (int i=0;i<12;++i) { scene.UpdateCloth(1.0/60); }
+    const auto obstructed=scene.GetClothSurface(skirt);
+    lv::Scene empty;
+    const auto otherBody=empty.AddModel(scene.GetObject(body).Model);
+    const auto otherBag=empty.AddModel(scene.GetObject(bag).Model,position,otherBody);
+    for (int i=0;i<12;++i) { empty.UpdateCloth(1./60); }
+    const auto palm=lv::FindSkeletonJoint(scene.GetObject(body).Model->Skeleton,"Palm.R");
+    const auto& skin=scene.GetObject(body).Model->Skins.front();
+    const auto inverse=skin.InverseBindMatrices[std::ranges::find(skin.Joints,palm)-skin.Joints.begin()];
+    const lv::Vec3 center{std::midpoint(bounds.Min.X,bounds.Max.X),std::lerp(bounds.Min.Y,bounds.Max.Y,.3f),
+                          std::midpoint(bounds.Min.Z,bounds.Max.Z)};
+    const auto free=(empty.GetWorldTransform(otherBag)*empty.EvaluatePose(otherBag).Global[palm]*inverse).TransformPoint(center);
+    const auto hit=(scene.GetWorldTransform(bag)*scene.EvaluatePose(bag).Global[palm]*inverse).TransformPoint(center);
+    const auto deflection=std::hypot(free.X-hit.X,free.Y-hit.Y,free.Z-hit.Z);
+    std::printf("Bag deflection against skirt: %.3f mm\n",1000*deflection);
+    test::Check(deflection>.003f,
+                "an overlapping skirt deflects the mass of the bag");
+    float movement=0;
+    for (std::size_t i=0;i<unobstructed->Vertices.size();++i) {
+        const auto& a=unobstructed->Vertices[i].Position;
+        const auto& b=obstructed->Vertices[i].Position;
+        if (std::abs(a[0])<.17f && a[2]>.075f && std::abs(a[1]-height)<.16f) {
+            movement=std::max(movement,std::hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]));
+        }
+    }
+    test::Check(movement>.010f,"a visible worn handbag physically moves the nearby skirt fabric");
+}
+
+void ImportedWearerFit() {
+    const auto external=[](const lv::HumanMeasurements& measurements) {
+        auto model=std::make_shared<lv::ModelAsset>(*lv::MakeHumanModel(lv::HumanPreset::Male,measurements));
+        model->Human.reset();
+        return model;
+    };
+    const auto reference=external({});
+    lv::HumanMeasurements broader;
+    broader.ChestCm=117;
+    broader.WaistCm=103;
+    broader.UpperArmCm=37;
+    const auto changed=external(broader);
+    test::Check(lv::CanFitGarments(*reference) && lv::CanFitGarments(*changed),
+                "the aligned imported mesh can be a fitting body without generated-body metadata");
+    const std::filesystem::path sources=MINVEX_GARMENT_FIXTURE_DIR;
+    lv::AssetRegistry assets;
+    lv::Scene scene;
+    const auto wearer=scene.AddModel(reference);
+    lv::GarmentSpec spec;
+    spec.Style=lv::GarmentStyle::Hoodie;
+    spec.Source=assets.LoadModel(sources/lv::GarmentSourceFilename(spec.Style));
+    const auto worn=scene.WearGarment(wearer,spec);
+    const auto first=scene.GetObject(worn).Model;
+    scene.SetModel(wearer,changed);
+    const auto refitted=scene.GetObject(worn).Model;
+    const auto ribs=[&](const lv::ModelHandle& body,const lv::ModelHandle& top) {
+        const auto pose=lv::ComposePose(body->Skeleton,lv::ReferencePoseBuffer(body->Skeleton));
+        const auto shoulder=pose.Global[lv::FindSkeletonJoint(body->Skeleton,"UpperArm.L")].TransformPoint({});
+        const auto chest=pose.Global[lv::FindSkeletonJoint(body->Skeleton,"Chest")].TransformPoint({});
+        const auto& mesh=top->Meshes.front().Primitives.front().Geometry;
+        std::vector<lv::Vec3> rest;
+        for (const auto& v:mesh.Vertices) { rest.push_back({v.Position[0],v.Position[1],v.Position[2]}); }
+        const lv::detail::GarmentContactSurface shirt(mesh.Indices,rest);
+        const lv::detail::GarmentContactSurface skin(*body,{},lv::Mat4::Identity());
+        for (float drop:{.09f,.11f,.13f}) {
+            const lv::Vec3 center{chest.X,shoulder.Y-drop*(body->ModelBounds.Max.Y-body->ModelBounds.Min.Y),chest.Z};
+            for (float sign:{-1.f,1.f}) {
+                const auto radius=skin.OutermostDistance(center,{sign,0,0},.5f,true);
+                const float ease=shirt.OutermostDistance(center,{sign,0,0},.5f)-radius;
+                test::Check(radius>.05f && ease>.003f && ease<.04f,"the fitted fleece side seam follows the rib cage with wearing ease");
+            }
+        }
+    };
+    ribs(reference,first);
+    ribs(changed,refitted);
+    test::Check(refitted->Garment->Body==changed && refitted->Garment->Spec.Source==spec.Source &&
+                refitted->ModelBounds.Max.Z-refitted->ModelBounds.Min.Z>first->ModelBounds.Max.Z-first->ModelBounds.Min.Z+.006f &&
+                bool(scene.GetClothSurface(worn)),"replacing a skinned body refits the original cloth to its actual chest");
+    test::Rejects([&] { scene.SetModel(wearer,spec.Source); },"a non-body replacement of a clothed wearer is rejected");
+    test::Check(scene.GetObject(wearer).Model==changed && scene.GetObject(worn).Model==refitted,
+                "failed wearer refit preserves the body and clothing");
+    const auto arm=lv::FindSkeletonJoint(changed->Skeleton,"UpperArm.L");
+    const auto forearm=lv::FindSkeletonJoint(changed->Skeleton,"Forearm.L");
+    const auto elbow=scene.EvaluatePose(wearer).Global[forearm].TransformPoint({});
+    const auto shoulder=scene.EvaluatePose(wearer).Global[arm].TransformPoint({});
+    const auto& cloth=scene.GetClothSurface(worn)->Vertices;
+    test::Check(std::ranges::none_of(cloth,[&](const auto& v) {
+        return std::abs(v.Position[0])>shoulder.X+.14f && v.Position[1]<shoulder.Y-.17f;
+    }),"the lifted sleeve is clear of the lower side panel in the T-pose");
+    const auto& palette=changed->Skins.front().Joints;
+    const auto blended=[&](const lv::Vertex& v,lv::JointId joint) {
+        for (std::size_t i=0;i<v.Joints.size();++i) {
+            if (palette[v.Joints[i]]==joint && v.Weights[i]>.16f && v.Weights[i]<.84f) { return true; }
+        }
+        return false;
+    };
+    const auto& guide=refitted->Garment->SimulationMesh->Geometry;
+    const auto elbowHasBlend=[&](const auto& vertices) {
+        return std::ranges::any_of(vertices,[&](const lv::Vertex& v) {
+            return std::abs(v.Position[0]-elbow.X)<.065f && blended(v,arm) && blended(v,forearm);
+        });
+    };
+    test::Check(elbowHasBlend(guide.Vertices) && elbowHasBlend(cloth),
+                "the simulation and authored sleeve share the upper arm to forearm blend at the elbow");
+
+    spec.Style=lv::GarmentStyle::HighHeel;
+    spec.Source=assets.LoadModel(sources/lv::GarmentSourceFilename(spec.Style));
+    const auto shoes=scene.WearGarment(wearer,spec);
+    const auto foot=lv::FindSkeletonJoint(changed->Skeleton,"Foot.L");
+    const auto toes=lv::FindSkeletonJoint(changed->Skeleton,"Toes.L");
+    const auto drop=[&](const lv::EvaluatedPose& pose) { return pose.Global[toes].Elements[13]-pose.Global[foot].Elements[13]; };
+    const auto heeled=scene.EvaluatePose(wearer);
+    test::Check(std::abs(scene.GetModelBounds(shoes).Min.Y)<.004f,"the standing heel sole meets the ground");
+    scene.SetVisible(shoes,false);
+    const auto neutral=scene.EvaluatePose(wearer);
+    test::Check(drop(heeled)<drop(neutral)-.04f,"authored heels pitch the feet only while worn");
+    const auto& bentToes=heeled.Local[toes].Elements;
+    const auto& neutralToes=neutral.Local[toes].Elements;
+    float rotationChange=0;
+    for (const auto i:{0,1,2,4,5,6,8,9,10}) {
+        const auto delta=bentToes[i]-neutralToes[i];
+        rotationChange+=delta*delta;
+    }
+    test::Check(rotationChange>.28f,"the forefoot extends independently at the ball of the foot in heels");
+}
 } // namespace
 
 int main() {
@@ -461,13 +941,20 @@ int main() {
         Geometry(lv::HumanPreset::Female);
         Document();
         WardrobeCatalog();
+        AuthoredWardrobe();
+        SkirtIgnoresHands();
+        HandbagMovesSkirt();
+        HandbagGripAndRelease();
+        ImportedWearerFit();
         HoodieSettling(lv::HumanPreset::Male,true);
         HoodieSettling(lv::HumanPreset::Female,false);
         HoodieSettling(lv::HumanPreset::Male,true,true);
         GarmentContacts();
-        BentLegContact();
+        BentLegContact(lv::GarmentStyle::WideLegJeans);
+        BentLegContact(lv::GarmentStyle::PleatedSkirt);
         GarmentLayers();
         FitAndPersistence();
+        RefitPreservesClothPins();
         lv::HumanMeasurements invalid;
         invalid.HeightCm = std::numeric_limits<float>::quiet_NaN();
         test::Rejects([&] { lv::MakeHumanModel(lv::HumanPreset::Male, invalid); }, "nonfinite measurements are rejected");

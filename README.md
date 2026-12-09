@@ -90,6 +90,22 @@ cmake --build --preset windows-release --target minvex_cloth
 
 설치 SDK의 Quick Start 전체 예제에서도 `minvex_cloth` 타깃을 빌드할 수 있습니다.
 
+#### 후디와 와이드진 착장 실행
+
+현재 소스의 `minvex_wardrobe`는 남녀 프리셋에 원본 GLB 후디와 와이드진을 M으로 맞춰 입힌 상태에서 시작합니다. 예제와 Editor는 함께 제공되는 의상·액세서리 GLB 13종의 표면, UV와 재질을 사용합니다. 원단은 경량 메시로 시뮬레이션하고 그 움직임을 원본 메시 표면에 전달합니다. **Run**, **Sit**, **Step 1/60 s**로 움직임을 살펴보고, 같은 카메라에서 **Pattern**, **Pose**, **Cloth**를 비교합니다. **Inspect contact**는 재생을 멈추고 인체 관통 깊이와 의상 삼각형 교차 수를 표시합니다. [착장 Quick Start](docs/API.md#후디와-와이드진-quick-start)
+
+Editor에서 호환 리그가 있는 인체를 가져온 뒤 **Add garment**로 원본 의상을 입힐 수 있습니다. **Model**에서 다른 호환 인체로 바꾸면 같은 의상을 새 체형에 맞춥니다. Quick Start에는 `--bodies left.glb right.glb`로 인체 두 개를 지정할 수 있습니다. [가져온 인체 요구사항](docs/API.md#의상-제작-및-피팅)
+
+```powershell
+cmake --preset windows-release
+cmake --build --preset windows-release --target minvex_wardrobe
+& .\out\build\windows-release\bin\minvex_wardrobe.exe
+```
+
+캐주얼·스포츠·외출복을 남녀 착용자에게 입혀 비교하려면 `minvex_wardrobe --showcase`를 실행합니다. 처음에는 크루넥·슬림핏 티셔츠와 운동용 반바지를 입은 두 착용자가 같은 시점에 걷고, 이어서 다른 착장으로 전환됩니다. 화면에서 착장, 걷기·달리기·앉기, 정면·사선·옆면을 선택하고 현재 자세의 인체 관통을 확인할 수 있습니다. `--bodies left.glb right.glb`는 이 모드에서도 사용할 수 있습니다.
+
+이 소스에서 빌드한 SDK는 설치된 Quick Start에 `minvex_wardrobe`와 정면·측면 기준 캡처를 포함합니다. Windows에서는 `windows-release-examples` 프리셋을, macOS에서는 전체 예제 옵션을 사용합니다.
+
 #### 지형 측량·적재 미리보기
 
 현재 소스의 Quick Start 전체 예제에 `minvex_survey`와 `minvex_load_planning`이 포함됩니다. 측량 예제에서 **Shift+클릭**으로 두 점을 측정하고, **O**로 원근·직교를 바꾸고, **C**로 등고선을 표시합니다. 인자를 생략하면 산악 지형을 생성합니다. 적재 예제의 **Preview gravity**를 누르면 팔레트 가장자리에 걸친 상자가 기울고 떨어지는 과정이 청록색 윤곽으로 재생됩니다. 재생 후 **Apply result**를 눌러야 상자의 위치와 회전이 배치에 반영됩니다. **Discard**로 미리보기를 닫거나 상자를 드래그·방향키로 옮겨 새로 검사할 수 있습니다. 이 예제는 선택형 `minvex::physics` 컴포넌트를 사용합니다.
@@ -217,7 +233,7 @@ Editor의 **Window → Particles**에서 객체에 효과를 만들고, 이미�
 
 Editor의 **Hierarchy → + Human**에서 남성·여성 기본 인체 모델을 추가합니다. **Inspector → Body measurements**에서 키, 몸무게, 가슴·허리·엉덩이 둘레, 팔다리와 몸통 길이 등 13개 치수를 조절할 수 있습니다. C++에서는 `minvex::assets`의 `MakeHumanModel()`로 생성하며, 장면에는 모델의 프리셋과 입력 치수가 저장됩니다. [기본 인체 모델 API](docs/API.md#기본-인체-모델) · [원본 모델 및 라이선스](NOTICE)
 
-인체를 선택하고 **Inspector → Add garment**에서 상의, 하의, 신발, 모자·안경·헤드폰·가방을 입힐 수 있습니다. 기본 13종은 Minvex가 저폴리 메시로 생성합니다. **Garment fitting**에서 고정 패턴과 체형 맞춤을 선택하고 요청한 신발 길이와 적용된 길이를 확인할 수 있습니다. 원단 미리보기는 정착 상태와 인체 관통 위치를 표시합니다. 제작한 의상은 **Add garment → Fit imported asset**에서 입힌 뒤 **Show source alignment**로 기준 인체와 정렬된 패턴, 고정점 및 충돌 캡슐을 함께 확인할 수 있습니다. [의상 제작 및 피팅 API](docs/API.md#의상-제작-및-피팅)
+인체를 선택하고 **Inspector → Add garment**에서 상의, 하의, 신발, 모자·안경·헤드폰·가방을 입힐 수 있습니다. Minvex는 기본 13종의 메시를 생성합니다. 원단 패턴에는 솔기·시보리·주름과 반복 텍스처가, 신발과 액세서리에는 부품 형상과 재질색이 포함됩니다. **Garment fitting**에서 고정 패턴과 체형 맞춤을 선택하고 요청한 신발 길이와 적용된 길이를 확인할 수 있습니다. 원단 미리보기는 정착 상태와 인체 관통 위치를 표시합니다. 제작한 의상은 **Add garment → Fit imported asset**에서 입힌 뒤 **Show source alignment**로 기준 인체와 정렬된 패턴, 고정점 및 충돌 캡슐을 함께 확인할 수 있습니다. [의상 제작 및 피팅 API](docs/API.md#의상-제작-및-피팅)
 
 ## 실행 요구사항
 

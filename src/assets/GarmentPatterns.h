@@ -22,12 +22,18 @@ struct GarmentFigure {
 };
 
 struct GarmentPattern {
+    struct SleeveVertex { std::uint32_t Index; int Side; std::uint32_t Armhole; };
     MeshData Mesh;
     std::vector<std::uint32_t> Pins;
     float ShoeLengthMm = 0;
+    std::vector<std::uint32_t> ChestAnchors;
+    std::vector<std::int8_t> TrouserLegs; // Positive/negative leg ownership, zero for the shared waist and crotch.
+    std::vector<SleeveVertex> Sleeves; // Armhole is the shared seam vertex on this lengthwise row.
 };
 
 GarmentPattern CutGarment(const GarmentFigure& figure, const GarmentSpec& spec);
-void FinishGarmentMesh(MeshData& mesh);
+void FinishGarmentMesh(MeshData& mesh,bool smoothSeams = false);
+MeshData FitAuthoredGarment(const GarmentSpec& spec,const GarmentFigure& figure,const ModelAsset& body,
+                            const GarmentPattern& pattern,GarmentSimulationMesh* simulation,float& heelLift);
 
 } // namespace lv::detail

@@ -132,13 +132,18 @@ ObjectId Scene::AddModel(ModelHandle model, const Transform& transform, ObjectId
         if (garment->UsesCloth) {
             if (cloths_.size() == MaxClothInstances) { throw std::invalid_argument("Scene cloth instance limit exceeded."); }
             const auto world = parent ? GetWorldTransform(parent)*transform.Matrix() : transform.Matrix();
-            fabric = PrepareCloth(model,world,garment->Pins,garment->Fabric);
+            const auto pose=parent && garment->SimulationMesh ? std::optional{EvaluatePose(parent)} : std::nullopt;
+            fabric = PrepareCloth(model,world,garment->Pins,garment->Fabric,pose ? &*pose : nullptr);
         }
     }
     const auto id = CreateObject(model->Human ? HumanModelName(model->Human->Preset) :
         model->Garment ? GarmentName(model->Garment->Spec.Style) : std::string(utf8Name.begin(), utf8Name.end()), parent);
     if (fabric) {
         try { cloths_.emplace(id,std::move(fabric)); }
+        catch (...) { RemoveObject(id); throw; }
+    }
+    if (model->Garment && model->Garment->Spec.Style==GarmentStyle::Handbag) {
+        try { handbags_.try_emplace(id); }
         catch (...) { RemoveObject(id); throw; }
     }
     auto& object = objects_.at(id);
@@ -214,16 +219,13 @@ void Scene::SetTransform(ObjectId id, const Transform& transform) {
     (void)GetObject(id);
     (void)transform.Matrix().NormalMatrix();
     objects_.at(id).LocalTransform = transform;
+    if (const auto it=handbags_.find(id);it!=handbags_.end()) { it->second.reset(); }
 }
 
 void Scene::SetVisible(ObjectId id, bool visible) { (void)GetObject(id); objects_.at(id).Visible = visible; }
 void Scene::SetModel(ObjectId id, ModelHandle model) {
     ValidateSocketModel(id, model); AnimationPlayer animation; animation.Bind(model);
     const auto& previous = GetObject(id);
-    if (previous.Model && previous.Model->Human && previous.Model != model &&
-        std::ranges::any_of(order_, [&](ObjectId childId) { return GarmentWearer(GetObject(childId)) == id; })) {
-        throw std::invalid_argument("Remove fitted garments before replacing their human model.");
-    }
     if (model && model->Garment && previous.Parent && GetObject(previous.Parent).Model != model->Garment->Body) {
         throw std::invalid_argument("The garment was fitted to a different human model.");
     }
@@ -233,15 +235,56 @@ void Scene::SetModel(ObjectId id, ModelHandle model) {
     if (!model && previous.SharedSkeleton) { throw std::invalid_argument("Clear Shared Skeleton before detaching its model."); }
     auto binding = previous.SharedSkeleton ? BindSkeleton(*previous.SharedSkeleton, model->Skeleton) : SkeletonBinding{};
     ValidateLeaderBinding(id, binding);
+    struct Refit {ObjectId Id; ModelHandle Asset; AnimationPlayer Player;};
+    std::vector<Refit> refits;
+    std::optional<decltype(cloths_)> nextCloths;
+    if (previous.Model && previous.Model!=model && !previous.Model->Skins.empty() && !previous.Model->Garment) {
+        for (const auto childId:order_) {
+            const auto& child=GetObject(childId);
+            if (child.Parent!=id || GarmentWearer(child)!=id) { continue; }
+            if (!model || !CanFitGarments(*model)) { throw std::invalid_argument("Replace a clothed body with a compatible fitting rig."); }
+            auto asset=MakeGarmentModel(model,child.Model->Garment->Spec);
+            const auto& fit=*asset->Garment;
+            AnimationPlayer player;
+            player.Bind(asset);
+            if (fit.UsesCloth) {
+                if (!nextCloths) { nextCloths=cloths_; }
+                if (nextCloths->size()>=MaxClothInstances && !nextCloths->contains(childId)) {
+                    throw std::invalid_argument("Scene cloth instance limit exceeded.");
+                }
+                nextCloths->insert_or_assign(childId,RefitCloth(childId,asset,GetWorldTransform(childId),fit.Pins,fit.Fabric));
+            }
+            refits.push_back({childId,std::move(asset),std::move(player)});
+        }
+    }
     if (model && model->Garment && model->Garment->UsesCloth) {
         if (cloths_.size() >= MaxClothInstances && !cloths_.contains(id)) {
             throw std::invalid_argument("Scene cloth instance limit exceeded.");
         }
-        auto cloth = PrepareCloth(model,GetWorldTransform(id),model->Garment->Pins,model->Garment->Fabric);
+        const auto& fit=*model->Garment;
+        const auto* old=previous.Model ? previous.Model->Garment.get() : nullptr;
+        const bool samePattern=old && old->Spec.Style==fit.Spec.Style && old->Spec.Source==fit.Spec.Source &&
+            (fit.Spec.Style!=GarmentStyle::Custom || old->Spec.Region==fit.Spec.Region);
+        const auto world=GetWorldTransform(id);
+        std::shared_ptr<detail::ClothInstance> cloth;
+        if (samePattern) {
+            cloth=RefitCloth(id,model,world,fit.Pins,fit.Fabric);
+        } else {
+            const auto pose=previous.Parent && fit.SimulationMesh ? std::optional{EvaluatePose(previous.Parent)} : std::nullopt;
+            cloth=PrepareCloth(model,world,fit.Pins,fit.Fabric,pose ? &*pose : nullptr);
+        }
         cloths_.insert_or_assign(id,std::move(cloth));
     } else { cloths_.erase(id); }
+    if (model && model->Garment && model->Garment->Spec.Style==GarmentStyle::Handbag) { handbags_[id].reset(); }
+    else { handbags_.erase(id); }
     objects_.at(id).Model = std::move(model); objects_.at(id).Animation = std::move(animation);objects_.at(id).MaterialOverrides.clear();
     objects_.at(id).SkeletonMap = std::move(binding);
+    if (nextCloths) { nextCloths->erase(id); cloths_.swap(*nextCloths); }
+    for (auto& refit:refits) {
+        auto& child=objects_.at(refit.Id);
+        child.Model=std::move(refit.Asset);
+        child.Animation=std::move(refit.Player);
+    }
 }
 void Scene::SetHumanMeasurements(ObjectId id, const HumanMeasurements& measurements) {
     (void)GetObject(id);
@@ -289,7 +332,7 @@ void Scene::SetHumanMeasurements(ObjectId id, const HumanMeasurements& measureme
             if (cloths.size() >= MaxClothInstances && !cloths.contains(worn.Id)) {
                 throw std::invalid_argument("Scene cloth instance limit exceeded.");
             }
-            cloths.insert_or_assign(worn.Id,PrepareCloth(worn.Model,GetWorldTransform(worn.Id),garment.Pins,garment.Fabric));
+            cloths.insert_or_assign(worn.Id,RefitCloth(worn.Id,worn.Model,GetWorldTransform(worn.Id),garment.Pins,garment.Fabric));
         }
         cloths_.swap(cloths);
     }
@@ -363,16 +406,17 @@ std::size_t Scene::ReplaceModel(ModelHandle previous, ModelHandle replacement) {
         if (!model) { continue; }
         ModelHandle next;
         if (model == previous) {
-            if (replacement->Garment || model->Garment || (model->Human &&
-                std::ranges::any_of(order_, [&](ObjectId childId) { return GarmentWearer(GetObject(childId)) == id; }))) {
+            if (replacement->Garment || model->Garment) {
                 throw std::invalid_argument("Use the garment and human measurement APIs to update fitted models.");
             }
             next = replacement;
-        } else if (model->Garment && model->Garment->Spec.Source == previous) {
+        } else if (model->Garment && (model->Garment->Spec.Source == previous || model->Garment->Body == previous)) {
             auto spec = model->Garment->Spec;
-            spec.Source = replacement;
-            next = MakeGarmentModel(model->Garment->Body,spec);
-            if (!spec.CustomPins.empty()) {
+            const bool sourceChanged=spec.Source==previous;
+            if (sourceChanged) { spec.Source=replacement; }
+            const auto body=model->Garment->Body==previous ? replacement : model->Garment->Body;
+            next = MakeGarmentModel(body,spec);
+            if (sourceChanged && !spec.CustomPins.empty()) {
                 const auto& oldMesh = model->Meshes.front().Primitives.front().Geometry;
                 const auto& newMesh = next->Meshes.front().Primitives.front().Geometry;
                 if (oldMesh.Vertices.size() != newMesh.Vertices.size() || oldMesh.Indices != newMesh.Indices) {
@@ -382,7 +426,7 @@ std::size_t Scene::ReplaceModel(ModelHandle previous, ModelHandle replacement) {
             if (next->Garment->UsesCloth && cloths_.contains(id)) {
                 if (!newCloths) { newCloths = cloths_; }
                 const auto& garment = *next->Garment;
-                newCloths->insert_or_assign(id,PrepareCloth(next,GetWorldTransform(id),garment.Pins,garment.Fabric));
+                newCloths->insert_or_assign(id,RefitCloth(id,next,GetWorldTransform(id),garment.Pins,garment.Fabric));
             }
         } else { continue; }
         ValidateSocketModel(id,next);
@@ -398,7 +442,9 @@ std::size_t Scene::ReplaceModel(ModelHandle previous, ModelHandle replacement) {
             }
             ValidateMaterial(material,*next);
         }
-        auto player = object.Animation; player.Rebind(next);
+        auto player = object.Animation;
+        if (next->Garment && next->Garment->Body!=model->Garment->Body) { player.Bind(next); }
+        else { player.Rebind(next); }
         pending.push_back({id,std::move(next),std::move(player),std::move(binding)});
     }
     if (newCloths) { cloths_.swap(*newCloths); }
@@ -472,7 +518,8 @@ std::vector<RenderItem> Scene::CollectRenderItems(const std::array<std::uint32_t
         if (object.Model && object.Animation.Model() != object.Model) { throw std::invalid_argument("Scene-owned player was rebound; use Scene::SetModel."); }
         if (state.Visible && object.Model) {
             auto cloth = cloths_.empty() ? nullptr : GetClothSurface(id);
-            const auto pose = !cloth && (object.LeaderPose || object.Animation.NeedsEvaluation() || GarmentWearer(object)) ? ResolvePose(id, poses) : nullptr;
+            const auto pose = !cloth && (object.LeaderPose || object.Animation.NeedsEvaluation() || GarmentWearer(object) || HighHeelLift(object))
+                ? ResolvePose(id, poses) : nullptr;
             result.push_back({id, object.Model, state.World,&object.Animation,&object.MaterialOverrides,pose,std::move(cloth)});
         }
     }
@@ -498,6 +545,7 @@ void Scene::RemoveObject(ObjectId id) {
     for (const auto removedId : removed) {
         EraseParticleEffect(removedId);
         cloths_.erase(removedId);
+        handbags_.erase(removedId);
         const auto& key = objects_.at(removedId).UserKey;
         if (!key.empty()) { userKeys_.erase(key); }
         objects_.erase(removedId);

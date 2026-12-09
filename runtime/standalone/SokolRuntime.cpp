@@ -260,7 +260,7 @@ void Frame(void* user) noexcept {
             catch (...) { runtime.Capture(ErrorCode::CallbackFailure,"Handle exceptions inside OnFrame or return control without throwing."); }
         }
         if (runtime.Stop()) { sapp_quit(); return; }
-        if (runtime.Options.AdvanceCloth && runtime.State.World.HasCloth()) {
+        if (runtime.Options.AdvanceCloth && runtime.State.World.HasGarmentDynamics()) {
             runtime.State.World.UpdateCloth(info.DeltaTimeSeconds);
         }
         if (runtime.Options.AdvanceParticles && runtime.State.World.HasParticleEffects()) {

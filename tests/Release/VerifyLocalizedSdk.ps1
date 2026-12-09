@@ -121,6 +121,15 @@ if ($LASTEXITCODE -ne 0 -or (Get-Item -LiteralPath $object).LastWriteTimeUtc -le
 }
 Write-Host 'Verified Korean MSVC /showIncludes and incremental rebuild from an installed SDK header.'
 
+$capture = Join-Path $build 'minvex_wardrobe_capture.exe'
+Push-Location -LiteralPath $build
+try {
+    & $capture
+    if ($LASTEXITCODE -ne 0) { throw 'Wardrobe capture from the relocated SDK failed.' }
+} finally {
+    Pop-Location
+}
+
 function Invoke-HeadlessCMake([string[]]$Arguments) {
     $info = [System.Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
     $info.UseShellExecute = $false
@@ -158,20 +167,20 @@ exit $LASTEXITCODE
 $headlessBuild = Join-Path $verificationRoot '콘솔 없는 빌드'
 if ($Configuration -eq 'Release' -and $manifest.runtime -eq 'MultiThreadedDLL') {
     Invoke-HeadlessCMake @('-S', (Join-Path $SdkData 'examples/QuickStart'),
-        '--preset', 'windows-release', '-B', $headlessBuild, "-DMinvex_ROOT=$localizedSdk",
+        '--preset', 'windows-release-examples', '-B', $headlessBuild, "-DMinvex_ROOT=$localizedSdk",
         '-DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF')
 } else {
-    Invoke-HeadlessCMake ($options + @('-B', $headlessBuild, '-DMINVEX_QUICKSTART_BUILD_EXTRAS=OFF'))
+    Invoke-HeadlessCMake ($options + @('-B', $headlessBuild))
 }
-Invoke-HeadlessCMake @('--build', $headlessBuild)
+Invoke-HeadlessCMake @('--build', $headlessBuild, '--target', 'minvex_quickstart', 'minvex_wardrobe', 'minvex_wardrobe_capture')
 $headlessObject = Join-Path $headlessBuild 'CMakeFiles/minvex_quickstart.dir/Main.cpp.obj'
 $headlessTimestamp = (Get-Item -LiteralPath $headlessObject).LastWriteTimeUtc
-Invoke-HeadlessCMake @('--build', $headlessBuild)
+Invoke-HeadlessCMake @('--build', $headlessBuild, '--target', 'minvex_quickstart')
 if ((Get-Item -LiteralPath $headlessObject).LastWriteTimeUtc -ne $headlessTimestamp) {
     throw 'The unchanged headless Quick Start unexpectedly rebuilt.'
 }
 Add-Content -LiteralPath $SdkHeader -Value '// Minvex SDK headless dependency rebuild probe'
-Invoke-HeadlessCMake @('--build', $headlessBuild)
+Invoke-HeadlessCMake @('--build', $headlessBuild, '--target', 'minvex_quickstart')
 if ((Get-Item -LiteralPath $headlessObject).LastWriteTimeUtc -le $headlessTimestamp) {
     throw 'Headless Ninja did not recompile the Quick Start after changing the installed Viewer.h.'
 }

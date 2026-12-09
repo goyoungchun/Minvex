@@ -203,7 +203,7 @@ Result<void> EditorDocument::SetGarment(ObjectId object,const GarmentSpec& spec)
     });
 }
 Result<void> EditorDocument::UpdateGarmentPreview(double deltaSeconds) {
-    return Edit([&] { if (world_.HasCloth()) { world_.UpdateCloth(deltaSeconds); } });
+    return Edit([&] { if (world_.HasGarmentDynamics()) { world_.UpdateCloth(deltaSeconds); } });
 }
 Result<void> EditorDocument::ReimportModel(AssetId asset) {
     auto previous = registry_.Find(asset);

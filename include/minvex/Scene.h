@@ -21,6 +21,7 @@ namespace detail {
 class ParticleColliders;
 struct SceneParticles;
 struct ClothInstance;
+struct HandbagDynamics;
 class ParticleRenderer;
 std::uint64_t SceneRenderSignature(const Scene&, const Camera&, std::uint64_t geometry);
 }
@@ -251,10 +252,14 @@ public:
     void SetCloth(ObjectId id, std::span<const std::uint32_t> pins = {}, const ClothMaterial& material = {});
     void ClearCloth(ObjectId id);
     bool HasCloth() const noexcept { return !cloths_.empty(); }
+    bool HasGarmentDynamics() const noexcept { return HasCloth() || !handbags_.empty(); }
+    bool IsHandbagHeld(ObjectId id) const;
     std::shared_ptr<const ClothSurface> GetClothSurface(ObjectId id) const; // Empty when unbound.
     std::optional<ClothMotion> GetClothMotion(ObjectId id) const; // Empty when unbound.
     // Sample vertices, edge midpoints and face centers against the posed wearer, independent of camera and visibility.
     GarmentContactReport InspectGarmentContact(ObjectId id, float toleranceMeters = .001f) const;
+    // Both IDs must identify distinct garments on the same wearer. Includes posed and simulated meshes.
+    GarmentLayerContactReport InspectGarmentLayerContact(ObjectId first, ObjectId second) const;
     // Current world-space capsules used by a worn garment. Does not include application-supplied colliders.
     std::vector<ClothCapsule> GetGarmentColliders(ObjectId id) const;
     void SetClothEnvironment(ObjectId id, ClothEnvironment environment);
@@ -262,6 +267,8 @@ public:
     void SetClothPinTargets(ObjectId id, std::span<const Vec3> worldTargets);
     void ResetCloth(ObjectId id); // Restore rest shape at the current transform and clear velocities.
     void UpdateCloth(double deltaSeconds);
+    // Optional CPU timing of the most recent call. No clock sampling in the single-argument overload.
+    void UpdateCloth(double deltaSeconds, ClothUpdateTiming& timing);
     Mat4 GetWorldTransform(ObjectId id) const;
     std::vector<RenderItem> CollectRenderItems() const;
     // Closest two-sided LOD0 triangle after pose, morphs or cloth.
@@ -291,16 +298,22 @@ private:
     std::vector<ObjectId> order_;
     std::unique_ptr<detail::SceneParticles> particles_;
     std::unordered_map<ObjectId, std::shared_ptr<detail::ClothInstance>> cloths_;
+    std::unordered_map<ObjectId,std::shared_ptr<detail::HandbagDynamics>> handbags_;
+    std::optional<Mat4> HandbagWorld(ObjectId id) const;
     detail::ClothInstance& RequireCloth(ObjectId id);
+    void UpdateClothImpl(double deltaSeconds, ClothUpdateTiming* timing);
     static std::shared_ptr<detail::ClothInstance> PrepareCloth(const ModelHandle& model, const Mat4& world,
-        std::span<const std::uint32_t> pins, const ClothMaterial& material);
+        std::span<const std::uint32_t> pins, const ClothMaterial& material,const EvaluatedPose* pose=nullptr);
+    std::shared_ptr<detail::ClothInstance> RefitCloth(ObjectId id,const ModelHandle& model,const Mat4& world,
+        std::span<const std::uint32_t> pins,const ClothMaterial& material) const;
     ObjectId GarmentWearer(const SceneObject& object) const;
+    std::optional<float> HighHeelLift(const SceneObject& wearer) const;
     void CopyGarmentClothTo(Scene& target) const;
     bool measureParticleUpdates_ = false;
     std::optional<ParticleUpdateStatistics> particleUpdateStatistics_;
     std::vector<RenderItem> CollectRenderItems(const std::array<std::uint32_t, 2>* colliderGroups, ObjectId only = NoObject) const;
     std::uint64_t ParticleRenderSignature() const;
-    bool ParticleObjectVisible(ObjectId id) const;
+    bool HierarchyVisible(ObjectId id) const;
     void EraseParticleEffect(ObjectId id) noexcept;
     void CopyParticleEffectsTo(Scene& snapshot) const;
     void ReuseParticlePreviewsFrom(Scene& previous) noexcept;

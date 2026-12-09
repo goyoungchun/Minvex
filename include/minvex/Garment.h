@@ -23,7 +23,7 @@ struct GarmentFit {
 struct GarmentSpec {
     GarmentStyle Style = GarmentStyle::CrewNeckTee;
     GarmentFit Fit;
-    // Custom only: one static triangle primitive, authored over ReferenceBody in metres.
+    // Custom: one aligned static primitive in metres. A named style fits one static catalog mesh to that style.
     ModelHandle Source;
     HumanPreset ReferenceBody = HumanPreset::Male;
     GarmentRegion Region = GarmentRegion::UpperBody;
@@ -59,6 +59,25 @@ struct GarmentContactReport {
     std::vector<GarmentPenetration> Penetrations;
 };
 
+struct GarmentLayerCrossing {
+    Vec3 Start, End; // Noncoplanar intersection segment in world metres.
+};
+
+struct GarmentLayerContactReport {
+    std::size_t CrossingCount = 0; // Triangle pairs crossing over 0.1 mm.
+    std::vector<GarmentLayerCrossing> Crossings; // At most 256 segments for inspection.
+};
+
+struct GarmentRenderAttachment {
+    std::uint32_t Triangle; // Simulation triangle index.
+    std::array<float,3> Weights;
+};
+
+struct GarmentSimulationMesh {
+    MeshData Geometry;
+    std::vector<GarmentRenderAttachment> Attachments; // One per authored render vertex, in render order.
+};
+
 struct GarmentData {
     GarmentSpec Spec;
     ModelHandle Body;
@@ -69,13 +88,21 @@ struct GarmentData {
     bool UsesCloth = false;
     float FittedShoeLengthMm = 0; // Exterior length, including body and material clearance.
     GarmentFitReport FitReport;
+    std::shared_ptr<const GarmentSimulationMesh> SimulationMesh; // Optional proxy. Pins then index its vertices.
+    float HeelLiftMeters = 0; // Standing pose lift for authored heels.
 };
 
 const char* GarmentName(GarmentStyle style);
 GarmentRegion GetGarmentRegion(GarmentStyle style);
 bool IsFabricGarment(GarmentStyle style);
+// Filename of the supplied static GLB for a named style. Empty for Custom.
+const char* GarmentSourceFilename(GarmentStyle style);
+// Locates the shipped catalog near the executable or current directory. Empty when unavailable.
+std::filesystem::path FindGarmentSourceDirectory(const std::filesystem::path& executable = {});
 
-// Builds an immutable asset. The body must come from MakeHumanModel.
+// Built-in figures and aligned, single-primitive skinned bodies with the fitting joint names.
+bool CanFitGarments(const ModelAsset& body) noexcept;
+// Builds an immutable asset for a body accepted by CanFitGarments.
 // Invalid dimensions, source geometry or unsupported inputs throw std::invalid_argument.
 ModelHandle MakeGarmentModel(const ModelHandle& body, const GarmentSpec& spec = {});
 

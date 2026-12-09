@@ -227,7 +227,11 @@ Editor의 **Hierarchy → + Human**에서 모델을 추가한 뒤 **Inspector �
 
 ### 의상 제작 및 피팅
 
-`MakeGarmentModel(body, spec)`은 미터 단위의 불변 의상 메시를 생성합니다. `minvex::assets`는 남성·여성 기본 인체의 기준 단면과 본 위치를 사용합니다. 기본 패턴은 크루넥·슬림핏 티셔츠, 드레스 셔츠, 후디, 와이드진, 운동용 반바지, 플리츠 스커트, 스니커즈, 하이힐, 야구 모자, 안경, 헤드폰과 가방입니다. 장면에 넣을 때는 `minvex::scene`의 `WearGarment`로 인체 자식 객체를 만들고 `SetGarment`로 같은 객체의 치수를 갱신합니다. [Garment.h](../include/minvex/Garment.h) · [Scene.h](../include/minvex/Scene.h)
+`MakeGarmentModel(body, spec)`은 미터 단위의 불변 의상 메시를 생성합니다. `minvex::assets`는 기본 인체와 호환되는 외부 인체의 실제 메시 단면과 관절을 사용합니다. 기본 패턴은 크루넥·슬림핏 티셔츠, 드레스 셔츠, 후디, 와이드진, 운동용 반바지, 플리츠 스커트, 스니커즈, 하이힐, 야구 모자, 안경, 헤드폰과 가방입니다. 장면에 넣을 때는 `minvex::scene`의 `WearGarment`로 인체 자식 객체를 만들고 `SetGarment`로 같은 객체의 치수를 갱신합니다. [Garment.h](../include/minvex/Garment.h) · [Scene.h](../include/minvex/Scene.h)
+
+같은 패턴의 치수를 다시 맞추면 현재 천의 충돌 환경과 중력·바람 설정을 이어받습니다. 고정점의 정점 목록이 같으면 앱에서 지정한 월드 좌표 목표도 이어받습니다. 새 형상에서 천의 움직임은 다시 계산합니다.
+
+가져온 인체는 발바닥이 Y=0 근처이며 +Y가 위, +Z가 앞, +X가 왼쪽인 미터 단위 T포즈로 내보냅니다. 변환을 베이크한 단일 스킨, 단일 메시와 삼각형 프리미티브를 사용합니다. 입력 범위는 키 1.15–2.45m, 삼각형 50,000개 이내입니다. 스킨에는 `Pelvis`, `Belly`, `Chest`, `Neck`, `Head`와 양쪽의 `UpperArm`, `Forearm`, `Palm`, `Hip`, `Shin`, `Foot`, `Toes`에 각각 `.L` 또는 `.R` 접미사를 붙인 관절이 필요합니다. 충돌에는 몸 바깥을 향하는 면과 닫힌 피부 표면이 필요합니다. `CanFitGarments`로 가져온 자산의 구조를 검사하고 `MakeGarmentModel`은 기준 자세도 검증합니다. `Scene::SetModel`로 호환 인체를 교체하면 착장된 의상을 함께 다시 맞춥니다. Editor의 **Body measurements**는 생성 인체를 편집합니다. 가져온 인체는 원본에서 체형을 수정한 뒤 다시 가져오거나 다른 인체 모델로 교체합니다.
 
 ```cpp
 #include <minvex/Garment.h>
@@ -248,11 +252,28 @@ scene.UpdateCloth(1.0 / 60.0);
 
 `model->Garment->FitReport`에서 요청값(`Requested`), 기준 인체(`PatternReference`), 체형 맞춤 여부(`BodyAdapted`)와 자세 적용 전 메시 경계(`RestBoundsMeters`)를 읽습니다. 신발은 그레이딩 직후의 길이(`ShoeLengthAfterGradingMm`), 발 여유를 적용한 패턴 길이(`AppliedShoeLengthMm`), 발 여유로 길이를 늘렸는지(`ShoeLengthIncreasedForClearance`)를 제공하며 `FittedShoeLengthMm`도 패턴 길이를 계속 반환합니다. 밑창 등 디테일을 포함한 메시 전체 치수는 경계에서 읽습니다.
 
-원단은 고정점과 본을 따라 움직입니다. 천 솔버는 상·하의의 인체 캡슐 충돌 뒤 자세를 적용한 인체 삼각형 표면을 사용해 움직이는 천 정점의 근거리 관통을 보정합니다. 체형 맞춤 원단은 자세에 맞춘 늘어남과 굽힘 기준을 사용합니다. 신발과 액세서리는 부위별 본 자세를 따릅니다. `scene.InspectGarmentContact(worn)`은 화면과 독립적으로 LOD0 정점, 변의 중점, 면 중심을 샘플링합니다. 보고서는 검사 수, 최대 깊이, 허용오차를 넘은 지점의 의상 삼각형 번호와 월드 좌표를 담습니다. 기본 허용오차는 1mm이며 깊이는 현재 인체 표면의 가장 가까운 점까지의 거리입니다. 샘플 사이에 생기는 교차는 놓칠 수 있습니다. `GetGarmentColliders()`는 현재 의상에 적용되는 SDK 캡슐을 반환합니다. [천 시뮬레이션](#천-시뮬레이션)
+원단은 고정점과 본을 따라 움직입니다. 천 솔버는 상·하의의 인체 캡슐 충돌 뒤 자세를 적용한 인체 삼각형 표면을 사용해 움직이는 천 정점의 근거리 관통을 보정합니다. 내장 와이드진·반바지는 각 바짓가랑이를 해당 다리에 바인딩하고, 가랑이 주변의 긴 변은 중점에서도 인체 접촉을 샘플링합니다. 카탈로그 상의는 착용자의 가슴 단면에 맞춰 옆선의 여유를 조절하고, 몸판에 가까운 흉곽의 스키닝 가중치를 반영합니다. 플리츠 치마는 골반에서 양쪽 허벅지로 가중치를 분산하고, 앉을 때 두 다리를 함께 감싸는 충돌면을 사용합니다. 체형 맞춤 원단은 자세에 맞춘 늘어남과 굽힘 기준을 사용합니다. 신발과 액세서리는 부위별 본 자세를 따릅니다. `scene.InspectGarmentContact(worn)`은 화면과 독립적으로 LOD0 정점, 변의 중점, 면 중심을 샘플링합니다. 보고서는 검사 수, 최대 깊이, 허용오차를 넘은 지점의 의상 삼각형 번호와 월드 좌표를 담습니다. 기본 허용오차는 1mm이며 깊이는 현재 인체 표면의 가장 가까운 점까지의 거리입니다. 샘플 사이에 생기는 교차는 놓칠 수 있습니다. `GetGarmentColliders()`는 현재 의상에 적용되는 SDK 캡슐을 반환합니다. [천 시뮬레이션](#천-시뮬레이션)
 
-사용자 모델은 `GarmentStyle::Custom`, `Source`, `ReferenceBody`, `Region`을 설정합니다. `Source`는 단일 정적 삼각형 프리미티브입니다. **Source alignment** 또는 `OffsetMeters`, `RotationDegrees`, `SourceScale`로 지정한 인체 프리셋의 +Z 방향, 미터 단위 T자 자세에 정렬합니다. UV와 재질을 유지하고 형상과 노멀을 갱신합니다. 천 물리는 원본 정점 번호의 `CustomPins`와 `CustomFabric`으로 조절합니다. 핀 목록이 비어 있으면 위쪽 솔기를 고정합니다. **Show source alignment**는 기준 인체, 정렬된 패턴, 고정점과 충돌 캡슐을 표시하고 원단에 사용할 수 있는지 검사합니다. 메시 위상 오류에는 삼각형이나 정점 번호가 표시됩니다. 천의 정점·삼각형·인스턴스 제한은 `Cloth.h`를 따릅니다. 잘못된 입력은 `std::invalid_argument`로 보고합니다.
+`InspectGarmentLayerContact(first, second)`는 같은 착용자의 서로 다른 두 의상에서 자세 또는 천 물리를 적용한 LOD0 삼각형을 검사합니다. 길이가 0.1mm를 넘는 비공면 교차 구간만 세고, `CrossingCount` 전체 개수와 시각화용 월드 좌표 구간을 최대 256개 반환합니다. 겹쳐 있는 면과 점 접촉은 집계 대상에서 제외됩니다. 잘못된 의상 조합은 `std::invalid_argument`로 보고합니다.
 
-의상 편집은 장면 소유 스레드에서 실행합니다. 장면 v22는 체형·사이즈·원단과 외부 소스 참조를 저장하며 로드 시 메시와 물리 바인딩을 재생성합니다. 기본 의상은 별도 모델 파일을 요구하지 않습니다. 외부 의상은 장면과 함께 소스 파일 및 의존성을 보관합니다. Editor의 **Apply fitting**은 Undo/Redo를 지원합니다.
+의상 스타일과 함께 `Source`를 지정하면 해당 스타일의 치수와 바인딩을 원본 에셋에 적용합니다. 카탈로그 원본은 +Y 위쪽, +Z 앞쪽입니다. 후디·셔츠·티셔츠와 운동용 반바지는 T포즈 기준 패턴에 맞춰 제작했습니다. 몸통과 소매, 골반과 바짓단은 각각 봉제선을 공유합니다. 목둘레·커프스·허리 고정점에서 멀어질수록 천이 자세를 따라갈 때 허용되는 변위가 커집니다. 상의는 면 원단, 운동용 반바지는 나일론 원단의 직조 질감과 광택을 사용합니다. `GarmentSourceFilename(style)`은 원본 파일 이름을, `FindGarmentSourceDirectory(executable)`는 실행 파일과 작업 디렉터리 근처의 에셋 폴더를 반환합니다. 원본 파일과 UV·텍스처를 보존합니다. 착장 메시에서는 일부 GLB의 막힌 허리·목·밑단을 열고, 한 짝으로 제공된 신발은 반대쪽에 대칭으로 배치합니다. 원단의 `GarmentData::SimulationMesh`는 물리용 정점과 렌더링 정점의 연결을 소유합니다. 이때 `Pins`는 물리 메시 정점 번호이며 `GetClothSurface`와 두 접촉 검사 API는 표시되는 LOD0 메시를 사용합니다.
+
+카탈로그 상의는 몸판과 소매를 따로 맞춥니다. 소매의 가중치는 암홀부터 위팔·아래팔·손목으로 양팔 각각에 분포하며, 팔꿈치 부근에서는 위팔과 아래팔의 움직임을 함께 적용합니다. 하의는 높이별 단면과 좌우 바짓단을 맞춥니다. 착장 표면은 천 솔버의 변형된 삼각형과 실제 인체 메시 접촉을 반영합니다. 원본 하이힐의 서기 자세는 발목을 기울이고 발볼에서 앞발이 펴지게 합니다. 체형 맞춤 모드에서는 뒤꿈치·발바닥 중앙·발볼에서 인체의 발바닥과 신발 안쪽 면을 맞춥니다. 자동 서기 자세는 Clip, Blend Tree 또는 Leader Pose를 사용하지 않는 인체에 적용됩니다. 실시간 의상과 신발에는 자세·모델에 따라 일부 교차가 남을 수 있습니다.
+
+카탈로그 원단의 UV 솔기 양쪽은 위치와 변형을 공유합니다. 플리츠 치마는 같은 높이에서 인체의 바깥쪽 접촉점을 찾아 두 다리를 감쌉니다. 같은 인체가 착용 중인 핸드백의 몸체는 하의 시뮬레이션에 접촉과 마찰을 전달합니다. 핸드백 접촉에는 손 관절을 따르는 상자 근사를 사용합니다.
+
+```cpp
+lv::AssetRegistry assets;
+const auto catalog = lv::FindGarmentSourceDirectory();
+lv::GarmentSpec hoodie;
+hoodie.Style = lv::GarmentStyle::Hoodie;
+hoodie.Source = assets.LoadModel(catalog / lv::GarmentSourceFilename(hoodie.Style));
+scene.WearGarment(body, hoodie);
+```
+
+자체 기준 자세와 핀으로 피팅할 때는 `GarmentStyle::Custom`, `Source`, `ReferenceBody`, `Region`을 설정합니다. `Source`는 한 재질을 쓰는 단일 정적 삼각형 프리미티브입니다. **Source alignment** 또는 `OffsetMeters`, `RotationDegrees`, `SourceScale`로 지정한 인체 프리셋의 +Y 위쪽, +Z 앞쪽, 미터 단위 T자 자세에 정렬합니다. UV와 재질을 유지하고 형상과 노멀을 갱신합니다. 천 물리는 원본 정점 번호의 `CustomPins`와 `CustomFabric`으로 조절합니다. 핀 목록이 비어 있으면 위쪽 솔기를 고정합니다. **Show source alignment**는 정렬된 패턴의 미터 단위 치수, 기준 인체, 고정점과 충돌 캡슐을 표시합니다. 부품·프리미티브 개수, 리그와 모프 위반에는 내보내기 단계에서 수정할 항목이 표시됩니다. 천 메시 위상 오류에는 삼각형이나 정점 번호가 표시됩니다. 천의 정점·삼각형·인스턴스 제한은 `Cloth.h`를 따릅니다. 잘못된 입력은 `std::invalid_argument`로 보고합니다.
+
+의상 편집은 장면 소유 스레드에서 실행합니다. 장면 v22는 체형·사이즈·원단과 외부 소스 참조를 저장하며 로드 시 메시와 물리 바인딩을 재생성합니다. 스타일과 원본 소스가 함께 저장된 장면은 이 조합을 지원하는 SDK가 필요합니다. `Source`가 비어 있는 스타일은 내장 패턴으로 생성됩니다. 소스를 사용하는 장면은 파일 및 의존성도 함께 보관합니다. Editor의 **Apply fitting**은 Undo/Redo를 지원합니다.
 
 ## 파티클 효과
 
@@ -463,11 +484,14 @@ scene.SetClothEnvironment(cape, air);
 - `UpdateCloth()`는 1/120초 고정 간격으로 실행합니다. 호출당 최대 0.1초를 누적하며 초과 시간은 버립니다. 0초는 진행하지 않습니다. Viewer는 기본적으로 `OnFrame` 뒤에 진행하며 `ViewerRunOptions::AdvanceCloth=false`로 직접 제어할 수 있습니다. Embedded는 `Update(scene, dt)`에서 진행하고 `Render()`는 현재 스냅샷을 사용합니다.
 - `GetClothSurface()`는 월드 공간 정점·법선과 경계를 담은 읽기 전용 소유 스냅샷을 반환합니다. 이전 스냅샷은 Scene이 다음 상태를 발행하거나 제거돼도 읽을 수 있습니다. 연결이 없으면 빈 핸들을 반환합니다. 렌더링, 그림자, 표면 피킹과 경계는 변형된 LOD0 형상을 사용합니다. Scene과 모델은 기존 소유 스레드·불변 에셋 계약을 따릅니다.
 - `GetClothMotion()`은 마지막으로 진행한 `UpdateCloth()`의 모든 하위 단계에서 측정한 최대 정점 속도(`PeakSpeed`, 월드 m/s)와 최대 속도가 30mm/s 이하로 연속 유지된 시뮬레이션 시간(`SlowSeconds`)을 반환합니다. 핀도 측정에 포함합니다. `IsSettled()`는 이 상태가 0.5초 이상 지속되었을 때 참입니다. 하위 단계가 실행되지 않으면 직전 값이 유지되며, 새 바인딩과 `ResetCloth()`는 이력을 초기화합니다. 천 바인딩이 없으면 빈 `std::optional`을 반환합니다.
+- `PeakPublishedDisplacement`는 마지막으로 진행한 호출 전후의 발행 메시에서 같은 정점을 비교한 최대 이동 거리(월드 m)입니다. `UpdateCloth(dt, timing)`에 `ClothUpdateTiming`을 전달하면 인체 메시와 겹 의상 충돌의 CPU 시간을 ms로 채웁니다. 자세 설정·인체 캡슐·제약 계산·발행·렌더 제출 시간은 각 충돌 항목에서 제외됩니다.
 - `ResetCloth()`는 현재 객체 변환에서 정지 상태의 메시를 다시 만듭니다. 바람·충돌체·핀 목표 설정은 유지되고 다음 단계부터 적용됩니다. `ClearCloth()`, 대상 모델 교체와 객체 제거는 바인딩을 해제합니다.
 
 한 장면당 천 16개, 인스턴스당 원본 정점 8,192개, 삼각형 16,384개, 캡슐 16개, 하위 단계당 1–16회 반복을 허용합니다. 입력 월드 좌표는 축별 ±1,000,000m, 중력은 ±1,000m/s², 바람은 ±100m/s입니다. 잘못된 형상·핀·시간·재질과 한도 초과는 `std::invalid_argument`로 보고합니다. 상세 재질 필드와 기본값은 공개 헤더를 참조합니다. [Cloth.h](../include/minvex/Cloth.h)
 
-충돌은 이산적으로 계산합니다. 일반 천에는 캡슐·수평 바닥을, 기본 인체에 착장한 상·하의에는 본을 따르는 캡슐과 자세를 적용한 인체 메시를 사용합니다. 겹쳐 입힐 때는 안쪽 의상을 먼저 생성하고, 바깥 의상의 `ClothEnvironment::CollideWithInnerGarments`를 켭니다. 바깥쪽 가동 정점은 같은 인체에 먼저 입힌 원단의 직전 스냅샷과 근거리에서 단방향으로 접촉합니다. 바깥을 향하는 면 감기 순서가 필요합니다. 천 자체 충돌, 연속 충돌 검출, 임의 삼각형 충돌체는 지원 범위 밖입니다. Scene v22가 재생성하는 착장 바인딩 외의 천 설정과 원단 겹 충돌 옵션은 앱에서 다시 설정합니다. [망토 Quick Start](../examples/QuickStart/Cloth.cpp)
+핸드백은 `Scene::UpdateCloth`의 1/120초 고정 단계에서 중력과 관성에 따라 움직입니다. `HasGarmentDynamics()`는 천이나 핸드백을 갱신할 수 있는지, `IsHandbagHeld(id)`는 손잡이를 실제로 잡고 있는지 반환합니다. 후자는 존재하지 않는 객체에 `std::invalid_argument`를 발생시킵니다. 오른손의 `Index1.R`~`Index3.R`, `Middle1.R`~`Middle3.R`, `Palm.R` 관절에서 파지를 판정합니다. 손을 펴면 가방이 떨어지고, 다시 잡으려면 손잡이 가까이에서 손가락을 굽혀야 합니다. 떨어진 가방의 바닥은 월드 Y=0입니다. 파지와 낙하 속도는 런타임 상태입니다. 가방 몸체와 손잡이는 보이는 천의 정점과 모서리 중점에 접촉하며 양쪽에 질량에 따른 보정을 적용합니다. `ClothUpdateTiming`의 `BagGarmentPairs`, `BagOverlappingPairs`, `BagSamplesConsidered`, `BagNarrowTests`, `BagContacts`, `BagCollisionMs`로 단계별 후보 수와 충돌 처리 시간을 확인할 수 있습니다.
+
+충돌은 이산적으로 계산합니다. 일반 천에는 캡슐·수평 바닥을, 기본 인체에 착장한 상·하의에는 본을 따르는 캡슐과 자세를 적용한 인체 메시를 사용합니다. 천 시뮬레이션을 사용하는 상의는 착장 순서와 관계없이 같은 착용자의 보이는 하의를 안쪽에 둡니다. 사용자 정의 의상은 `GarmentSpec::Region`으로 상의와 하의를 지정합니다. 앉을 때 상의 밑단은 골반과 허벅지 자세에 맞춰 하의의 변형된 표면을 따릅니다. 하의만 천 시뮬레이션을 끄면 상의는 스키닝된 하의 표면을 따르고, 두 의상 모두 천을 사용하면 기본으로 양방향 충돌을 계산합니다. 같은 부위에 여러 겹을 입힐 때는 안쪽 의상을 먼저 생성한 뒤 바깥 의상의 `ClothEnvironment::CollideWithInnerGarments`를 켭니다. 기본 단방향 모드는 바깥쪽 가동 정점과 안쪽 원단의 직전 스냅샷을 사용합니다. `ShareLayerCorrection`도 켜면 두 의상에 공통으로 실행되는 1/120초 하위 단계에서 양쪽 가동점에 역질량에 따른 보정을 나눕니다. 접촉 후보에는 양쪽 열린 가장자리 중점이 포함됩니다. 바깥을 향하는 면 감기 순서가 필요하며, 기본 와이드진의 허리단은 아래 솔기를 기준으로 움직입니다. 빠른 동작이나 큰 관통에서는 교차가 남을 수 있습니다. 천 자체 충돌, 연속 충돌 검출, 임의 삼각형 충돌체는 지원 범위 밖입니다. Scene v22가 재생성하는 착장 바인딩 외의 천 설정과 원단 겹 충돌 옵션은 앱에서 다시 설정합니다. [망토 Quick Start](../examples/QuickStart/Cloth.cpp)
 
 ### 지형 격자와 측량
 
@@ -550,9 +574,21 @@ int main() {
 | `minvex_quickstart_skinning` | 두 본과 정점 가중치, **Space** 재생 및 **Shift+Space** 정지 |
 | `minvex_quickstart_capture` | Embedded 렌더링, `straight.ppm`·`bent.ppm` 비교 |
 | `minvex_fitting` | 숫자 입력, 객체 피킹, 모델 교체와 치수선 갱신. `--exercise --frames 3`으로 입력·교체를 재현 |
+| `minvex_wardrobe` | 남녀 M 착장, 달리기·앉기·한 프레임 진행, 기준 재단·자세·천 비교, 인체 및 겹 의상 접촉 검사 |
+| `minvex_wardrobe_capture` | 같은 M 착장의 정면·측면을 PBR·1280×720 PPM으로 저장 |
 | `minvex_maintenance` | GLB 부품별 단계 이동·가시성·강조, 모델 교체, 한글 안내 및 부품 목록 |
 | `minvex_survey` | CSV 표고 격자, HiDPI 논리 좌표, 원근·직교 피킹, 등고선과 두 점 거리 |
 | `minvex_load_planning` | 포인터 캡처, 상자 받침, 팔레트 가장자리에서 기울고 떨어지는 강체 재생과 적용. `physics` 컴포넌트 필요 |
+
+#### 후디와 와이드진 Quick Start
+
+`minvex_wardrobe`는 두 인체를 생성하고 카탈로그 원본 후디와 와이드진을 맞춰 입힙니다. **Cloth**와 3/4 카메라로 시작하고, **Run** 또는 **Sit**을 누르면 두 프리셋이 같은 시점의 동작을 재생합니다. **Layer collision**을 양방향이나 단방향으로 전환하면 같은 시점까지 재시뮬레이션합니다. **Show pins**는 천의 고정점을, **Show pose weights**는 스키닝 정점의 가장 큰 관절 가중치를 표시합니다. [착장 소스](../examples/QuickStart/Wardrobe.cpp)
+
+**Inspect contact**는 현재 시점을 멈추고 후디·진 순서의 인체 최대 관통 깊이와 옷끼리 교차한 삼각형 쌍의 개수를 보여 줍니다. `--inspect-motion run` 또는 `--inspect-motion sit`은 동작에서 12자세를 샘플링해 같은 수치를 출력합니다. `--benchmark run` 또는 `--benchmark sit`은 Low·1280×720에서 목표 프레임 속도를 60으로 설정하고, 프레임 간격 p95와 자세·천·렌더 제출의 평균 CPU 시간을 출력합니다. 명령 끝에 `--bodies left.glb right.glb`를 추가하면 가져온 인체를 사용합니다.
+
+`minvex_wardrobe --showcase [--bodies left.glb right.glb]`는 왼쪽 남성과 오른쪽 여성 인체의 캐주얼·스포츠·외출복을 비교합니다. 스포츠 착장으로 시작해 두 인체가 함께 걷고 착장이 자동으로 바뀝니다. 착장을 직접 선택하면 자동 전환이 꺼집니다. 걷기·달리기·앉기, 정면·사선·옆면, 일시정지와 1/60초 전진을 선택할 수 있습니다. **관통 확인**은 재생을 멈추고 착용자별 상의·하의에서 인체와의 최대 관통 깊이를 mm로 표시합니다.
+
+`minvex_wardrobe_capture`는 작업 디렉터리에 정면과 측면 PPM을 저장합니다. `--compare`는 고정된 3/4 카메라에서 기준 재단·스키닝·천 물리를 각각 저장합니다. `--catalog`와 `--catalog-t`는 원본 의상 13종의 팔을 내린 모습과 T포즈를 각각 저장하고 관통 검사 결과를 출력합니다. `--catalog-flex`는 팔꿈치를 굽힌 상의를, `--heels`는 하이힐 장면과 발바닥·깔창 사이의 부호 있는 간격을 저장·출력합니다. 각 모드 뒤에 외부 인체 두 개의 경로를 전달할 수 있으며, `--outfit`은 착장 장면 파일도 저장합니다. [정면 기준](../examples/QuickStart/reference/wardrobe-front.png) · [측면 기준](../examples/QuickStart/reference/wardrobe-side.png)
 
 #### GLB 정비 매뉴얼 Quick Start
 
@@ -1109,7 +1145,7 @@ Minvex 자체 코드는 Apache-2.0을 적용함. SDK 설치 접두사 최상위�
 
 ## 지원 범위
 
-이 문서는 SDK 1.3.1의 공개 API를 설명합니다. 플랫폼별 실행 요구사항은 [README](../README.md#실행-요구사항)를 참고합니다.
+이 문서는 현재 소스의 공개 SDK API를 설명합니다. 플랫폼별 실행 요구사항은 [README](../README.md#실행-요구사항)를 참고합니다.
 
 CPU-only 구성의 native 초기화·실행은 `UnsupportedFeature`를 반환함.
 

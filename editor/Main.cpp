@@ -27,6 +27,7 @@ namespace {
 struct Application {
     std::unique_ptr<lv::editor::EditorUI> UI;
     std::filesystem::path Initial, InitialUi, Directory = std::filesystem::current_path();
+    std::filesystem::path GarmentSources;
     std::filesystem::path Preferences = std::filesystem::current_path()/".minvex-editor.json";
     bool DirectoryExplicit = false;
     std::uint64_t Frames = 0, Limit = 0;
@@ -170,6 +171,7 @@ void Init(void* user) noexcept {
         if (std::filesystem::exists(font)) { io.FontDefault = io.Fonts->AddFontFromFileTTF(font,17); }
         ImGui::StyleColorsDark(); ImGui::GetStyle().WindowRounding = 3; ImGui::GetStyle().FrameRounding = 3;
         app.UI = std::make_unique<lv::editor::EditorUI>();
+        app.UI->SetGarmentSourceDirectory(app.GarmentSources);
         app.UI->InitializeSession(app.Preferences,MINVEX_EDITOR_SAMPLE,MINVEX_EDITOR_DOCUMENTATION,!app.Smoke&&!app.UiSmoke&&!app.UiAdvanced&&!app.ParticleSmoke);
         if (app.ParticleSmoke) {
             app.UI->RequestNew();
@@ -520,6 +522,7 @@ void Cleanup(void* user) noexcept {
 int Run(const std::vector<std::string>& args) {
     Application app;
     try {
+        app.GarmentSources=lv::FindGarmentSourceDirectory(args.empty() ? std::filesystem::path{} : lv::detail::PathFromUtf8(args[0]));
         for (std::size_t i = 1; i < args.size(); ++i) {
             if (args[i] == "--smoke-test") { app.Smoke = true; app.Limit = 10; }
             else if (args[i] == "--ui-smoke-test") {app.UiSmoke=true;app.Limit=8;}
