@@ -8,7 +8,7 @@ on:
         description: Existing release tag to build and publish
         type: string
         required: true
-        default: v1.3.2
+        default: v1.4.0
       verify_existing:
         description: Verify archives from this revision for an existing release
         type: boolean
@@ -102,16 +102,17 @@ jobs:
 
           The Windows archive filename includes the required MSVC compiler major.minor (for example, MSVC-19.51). Check your compiler with cl /Bv. If the versions differ, select the matching MSVC toolset or build the SDK from this release tag with your compiler.
 
-          New in 1.3.2
+          New in 1.4.0
 
-          - Catalog garments fit compatible imported body rigs and use fabric meshes with shaped seams, cuffs and hems.
-          - Shirt hems follow the posed trousers, shorts or skirt when the wearer sits. Denim cuffs respond to the shape of fitted shoes.
-          - Handbags follow gravity when released and respond to contact with clothing. The wardrobe showcase includes casual, sports and dress outfits with walking, running and sitting controls.
-          - Resizing the same fitted garment preserves its cloth environment and preserves explicit pin targets when the pinned vertices match.
+          - The Viewer and Editor apply built-in studio lighting when opening a first glTF or GLB model. Use the Scene lighting API to set the preset or load a Radiance HDR environment at runtime.
+          - The optional simulation component provides grid-based pathfinding, obstacle updates and finite-state behavior for agents. The factory example shows path visualization, waiting and rerouting as aisles open and close.
+          - Inspect GLB assemblies with part isolation, section planes and distance measurements. Compare model revisions for changes to parts, transforms, geometry and materials, or configure products with catalog-defined finishes and accessories.
+          - Play back recorded robot joint angles, sensor values and events. Review garment fit by comparing two sizes on the same body and checking body and garment intersections.
+          - Retarget local FBX animation clips to supported human rigs. Set MINVEX_HUMAN_ANIMATION_DIR to use a local animation pack with the human motion example. The SDK ships the loader and example code. Supply the FBX files locally.
 
           Build minvex_editor from the source tag for the interactive body measurement and garment fitting tools.
 
-          The SDK reads Scene v1 through v22 and UI v1 through v4. Scene v22 records garment fitting recipes. Keep referenced custom models and resources with the scene and rebuild C++ consumers with matching headers and libraries.
+          The SDK reads Scene v1 through v23 and UI v1 through v4. Scene v23 stores built-in studio lighting settings. Keep referenced custom models and resources with the scene and rebuild C++ consumers with matching headers and libraries.
 
           Building from source requires a C++20 standard library with std::jthread and std::stop_token. Each binary SDK records its compiler and runtime in share/minvex/sdk-manifest.json.
 
