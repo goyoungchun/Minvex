@@ -1,6 +1,7 @@
 /.vs/
 /out/
 /build/
+/assets/human-animations/
 /CMakeUserPresets.json
 .DS_Store
 *.user

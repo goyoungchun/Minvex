@@ -7,6 +7,10 @@ inline void HashResourceIdentity(std::uint64_t& hash,const void* identity) noexc
     const auto value=reinterpret_cast<std::uintptr_t>(identity);
     for (int i=0;i<8;++i) {hash^=(static_cast<std::uint64_t>(value)>>(i*8))&255;hash*=1099511628211ull;}
 }
+inline void HashEnvironmentResources(std::uint64_t& hash,const EnvironmentLighting& light) noexcept {
+    static constexpr char studio = 0;
+    HashResourceIdentity(hash,light.Studio ? static_cast<const void*>(&studio) : light.Map.get());
+}
 inline void HashMaterialResources(std::uint64_t& hash,std::span<const RenderItem> items) {
     const auto integer=[&](std::uint64_t value) {for (int i=0;i<8;++i) {hash^=(value>>(i*8))&255;hash*=1099511628211ull;}};
     for (const auto& item:items) {if (!item.MaterialOverrides || item.MaterialOverrides->empty()) {continue;}integer(item.Object);

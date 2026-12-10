@@ -556,6 +556,16 @@ void EditorUI::Inspector() {
             if (changed) { Report(Document.SetLight(light)); }
         }
         if (ImGui::CollapsingHeader("Ambient Light")) {auto light=Document.GetScene().Ambient;float color[]{light.Color.X,light.Color.Y,light.Color.Z};bool changed=ImGui::ColorEdit3("Ambient color",color);light.Color={color[0],color[1],color[2]};changed=ImGui::DragFloat("Ambient intensity",&light.Intensity,.01f,0,10)||changed;if(changed){Report(Document.SetAmbientLight(light));}}
+        if (ImGui::CollapsingHeader("Environment Lighting")) {
+            auto light = Document.GetScene().GetEnvironmentLighting();
+            bool changed = ImGui::Checkbox("Studio", &light.Studio);
+            if (changed && light.Studio) { light.Map.reset(); }
+            if (light.Studio || light.Map) {
+                changed = ImGui::SliderAngle("Rotation", &light.RotationRadians, -180, 180) || changed;
+                changed = ImGui::DragFloat("Environment intensity", &light.Intensity, .02f, 0, 16, "%.2f", ImGuiSliderFlags_AlwaysClamp) || changed;
+            }
+            if (changed) { Report(Document.SetEnvironmentLighting(std::move(light))); }
+        }
         if (ImGui::CollapsingHeader("Point / Spot / Rect Lights (Advanced)")) {
             auto points=Document.GetScene().PointLights;auto spots=Document.GetScene().SpotLights;auto rects=Document.GetScene().RectLights;bool changed=false;
             if (points.size()+spots.size()+rects.size() < MaxLocalLights) {if (ImGui::Button("+ Point")) {points.push_back({});changed=true;}ImGui::SameLine();if (ImGui::Button("+ Spot")) {spots.push_back({});changed=true;}if(rects.size()<MaxRectLights){ImGui::SameLine();if(ImGui::Button("+ Rect")){rects.push_back({});changed=true;}}}

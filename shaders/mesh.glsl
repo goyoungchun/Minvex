@@ -140,6 +140,9 @@ layout(binding=1) uniform basic_material_params {
     vec4 ambient_color;
     vec4 emissive_color; // Linear radiance and texture presence.
     vec4 occlusion_options; // Strength for a separate map, strength for packed ORM.
+    vec4 environment_options; // Inverse rotation cosine/sine, intensity, reflection encoding scale.
+    vec4 environment_diffuse[9]; // Coefficients in RGB, last reflection mip in [0].w.
+    vec4 section_plane; // World-space normal and offset. Zero disables clipping.
 #if MINVEX_EXTENDED_LIGHTING
     vec4 rect_meta;
     vec4 rect_positions[4];
@@ -165,6 +168,8 @@ layout(binding=8) uniform texture2D emissive_texture;
 layout(binding=7) uniform sampler emissive_sampler;
 layout(binding=9) uniform texture2D occlusion_texture;
 layout(binding=8) uniform sampler occlusion_sampler;
+layout(binding=10) uniform texture2D environment_texture;
+layout(binding=9) uniform sampler environment_sampler;
 #endif
 #if MINVEX_EXTENDED_LIGHTING
 layout(binding=5) uniform texture2D local_shadow_texture;
@@ -185,6 +190,32 @@ in vec2 uv;
 in float bone_weight;
 out vec4 frag_color;
 #if MINVEX_PBR
+vec3 environment_direction(vec3 d) {
+    float c=environment_options.x,s=environment_options.y;
+    return vec3(c*d.x+s*d.z,d.y,c*d.z-s*d.x);
+}
+vec3 environment_light(vec3 diffuse,vec3 f0,float roughness,vec3 n,vec3 v) {
+    vec3 d=environment_direction(n);
+    vec3 irradiance=environment_diffuse[0].rgb*.282095
+        +.488603*(environment_diffuse[1].rgb*d.x+environment_diffuse[2].rgb*d.y+environment_diffuse[3].rgb*d.z)
+        +1.092548*(environment_diffuse[4].rgb*d.x*d.y+environment_diffuse[5].rgb*d.y*d.z+environment_diffuse[7].rgb*d.x*d.z)
+        +environment_diffuse[6].rgb*(.315392*(3.0*d.y*d.y-1.0))
+        +environment_diffuse[8].rgb*(.546274*(d.x*d.x-d.z*d.z));
+    vec3 r=environment_direction(reflect(-v,n));
+    float longitude=abs(r.x)+abs(r.z)>1e-6 ? atan(r.x,-r.z):0.0;
+    vec2 lookup=vec2(.5+longitude*.159154943,acos(clamp(r.y,-1.0,1.0))*.318309886);
+    float lod=roughness*6.0+(environment_diffuse[0].w-6.0)*min(1.0,roughness*5.0);
+    vec3 radiance=textureLod(sampler2D(environment_texture,environment_sampler),lookup,lod).rgb*environment_options.w;
+    float edge=1.0-clamp(dot(n,v),0.0,1.0),edge2=edge*edge;
+    vec3 fresnel=f0+(max(vec3(1.0-roughness),f0)-f0)*(edge2*edge2*edge);
+    return environment_options.z*(diffuse*(1.0-fresnel)*max(irradiance,vec3(0))+radiance*fresnel*(1.0-.28*roughness));
+}
+vec3 environment_ldr(vec3 rgb) {
+    float peak=max(max(rgb.r,rgb.g),rgb.b);
+    if (peak<=.8) { return rgb; }
+    float compressed=1.0-.04/(peak-.6);
+    return rgb*(compressed/peak);
+}
 struct Brdf {
     vec3 diffuse, f0;
     float alphaSquared, nDotV, viewMask;
@@ -430,6 +461,7 @@ void main() {
         }
     }
     if (options.x >= 0.0 && albedo.a < options.x) {discard;}
+    if (dot(section_plane.xyz,world_position)<section_plane.w) {discard;}
     float alpha = normal_options.z > .5 ? clamp(albedo.a, 0.0, 1.0) : 1.0;
     if (debug_options.x > .5 && debug_options.x < 1.5) {frag_color=vec4(albedo.rgb,alpha);return;}
     if (debug_options.x > 1.5 && debug_options.x < 2.5) {frag_color=vec4(1);return;}
@@ -458,6 +490,8 @@ void main() {
         float value=debug_options.x<10.5 ? shadow.y:debug_options.x<11.5 ? shadow.z:debug_options.x<12.5 ? shadow.w:shadow.x;
         frag_color=vec4(vec3(value),1);return;
     }
+    vec3 direct_albedo=albedo.rgb;
+    vec3 indirect=albedo.rgb*ambient_color.rgb;
 #if MINVEX_PBR
     if (pbr_options.z>.5) {
         vec3 orm=vec3(1);
@@ -467,8 +501,11 @@ void main() {
         float metallic=clamp(pbr_options.x*orm.b,0.0,1.0),roughness=clamp(pbr_options.y*orm.g,.045,1.0);
         vec3 eye=debug_options.w>.5 ? view_direction.xyz:eye_position.xyz-world_position;
         vec3 v=dot(eye,eye)>.0000001 ? normalize(eye):n;
-        vec3 result=albedo.rgb*ambient_color.rgb*(1.0-metallic);
-        if (metallic<1.0 && any(greaterThan(ambient_color.rgb,vec3(0)))) {
+        vec3 diffuse=albedo.rgb*(1.0-metallic);
+        bool environment=environment_options.z>0.0;
+        vec3 result=diffuse*ambient_color.rgb;
+        if (environment) { result+=environment_light(diffuse,mix(vec3(.04),albedo.rgb,metallic),roughness,n,v); }
+        if (environment || (metallic<1.0 && any(greaterThan(ambient_color.rgb,vec3(0))))) {
             if (occlusion_options.y>0.0) {
                 result*=mix(1.0,orm.r,occlusion_options.y);
             } else if (occlusion_options.x>0.0) {
@@ -481,31 +518,39 @@ void main() {
             emission*=textureGrad(sampler2D(emissive_texture,emissive_sampler),uv,duv1,duv2).rgb;
         }
         result+=emission;
-        Brdf brdf=prepare_brdf(albedo.rgb,metallic,roughness,n,v);
-        if (light_direction.w>0.0 && shadow.x>0.0) {
-            result+=direct_brdf(brdf,n,v,light_direction.xyz)*light_color.rgb*light_direction.w*shadow.x;
-        }
-        for (int i=0;i<8;++i) {
-            if (i>=int(options.z)) {break;}
-            if (local_colors[i].w<=0.0) {continue;}
-            vec3 direction;
-            float distance;
-            float attenuation=local_attenuation(i,direction,distance);
-            if (attenuation<=0.0 || dot(n,direction)<=0.0) {continue;}
+        if (pbr_options.z>1.5) {
+            // Reuse the Basic direct-light path below for environment-only materials.
+            direct_albedo=diffuse;
+            indirect=result;
+        } else {
+            Brdf brdf=prepare_brdf(albedo.rgb,metallic,roughness,n,v);
+            if (light_direction.w>0.0 && shadow.x>0.0) {
+                result+=direct_brdf(brdf,n,v,light_direction.xyz)*light_color.rgb*light_direction.w*shadow.x;
+            }
+            for (int i=0;i<8;++i) {
+                if (i>=int(options.z)) {break;}
+                if (local_colors[i].w<=0.0) {continue;}
+                vec3 direction;
+                float distance;
+                float attenuation=local_attenuation(i,direction,distance);
+                if (attenuation<=0.0 || dot(n,direction)<=0.0) {continue;}
 #if MINVEX_EXTENDED_LIGHTING
-            attenuation*=local_visibility(i,n,direction,distance);
-            if (attenuation<=0.0) {continue;}
+                attenuation*=local_visibility(i,n,direction,distance);
+                if (attenuation<=0.0) {continue;}
 #endif
-            result+=direct_brdf(brdf,n,v,direction)*local_colors[i].rgb*local_colors[i].w*attenuation;
-        }
+                result+=direct_brdf(brdf,n,v,direction)*local_colors[i].rgb*local_colors[i].w*attenuation;
+            }
 #if MINVEX_EXTENDED_LIGHTING
-        result+=rectangle_lighting(albedo.rgb,metallic,roughness,n,v,true);
+            result+=rectangle_lighting(albedo.rgb,metallic,roughness,n,v,true);
 #endif
-        frag_color=vec4(clamp(result,vec3(0),vec3(65000)),alpha);return;
+            if (environment && ambient_color.w>.5) { result=environment_ldr(result); }
+            frag_color=vec4(clamp(result,vec3(0),vec3(65000)),alpha);
+            return;
+        }
     }
 #endif
     float diffuse=max(dot(n,light_direction.xyz),0.0);
-    vec3 illumination=ambient_color.rgb+light_color.rgb*diffuse*light_direction.w*shadow.x;
+    vec3 illumination=light_color.rgb*diffuse*light_direction.w*shadow.x;
     if (options.w>.5) {
         for (int i=0;i<8;++i) {
             if (i>=int(options.z)) {break;}
@@ -524,7 +569,11 @@ void main() {
         illumination+=rectangle_lighting(vec3(1),0.0,1.0,n,n,false);
 #endif
     }
-    frag_color=vec4(clamp(albedo.rgb*illumination,vec3(0),vec3(65000)),alpha);
+    vec3 rgb=indirect+direct_albedo*illumination;
+#if MINVEX_PBR
+    if (pbr_options.z>1.5 && ambient_color.w>.5) { rgb=environment_ldr(rgb); }
+#endif
+    frag_color=vec4(clamp(rgb,vec3(0),vec3(65000)),alpha);
 }
 @end
 @fs mesh_fs
@@ -592,12 +641,20 @@ out vec2 shadow_uv;out float shadow_alpha;out vec3 shadow_world_position;
 void main() {vec4 p=mat4(instance0,instance1,instance2,instance3)*vec4(position,1);gl_Position=light_mvp*p;shadow_world_position=(shadow_world*p).xyz;shadow_uv=texcoord0;shadow_alpha=color0.a;}
 @end
 @fs shadow_fs
-layout(binding=1) uniform shadow_material {vec4 shadow_mask;vec4 shadow_origin_range;};
+layout(binding=1) uniform shadow_material {
+    vec4 shadow_mask;
+    vec4 shadow_origin_range;
+    vec4 section_plane;
+};
 layout(binding=0) uniform texture2D mask_texture;
 layout(binding=0) uniform sampler mask_sampler;
 in vec2 shadow_uv;in float shadow_alpha;in vec3 shadow_world_position;
 out vec4 shadow_depth;
-void main() {if (shadow_mask.x >= 0.0 && texture(sampler2D(mask_texture,mask_sampler),shadow_uv).a*shadow_alpha*shadow_mask.y < shadow_mask.x) {discard;}shadow_depth=vec4(shadow_origin_range.w>0.0 ? length(shadow_world_position-shadow_origin_range.xyz)/shadow_origin_range.w:gl_FragCoord.z);}
+void main() {
+    if (shadow_mask.x >= 0.0 && texture(sampler2D(mask_texture,mask_sampler),shadow_uv).a*shadow_alpha*shadow_mask.y < shadow_mask.x) {discard;}
+    if (dot(section_plane.xyz,shadow_world_position)<section_plane.w) {discard;}
+    shadow_depth=vec4(shadow_origin_range.w>0.0 ? length(shadow_world_position-shadow_origin_range.xyz)/shadow_origin_range.w:gl_FragCoord.z);
+}
 @end
 @program shadow_mesh shadow_vs shadow_fs
 @program shadow_skin shadow_skin_vs shadow_fs

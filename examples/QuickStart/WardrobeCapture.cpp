@@ -130,17 +130,17 @@ int Capture(std::string_view option,const std::filesystem::path& sources,std::ar
             const bool female = spec.Style == lv::GarmentStyle::FittedTee || spec.Style == lv::GarmentStyle::PleatedSkirt ||
                                 spec.Style == lv::GarmentStyle::HighHeel || spec.Style == lv::GarmentStyle::Handbag;
             const auto& avatar = outfit.Avatars()[female ? 1 : 0];
-            outfit.Pose(wardrobe::Motion::Run,0,0);
+            wardrobe::ResetBody(scene,avatar);
             const auto garment = scene.WearGarment(avatar.Body,spec);
             scene.SetVisible(avatar.Body,true);
             if (scene.GetClothSurface(garment)) {
                 const int steps=bend ? 78 : 48;
                 for (int step = 1; step <= steps; ++step) {
                     const double seconds=bend ? std::max(0,step-24)*wardrobe::FrameSeconds : 0;
-                    outfit.Pose(wardrobe::Motion::Run,seconds,wardrobe::Ease(step,0,27));
+                    outfit.Pose(wardrobe::Motion::Run,seconds);
                     scene.UpdateCloth(wardrobe::FrameSeconds);
                 }
-            } else { outfit.Pose(wardrobe::Motion::Run,0,tPose ? 0.f : 1.f); }
+            } else if (!tPose) { outfit.Pose(wardrobe::Motion::Run,0); }
             const auto [low,high] = scene.GetModelBounds(garment);
             auto camera = wardrobe::ThreeQuarterCamera();
             camera.Target = scene.GetWorldTransform(garment).TransformPoint({(low.X+high.X)*.5f,(low.Y+high.Y)*.5f,(low.Z+high.Z)*.5f});

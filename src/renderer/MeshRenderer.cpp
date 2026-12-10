@@ -296,9 +296,20 @@ material_params_t PrepareMaterialUniforms(const DirectionalLight& light,const Me
     light.Validate();
     const auto length = std::hypot(double(light.Direction.X), double(light.Direction.Y), double(light.Direction.Z));
     material_params_t fragment{};
+    fragment.section_plane={lighting.Section.X,lighting.Section.Y,lighting.Section.Z,lighting.Section.W};
     fragment.light_direction = {static_cast<float>(-light.Direction.X/length), static_cast<float>(-light.Direction.Y/length), static_cast<float>(-light.Direction.Z/length), light.Intensity};
     fragment.light_color = {light.Color.X, light.Color.Y, light.Color.Z, light.Ambient};
     fragment.ambient_color={light.Ambient+lighting.Ambient.Color.X*lighting.Ambient.Intensity,light.Ambient+lighting.Ambient.Color.Y*lighting.Ambient.Intensity,light.Ambient+lighting.Ambient.Color.Z*lighting.Ambient.Intensity,0};
+    if (lighting.EnvironmentTexture.id) {
+        const float rotation = -lighting.EnvironmentRotation;
+        fragment.environment_options = {std::cos(rotation),std::sin(rotation),lighting.EnvironmentIntensity,lighting.EnvironmentScale};
+        fragment.ambient_color.W = lighting.EnvironmentLdr ? 1.f : 0.f;
+        for (std::size_t i = 0; i < lighting.EnvironmentDiffuse.size(); ++i) {
+            const auto color = lighting.EnvironmentDiffuse[i];
+            fragment.environment_diffuse[i] = {color.X,color.Y,color.Z,0};
+        }
+        fragment.environment_diffuse[0].W = lighting.EnvironmentMaxLod;
+    }
     fragment.options.W = lighting.Advanced ? 1.0f : 0.0f;
     fragment.eye_position={lighting.Eye.X,lighting.Eye.Y,lighting.Eye.Z,0};fragment.view_direction={lighting.ViewDirection.X,lighting.ViewDirection.Y,lighting.ViewDirection.Z,0};
     fragment.debug_options={static_cast<float>(lighting.Debug.View),lighting.NearPlane,lighting.FarPlane,lighting.Orthographic ? 1.0f:0.0f};
@@ -343,9 +354,10 @@ void MeshRenderer::DrawPrepared(const Mat4& model,const Mat4& viewProjection,mat
     fragment.base_color = {material.BaseColor[0], material.BaseColor[1], material.BaseColor[2], material.BaseColor[3]};
     fragment.options.X = material.AlphaCutoff;
     fragment.options.Y = material.Unlit || material.Shading == ShadingModel::Unlit || forceUnlit ? 1.0f : 0.0f;
-    const bool pbr = pbr_ && lighting.Pbr && material.Shading == ShadingModel::Pbr && fragment.options.Y == 0;
+    const bool pbr = pbr_ && (lighting.Pbr || lighting.EnvironmentTexture.id) &&
+        material.Shading == ShadingModel::Pbr && fragment.options.Y == 0;
     if (pbr) {
-        fragment.pbr_options={material.MetallicFactor,material.RoughnessFactor,1,lighting.MetallicRoughnessTexture.id ? 1.0f:0.0f};
+        fragment.pbr_options={material.MetallicFactor,material.RoughnessFactor,lighting.Pbr ? 1.f:2.f,lighting.MetallicRoughnessTexture.id ? 1.0f:0.0f};
         const auto& color = material.EmissiveFactor;
         const auto strength = material.EmissiveStrength;
         fragment.emissive_color={color.X*strength,color.Y*strength,color.Z*strength,lighting.EmissiveTexture.id ? 1.0f:0.0f};
@@ -370,6 +382,7 @@ void MeshRenderer::DrawPrepared(const Mat4& model,const Mat4& viewProjection,mat
         bindMap(VIEW_metallic_roughness_texture,SMP_metallic_roughness_sampler,lighting.MetallicRoughnessTexture,lighting.MetallicRoughnessSampler);
         bindMap(VIEW_emissive_texture,SMP_emissive_sampler,lighting.EmissiveTexture,lighting.EmissiveSampler);
         bindMap(VIEW_occlusion_texture,SMP_occlusion_sampler,lighting.OcclusionTexture,lighting.OcclusionSampler);
+        bindMap(VIEW_environment_texture,SMP_environment_sampler,lighting.EnvironmentTexture,lighting.EnvironmentSampler);
         if (extendedLighting_) {
             bindMap(VIEW_ltc_matrix_texture,SMP_ltc_matrix_sampler,lighting.LtcMatrix,lighting.LtcSampler);
             bindMap(VIEW_ltc_amplitude_texture,SMP_ltc_amplitude_sampler,lighting.LtcAmplitude,lighting.LtcSampler);
@@ -518,6 +531,7 @@ void MeshRenderer::DrawShadow(const Mat4& model,const Mat4& lightViewProjection,
     if (!shadowShader_.id) {throw std::logic_error("Shadow pipeline was not prepared.");}
     sg_bindings b{};b.vertex_buffers[0]=instances.VertexOverride.id ? instances.VertexOverride : vertices_;b.index_buffer=indices_;b.views[VIEW_mask_texture]=texture.id ? texture:fallback_->View;b.samplers[SMP_mask_sampler]=sampler.id ? sampler:fallback_->Linear;
     shadow_params_t params{};params.light_mvp=lightViewProjection*model;params.shadow_world=model;shadow_material_t mask{};mask.shadow_mask={material.AlphaCutoff,material.BaseColor[3],0,0};mask.shadow_origin_range=radial;
+    mask.section_plane={instances.Section.X,instances.Section.Y,instances.Section.Z,instances.Section.W};
 #if !defined(__EMSCRIPTEN__)
     if (morphCount_) {b.views[VIEW_morph_data]=morphView_;}
 #endif

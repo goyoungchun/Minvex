@@ -26,6 +26,107 @@ auto Floor(float half=3){lv::MeshData m;for(auto p:std::array<std::array<float,3
 std::uint64_t Energy(const std::vector<std::uint8_t>& p){std::uint64_t n=0;for(std::size_t i=0;i<p.size();i+=4){n+=p[i]+p[i+1]+p[i+2];}return n;}
 std::size_t Changed(const auto& a,const auto& b){std::size_t n=0;for(std::size_t i=0;i<a.size();i+=4){n+=std::abs(int(a[i])-int(b[i]))+std::abs(int(a[i+1])-int(b[i+1]))+std::abs(int(a[i+2])-int(b[i+2]))>20;}return n;}
 #include "LightingCoverage.h"
+void SectionAndIsolationPixels() {
+    Host h(96,64);
+    h.Quality.Overrides.OnDemand=lv::OnDemandMode::On;
+    h.Scene.MainCamera.OrthographicHeight=2;
+    h.Scene.Sun.Intensity=1;
+    auto model=Floor(.4f);
+    model->Materials[0].Unlit=true;
+    model->Parts[0].Transform=lv::Mat4::Translation({-.75f,0,0});
+    model->Parts.push_back({0,lv::Mat4::Translation({.75f,0,0})});
+    const auto object=h.Scene.AddModel(model);
+    h.Renderer.SetQuality(h.Quality,h.Scene).Value();
+    constexpr std::size_t left=4*(32*96+23),right=4*(32*96+71),edge=4*(32*96+79);
+    Check(h.Render(false).SceneRendered && h.Pixels()[left]>240 && h.Pixels()[right]>240,
+        "both occurrences of a shared mesh render before isolation");
+    h.Scene.SetIsolatedPart(object,1);
+    Check(h.Render(false).SceneRendered && h.ShadowCalls()>0 && h.Pixels()[left]<5 && h.Pixels()[right]>240,
+        "isolation updates color and cached shadow passes");
+    h.Scene.SetSectionPlane(lv::SectionPlane{{1,0,0},.75f});
+    Check(h.Render(false).SceneRendered && h.ShadowCalls()>0 && h.Pixels()[right]<5 && h.Pixels()[edge]>240,
+        "the section removes only the discarded half and refreshes the cached shadow pass");
+    Check(!h.Render(false).SceneRendered,"unchanged inspection preserves the On-Demand frame");
+    h.Scene.SetSectionPlane(std::nullopt);
+    h.Scene.SetIsolatedPart(object,std::nullopt);
+    Check(h.Render(false).SceneRendered && h.Pixels()[left]>240 && h.Pixels()[right]>240,
+        "clearing inspection restores the uncut model");
+}
+
+void EnvironmentLightingPixels() {
+    Host h(96,64);
+    h.Quality = lv::MakeQualityProfile(lv::QualityPreset::Low);
+    h.Quality.Overrides.TargetFps = 0;
+    h.Quality.Overrides.OnDemand = lv::OnDemandMode::On;
+    auto panel = Floor();
+    auto& material = panel->Materials.front();
+    material.Shading = lv::ShadingModel::Pbr;
+    material.MetallicFactor = 1;
+    material.RoughnessFactor = .08f;
+    const auto object = h.Scene.AddModel(panel);
+    h.Renderer.SetQuality(h.Quality,h.Scene).Value();
+    constexpr std::size_t center = 4*(32*96+48);
+    const auto effective = h.Renderer.GetQuality().Value().Effective.value();
+    Check(!effective.PostProcessing && effective.MsaaSamples == 1 && effective.Shadow == lv::ShadowMode::Off,
+        "Low uses no HDR attachment, MSAA, or shadow pass for environment lighting");
+
+    std::array<lv::Vec3,64*32> pixels;
+    for (int y=0; y<32; ++y) {
+        for (int x=0; x<64; ++x) {
+            pixels[y*64+x] = x<8 || x>=56 ? lv::Vec3{8,.05f,.05f}
+                : x>=24 && x<40 ? lv::Vec3{.05f,.05f,4} : lv::Vec3{.1f,.1f,.1f};
+        }
+    }
+    const auto map = lv::MakeEnvironmentMap(64,32,pixels);
+    h.Render(false);
+    const auto unlitBytes = h.Renderer.GetTelemetry().Value().Resident;
+    Check(h.Pixels()[center] < 5,"a metal has no lighting with all sources off");
+
+    h.Scene.SetEnvironmentLighting({.Map=map});
+    Check(h.Render(false).SceneRendered,"changing the environment source invalidates On-Demand rendering");
+    const auto bright = h.Pixels();
+    Check(bright[center]>220 && bright[center+2]<20,"a Low metallic material reflects HDR radiance across the panorama seam");
+    const auto radiance = h.Resource("HDR environment radiance");
+    const auto litTelemetry = h.Renderer.GetTelemetry().Value();
+    const auto estimate = lv::EstimateQualityResources(h.Quality,litTelemetry.Quality.Capabilities,h.Scene,h.W,h.H).Value();
+    Check(radiance.Bytes == 2731*8 && litTelemetry.Resident.RenderTargetBytes == unlitBytes.RenderTargetBytes &&
+        litTelemetry.Resident.TextureBytes == unlitBytes.TextureBytes+radiance.Bytes &&
+        estimate.Cost.TextureBytes == litTelemetry.Resident.TextureBytes,
+        "Low adds one small HDR texture and reports its actual and estimated footprint");
+    Check(!h.Render(false).SceneRendered,"an unchanged environment reuses the On-Demand frame");
+
+    h.Scene.SetEnvironmentLighting({.Map=map,.RotationRadians=3.14159265f});
+    Check(h.Render(false).SceneRendered,"environment rotation invalidates On-Demand rendering");
+    const auto rotated = h.Pixels();
+    Check(rotated[center]<20 && rotated[center+2]>215 &&
+        h.Resource("HDR environment radiance").Id == radiance.Id,"rotation changes reflections without reuploading the texture");
+    auto rough = h.Scene.GetMaterial(object,0);
+    rough.RoughnessFactor = 1;
+    h.Scene.SetMaterial(object,0,rough);
+    Check(h.Render(false).SceneRendered && h.Pixels()[center]>40,"rough metal samples a broadened environment reflection");
+    rough.MetallicFactor = 0;
+    h.Scene.SetMaterial(object,0,rough);
+    h.Render(false);
+    Check(h.Pixels()[center+2]>75,"a nonmetal receives directional diffuse irradiance with no direct lights");
+
+    h.Scene.SetEnvironmentLighting({.Studio=true});
+    h.Render(false);
+    Check(h.Pixels()[center]>40,"the built-in studio illuminates the model without an external file");
+    auto full = h.Quality;
+    full.Overrides.Lighting = lv::LightingMode::Advanced;
+    full.Overrides.Pbr = true;
+    full.Overrides.PostProcessing = true;
+    full.Overrides.Textures = lv::TextureQuality::High;
+    h.Renderer.SetQuality(full,h.Scene).Value();
+    h.Render(false);
+    Check(h.Pixels()[center]>20,"the studio remains visible in the full HDR PBR pipeline");
+    Check(h.Resource("HDR environment radiance").Width == 128,
+        "the higher texture tier retains more detail in sharp reflections");
+    h.Scene.SetEnvironmentLighting({});
+    h.Render(false);
+    Check(h.Pixels()[center]<5,"disabling the environment removes its lighting");
+}
+
 void PanoramaAndTransparentMeshes() {
     Host h(96,64);
     constexpr auto center = 4 * (32 * 96 + 48);
@@ -173,6 +274,6 @@ int RunLightingPixels(int argc,char** argv){try{if(argc==2&&std::string_view(arg
     h.Scene.RectLights[0].Width=.2f;h.Render();Check(Energy(h.Pixels())<Energy(area),"rectangle dimensions affect integrated energy");h.Scene.RectLights[0]=rect;h.Quality.Overrides.Pbr=true;auto material=h.Scene.GetMaterial(floor,0);material.Shading=lv::ShadingModel::Pbr;material.MetallicFactor=.8f;material.RoughnessFactor=.15f;h.Scene.SetMaterial(floor,0,material);h.Renderer.SetQuality(h.Quality,h.Scene).Value();h.Render();const auto glossy=h.Pixels();Check(Energy(glossy)>100000,"LTC GGX specular and diffuse paths render in PBR");material.RoughnessFactor=.8f;h.Scene.SetMaterial(floor,0,material);h.Render();Check(Changed(glossy,h.Pixels())>100,"LTC GGX lookup responds to material roughness");Check(h.Resource("Rect LTC matrix").Bytes==64*64*8,"rectangle lookup textures use binary16 coefficients");
     h.Quality.Overrides.OnDemand=lv::OnDemandMode::On;h.Renderer.SetQuality(h.Quality,h.Scene).Value();h.Render(false);Check(!h.Render(false).SceneRendered,"unchanged lighting keeps the On-Demand image");h.Scene.Ambient.Intensity=.1f;Check(h.Render(false).SceneRendered,"ambient edits invalidate On-Demand");h.Scene.RectLights[0].Position.X+=.5f;Check(h.Render(false).SceneRendered,"rectangle edits invalidate On-Demand");h.Scene.PointLights={point};h.Render(false);h.Scene.PointLights[0].Shadow.Enabled=true;Check(h.Render(false).SceneRendered,"local shadow enable invalidates On-Demand");
     CasterVariants(h);}
-    PointFaceBoundaries();PcssAndHdr();PanoramaAndTransparentMeshes();
+    PointFaceBoundaries();PcssAndHdr();PanoramaAndTransparentMeshes();EnvironmentLightingPixels();SectionAndIsolationPixels();
 }catch(const std::exception& e){Check(false,e.what());}return Finish();}
 int main(int argc,char** argv){return GraphicsScope([&]{return RunLightingPixels(argc,argv);});}

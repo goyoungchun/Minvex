@@ -44,6 +44,13 @@ Result<void> ObjectReady(const detail::ViewerState& state, ObjectId id) {
     if (!state.World.Contains(id)) { return Result<void>::Failure({ErrorCode::InvalidHandle, "Model/object ID is not in this Viewer.", "Use a live ID returned by this Viewer or its Scene.", {}}); }
     return Result<void>::Success();
 }
+void ApplyModelPreviewLighting(detail::ViewerState& state, const ModelAsset& model) {
+    const auto& environment = state.World.GetEnvironmentLighting();
+    if (state.Options.AutoStudioLighting && state.World.Size() == 1 && model.Format == AssetFormat::Gltf &&
+        !environment.Studio && !environment.Map) {
+        state.World.SetEnvironmentLighting({.Studio=true});
+    }
+}
 template<class Function>
 auto QueryScreen(const detail::ViewerState& state, Function query) {
     using Value = decltype(query(ViewportSize{}));
@@ -164,6 +171,7 @@ Result<ObjectId> Viewer::AddModel(const std::filesystem::path& path, const Model
                 return Result<ObjectId>::Failure(std::move(error));
             }
         }
+        ApplyModelPreviewLighting(*state_,*model);
         return Result<ObjectId>::Success(id);
     } catch (...) {
         auto error = detail::CurrentException(ErrorCode::InvalidArgument, "Check the model transform and import settings.");
@@ -185,7 +193,27 @@ Result<AssetLoadSnapshot> Viewer::GetAssetLoad(AssetLoadId id) const {auto ready
 Result<void> Viewer::CancelModelLoad(AssetLoadId id) {auto job=GetAssetLoad(id);if (!job) {return Result<void>::Failure(job.Error());}(void)state_->Loader->Cancel(id);(void)state_->Loader->Forget(id);state_->PendingModels.erase(id);return Result<void>::Success();}
 Result<ObjectId> Viewer::CommitModelLoad(AssetLoadId job) {
     auto status=GetAssetLoad(job);if (!status) {return Result<ObjectId>::Failure(status.Error());}if (status.Value().Failure) {return Result<ObjectId>::Failure(*status.Value().Failure);}if (status.Value().State != AssetLoadState::Ready) {return Result<ObjectId>::Failure({ErrorCode::InvalidState,"Asset request is not ready.","Poll for Ready before committing.",{}});}
-    try {const auto& options=state_->PendingModels.at(job);auto registry=state_->Assets;const auto model=registry.AddPrepared(status.Value().Model);const auto object=state_->World.AddModel(model,options.Transform,options.Parent);if (state_->AutoFrame) {const auto fit=FrameScene();if (!fit) {state_->World.RemoveObject(object);return Result<ObjectId>::Failure(fit.Error());}}state_->Assets=std::move(registry);(void)state_->Loader->Forget(job);state_->PendingModels.erase(job);if (state_->Invalidate) {state_->Invalidate();}return Result<ObjectId>::Success(object);}catch (...) {return Result<ObjectId>::Failure(detail::CurrentException(ErrorCode::InvalidArgument,"Cannot publish the prepared model; the request remains available."));}
+    try {
+        const auto& options = state_->PendingModels.at(job);
+        auto registry = state_->Assets;
+        const auto model = registry.AddPrepared(status.Value().Model);
+        const auto object = state_->World.AddModel(model,options.Transform,options.Parent);
+        if (state_->AutoFrame) {
+            const auto fit = FrameScene();
+            if (!fit) {
+                state_->World.RemoveObject(object);
+                return Result<ObjectId>::Failure(fit.Error());
+            }
+        }
+        ApplyModelPreviewLighting(*state_,*model);
+        state_->Assets=std::move(registry);
+        (void)state_->Loader->Forget(job);
+        state_->PendingModels.erase(job);
+        if (state_->Invalidate) {state_->Invalidate();}
+        return Result<ObjectId>::Success(object);
+    } catch (...) {
+        return Result<ObjectId>::Failure(detail::CurrentException(ErrorCode::InvalidArgument,"Cannot publish the prepared model; the request remains available."));
+    }
 }
 Result<void> Viewer::SetHotReload(bool enabled) {auto ready=Ready(*state_);if (!ready) {return ready;}if (state_->HotReload == enabled) {return Result<void>::Success();}state_->HotReload=enabled;state_->Watcher.Clear();if (!enabled && state_->Loader) {for (const auto& r:state_->Reloads) {(void)state_->Loader->Cancel(r.Job);(void)state_->Loader->Forget(r.Job);}state_->Reloads.clear();}if (enabled) {state_->Watcher.Synchronize(state_->Assets.Models());}return Result<void>::Success();}
 Result<std::optional<Error>> Viewer::GetAssetLoadError() const {auto ready=Ready(*state_);if (!ready) {return Result<std::optional<Error>>::Failure(ready.Error());}return Result<std::optional<Error>>::Success(state_->LastAssetError);}

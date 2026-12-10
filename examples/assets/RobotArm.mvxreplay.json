@@ -1,0 +1,22 @@
+{
+  "format": "MinvexRobotReplay",
+  "version": 1,
+  "joints": [
+    {"object":"arm","node":"Upper arm","axis":[0,0,1]},
+    {"object":"arm","node":"Elbow","axis":[0,0,1]}
+  ],
+  "sensors": [{"name":"Motor current","unit":"A"},{"name":"Gripper","unit":"closed"}],
+  "samples": [
+    {"time":0,"angles":[0,0],"sensors":[0.2,0]},
+    {"time":1,"angles":[15,35],"sensors":[1.8,0]},
+    {"time":2,"angles":[30,70],"sensors":[2.4,1]},
+    {"time":3,"angles":[45,30],"sensors":[2.1,1]},
+    {"time":4,"angles":[15,10],"sensors":[0.9,0]},
+    {"time":5,"angles":[0,0],"sensors":[0.2,0]}
+  ],
+  "events": [
+    {"time":1,"label":"Approach","object":"arm"},
+    {"time":2,"label":"Grip closed","object":"arm"},
+    {"time":4,"label":"Part released","object":"arm"}
+  ]
+}

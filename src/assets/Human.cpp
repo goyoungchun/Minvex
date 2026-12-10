@@ -1,4 +1,6 @@
 #include <minvex/Human.h>
+
+#include "HumanAnimation.h"
 #include <minvex/Optimization.h>
 
 #include "HumanFields.h"
@@ -365,6 +367,7 @@ ModelHandle BuildHumanModel(HumanPreset preset, const HumanMeasurements& request
     material.RoughnessFactor = .85f;
     model->Materials.push_back(std::move(material));
     BuildRig(*model, shaper);
+    detail::AddDefaultHumanAnimations(*model);
     ValidateModel(*model);
     return model;
 }

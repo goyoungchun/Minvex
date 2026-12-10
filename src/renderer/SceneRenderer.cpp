@@ -5,6 +5,7 @@
 
 #include "renderer/MeshRenderer.h"
 #include "renderer/MaterialTextures.h"
+#include "assets/EnvironmentMap.h"
 #include "mesh.glsl.h"
 #include "renderer/TextureData.h"
 #include "telemetry/ResourceSignature.h"
@@ -53,6 +54,85 @@ struct SceneRenderer::AreaLookup {
     ~AreaLookup() {Destroy();}
 };
 
+struct SceneRenderer::EnvironmentTexture {
+    EnvironmentMapHandle Map;
+    sg_image Image{};
+    sg_view View{};
+    sg_sampler Sampler{};
+    float Scale = 1;
+    std::size_t Bytes = 0;
+    int Width, Levels;
+
+    EnvironmentTexture(EnvironmentMapHandle map, bool detailed) : Map(std::move(map)),
+        Width(detailed ? EnvironmentMap::DetailedWidth : EnvironmentMap::Width),
+        Levels(EnvironmentMap::Levels+int(detailed)) {
+        try {
+            const auto caps = sg_query_pixelformat(SG_PIXELFORMAT_RGBA16F);
+            const auto texels = std::span(Map->Specular).subspan(detailed ? 0 : EnvironmentMap::DetailedBaseTexels);
+            std::vector<std::uint16_t> half;
+            std::vector<std::uint8_t> normalized;
+            sg_image_desc desc{};
+            desc.width = Width;
+            desc.height = Width/2;
+            desc.num_mipmaps = Levels;
+            desc.label = "environment-radiance";
+            if (caps.sample && caps.filter) {
+                // Encode nonnegative IEEE 754 binary16, including subnormals.
+                const auto toHalf = [](float x) -> std::uint16_t {
+                    x = std::clamp(x,0.f,65504.f);
+                    if (x < 0x1p-14f) { return static_cast<std::uint16_t>(std::lround(std::ldexp(x,24))); }
+                    int exponent = 0;
+                    const float fraction = std::frexp(x,&exponent);
+                    return static_cast<std::uint16_t>(((exponent+13)<<10)+std::lround(fraction*2048));
+                };
+                half.reserve(texels.size()*4);
+                for (const auto color : texels) {
+                    for (float value : {color.X,color.Y,color.Z,1.f}) { half.push_back(toHalf(value)); }
+                }
+                desc.pixel_format = SG_PIXELFORMAT_RGBA16F;
+                desc.data = {half.data(),half.size()*sizeof(half.front())};
+            } else {
+                // One scale preserves linear filtering and radiance above 1 with sRGB8.
+                for (const auto color : texels) { Scale = std::max({Scale,color.X,color.Y,color.Z}); }
+                normalized.reserve(texels.size()*4);
+                for (const auto color : texels) {
+                    for (const float channel : {color.X,color.Y,color.Z}) {
+                        const float value = std::clamp(channel/Scale,0.f,1.f);
+                        const float srgb = value <= .0031308f ? 12.92f*value : 1.055f*std::pow(value,1.f/2.4f)-.055f;
+                        normalized.push_back(static_cast<std::uint8_t>(std::lround(srgb*255)));
+                    }
+                    normalized.push_back(255);
+                }
+                desc.pixel_format = SG_PIXELFORMAT_SRGB8A8;
+                desc.data = {normalized.data(),normalized.size()};
+            }
+            Bytes = desc.data.size;
+            Image = sg_make_image(desc);
+            RequireGpuResource(sg_query_image_state(Image),Image.id,ImagePool,"environment texture");
+            sg_view_desc view{};
+            view.texture.image = Image;
+            View = sg_make_view(view);
+            RequireGpuResource(sg_query_view_state(View),View.id,ViewPool,"environment view");
+            sg_sampler_desc sampler{};
+            sampler.min_filter = sampler.mag_filter = sampler.mipmap_filter = SG_FILTER_LINEAR;
+            sampler.wrap_u = SG_WRAP_REPEAT;
+            sampler.wrap_v = SG_WRAP_CLAMP_TO_EDGE;
+            Sampler = sg_make_sampler(sampler);
+            RequireGpuResource(sg_query_sampler_state(Sampler),Sampler.id,SamplerPool,"environment sampler");
+        } catch (...) {
+            Destroy();
+            throw;
+        }
+    }
+
+    void Destroy() noexcept {
+        sg_destroy_view(View);
+        sg_destroy_image(Image);
+        sg_destroy_sampler(Sampler);
+    }
+    ~EnvironmentTexture() { Destroy(); }
+};
+
 struct SceneRenderer::GpuModel {
     ModelHandle Asset;
     std::vector<std::vector<std::unique_ptr<MeshRenderer>>> Meshes;
@@ -77,7 +157,8 @@ struct SceneRenderer::GpuModel {
         }
     }
 
-    void Upload(ModelHandle asset,const RenderSettings& settings,bool extendedLighting,const std::shared_ptr<MeshResourceCache>& resources) {
+    void Upload(ModelHandle asset,const RenderSettings& settings,bool extendedLighting,bool pbr,
+                const std::shared_ptr<MeshResourceCache>& resources) {
         Asset=std::move(asset);Meshes.resize(Asset->Meshes.size());MeshBounds.resize(Asset->Meshes.size());MorphBounds.resize(Asset->Meshes.size());
         PrimitiveCenters.resize(Asset->Meshes.size());
         Images.resize(Asset->Images.size()*2);Samplers.resize(Asset->Textures.size());
@@ -87,7 +168,7 @@ struct SceneRenderer::GpuModel {
             for (const auto& primitive : mesh.Primitives) {
                 const auto& material=Asset->Materials.at(primitive.MaterialIndex);auto renderer=std::make_unique<MeshRenderer>();
                 try {
-                    renderer->Initialize(primitive.Geometry,material.DoubleSided,primitive.HasSkinning,settings.MsaaSamples,settings.PostProcessing ? SG_PIXELFORMAT_RGBA16F:SG_PIXELFORMAT_NONE,settings.Shadow!=ShadowMode::Off,settings.Lod ? std::span<const MeshLod>(primitive.Lods):std::span<const MeshLod>{},primitive.MorphTargets,&primitive,extendedLighting,settings.Pbr,resources);
+                    renderer->Initialize(primitive.Geometry,material.DoubleSided,primitive.HasSkinning,settings.MsaaSamples,settings.PostProcessing ? SG_PIXELFORMAT_RGBA16F:SG_PIXELFORMAT_NONE,settings.Shadow!=ShadowMode::Off,settings.Lod ? std::span<const MeshLod>(primitive.Lods):std::span<const MeshLod>{},primitive.MorphTargets,&primitive,extendedLighting,pbr,resources);
                 } catch (const GpuPoolExhausted& e) {
                     const auto name = mesh.Name.empty() ? std::to_string(part.MeshIndex) : "'" + mesh.Name + "'";
                     throw GpuPoolExhausted("Mesh " + name + " primitive " + std::to_string(primitives.size()) + ": " + e.what());
@@ -147,8 +228,8 @@ auto& bounds=MorphBounds[part.MeshIndex];bounds.resize(primitive.MorphTargets.si
         sampler.max_anisotropy=static_cast<std::uint32_t>(settings.Anisotropy);if (settings.Anisotropy>1) {sampler.min_filter=sampler.mag_filter=sampler.mipmap_filter=SG_FILTER_LINEAR;}if (!texture.UseMipmaps) {sampler.max_lod=.00001f;}
         const auto candidate=sg_make_sampler(sampler);if (sg_query_sampler_state(candidate)!=SG_RESOURCESTATE_VALID) {if (candidate.id) {sg_destroy_sampler(candidate);}throw std::runtime_error("Cannot create material sampler.");}Samplers[*index]=candidate;
     }
-    void UseMaterial(const MaterialAsset& material,const RenderSettings& settings) {
-        const auto textures = SelectMaterialTextures(material,settings);
+    void UseMaterial(const MaterialAsset& material,const RenderSettings& settings,bool environment) {
+        const auto textures = SelectMaterialTextures(material,settings,environment);
         UseTexture(textures.Base,false,settings);
         UseTexture(textures.Normal,true,settings);
         UseTexture(textures.MetallicRoughness,true,settings);
@@ -229,7 +310,7 @@ void SceneRenderer::PrepareBatches(const Camera& camera) {
         if (debug_.InspectInstancing) {
             for (const auto& item:items_) {
                 auto& info=instancingDiagnostics_.emplace_back(ObjectInstancingDebugInfo{item.Object});
-                for (const auto& part:item.Model->Parts) {
+                for (const auto& part:item.VisibleParts()) {
                     record(info,settings_.Instancing ? Outcome::PassUnavailable:Outcome::Disabled,
                            item.Model->Meshes[part.MeshIndex].Primitives.size());
                 }
@@ -248,7 +329,7 @@ void SceneRenderer::PrepareBatches(const Camera& camera) {
         const bool overridden=item.MaterialOverrides && !item.MaterialOverrides->empty();
         if (overridden || item.Pose || item.Cloth) {
             if (info) {
-                for (const auto& part:item.Model->Parts) {
+                for (const auto& part:item.VisibleParts()) {
                     record(*info,item.Cloth ? Outcome::Cloth : overridden ? Outcome::MaterialOverride : Outcome::EvaluatedPose,
                            item.Model->Meshes[part.MeshIndex].Primitives.size());
                 }
@@ -256,7 +337,7 @@ void SceneRenderer::PrepareBatches(const Camera& camera) {
             continue;
         }
         auto& model=*models_.at(item.Model.get());
-        for (const auto& part:item.Model->Parts) {
+        for (const auto& part:item.VisibleParts()) {
             const auto& primitives=item.Model->Meshes[part.MeshIndex].Primitives;
             if (part.SkinIndex) {
                 if (info) {record(*info,Outcome::Skinning,primitives.size());}
@@ -321,7 +402,14 @@ void SceneRenderer::Prepare(const Scene& scene, std::vector<RenderItem> items, c
     scene.ValidateLighting();
     if (!sg_isvalid()) {throw std::logic_error("Initialize Sokol GFX before preparing a Scene.");}
     const bool extended=settings_.Lighting==LightingMode::Advanced&&(!scene.RectLights.empty()||(settings_.Shadow!=ShadowMode::Off&&(std::any_of(scene.PointLights.begin(),scene.PointLights.end(),[](const auto& l){return l.Shadow.Enabled&&l.Intensity>0;})||std::any_of(scene.SpotLights.begin(),scene.SpotLights.end(),[](const auto& l){return l.Shadow.Enabled&&l.Intensity>0;}))));
-    if(extended!=extendedLighting_){batches_.clear();models_.clear();extendedLighting_=extended;}
+    const bool useEnvironment = HasEnvironmentLighting(scene,settings_);
+    const bool pbr = settings_.Pbr || useEnvironment;
+    if (extended!=extendedLighting_ || pbr!=pbrPipeline_) {
+        batches_.clear();
+        models_.clear();
+        extendedLighting_=extended;
+        pbrPipeline_=pbr;
+    }
     if (settings_.Lighting==LightingMode::Advanced && settings_.Pbr && !scene.RectLights.empty()) {if (!area_) {area_=std::make_unique<AreaLookup>();}}else {area_.reset();}
 
     std::unordered_set<const ModelAsset*> needed;
@@ -334,7 +422,7 @@ void SceneRenderer::Prepare(const Scene& scene, std::vector<RenderItem> items, c
     for (const auto& item : items_) {
         if (!models_.contains(item.Model.get())) {
             auto model = std::make_unique<GpuModel>();
-            model->Upload(item.Model,settings_,extendedLighting_,meshResources_);
+            model->Upload(item.Model,settings_,extendedLighting_,pbrPipeline_,meshResources_);
             models_.emplace(item.Model.get(), std::move(model));
         }
     }
@@ -355,17 +443,20 @@ void SceneRenderer::Prepare(const Scene& scene, std::vector<RenderItem> items, c
         clothBytes += stream->Bytes;
     }
     for (auto& [key,model]:models_) {(void)key;model->BeginMaterials();}
+    bool needsEnvironment = false;
     for (const auto& item : items_) {
         auto& gpu = *models_.at(item.Model.get());
         if (!item.MaterialOverrides || item.MaterialOverrides->empty()) {
             if (gpu.UsedDefaultMaterials) { continue; }
             gpu.UsedDefaultMaterials = true;
         }
+        // Keep material resources resident while toggling isolation.
         for (const auto& part : item.Model->Parts) {
             const auto& primitives = item.Model->Meshes[part.MeshIndex].Primitives;
             for (std::size_t i = 0; i < primitives.size(); ++i) {
                 const auto& material = RenderMaterial(item, primitives[i].MaterialIndex);
-                gpu.UseMaterial(material, settings_);
+                gpu.UseMaterial(material, settings_, useEnvironment);
+                needsEnvironment |= useEnvironment && UsesPbrMaterial(material);
                 auto& mesh = *gpu.Meshes[part.MeshIndex][i];
                 if (material.DoubleSided) { mesh.PrepareDoubleSided(); }
                 if (material.AlphaBlend && (debug_.View == DebugView::Lit || debug_.View == DebugView::Unlit)) {
@@ -373,6 +464,17 @@ void SceneRenderer::Prepare(const Scene& scene, std::vector<RenderItem> items, c
                 }
             }
         }
+    }
+    if (needsEnvironment) {
+        const auto& light = scene.GetEnvironmentLighting();
+        const auto& map = light.Studio ? StudioEnvironmentMap() : light.Map;
+        const bool detailed = settings_.Textures != TextureQuality::Low && settings_.MaxTextureSize >= EnvironmentMap::DetailedWidth;
+        if (!environment_ || environment_->Map != map || (environment_->Width==EnvironmentMap::DetailedWidth)!=detailed) {
+            environment_ = std::make_unique<EnvironmentTexture>(map,detailed);
+        }
+        HashEnvironmentResources(signature,light);
+    } else {
+        environment_.reset();
     }
     for (auto& [key,model]:models_) {(void)key;model->EndMaterials();}
     if (debug_.View == DebugView::Wireframe) {for (auto& [key,model]:models_) {(void)key;for (std::size_t i=0;i<model->Meshes.size();++i) {for (std::size_t p=0;p<model->Meshes[i].size();++p) {model->Meshes[i][p]->PrepareWireframe(model->Asset->Meshes[i].Primitives[p].Geometry);}}}}
@@ -394,6 +496,11 @@ void SceneRenderer::Prepare(const Scene& scene, std::vector<RenderItem> items, c
 #endif
     if (stats_.ResidentPrimitives) {stats_.LogicalTextureBytes+=4;}
     if (area_) {stats_.LogicalTextureBytes+=65536;}
+    if (environment_) {
+        ++stats_.ResidentImages;
+        stats_.MaxResidentTextureSize=std::max(stats_.MaxResidentTextureSize,environment_->Width);
+        stats_.LogicalTextureBytes+=environment_->Bytes;
+    }
     PrepareBatches(camera);
     if (!scene.HasParticleEffects()) { particles_.reset(); }
     else if (debug_.View == DebugView::Lit || debug_.View == DebugView::Unlit) {
@@ -442,6 +549,9 @@ void SceneRenderer::DrawImpl(const Scene& scene,const Camera& camera,const Mat4&
     const bool sortBlended = debug_.View == DebugView::Lit || debug_.View == DebugView::Unlit;
     sg_pipeline activePipeline{}; // Isolated to this draw sequence, including a single atlas face.
     MeshLighting frameLighting;
+    if (const auto& plane=scene.GetSectionPlane()) {
+        frameLighting.Section={plane->Normal.X,plane->Normal.Y,plane->Normal.Z,plane->Offset};
+    }
     // Clang can discard the generated typedef's alignment as a template argument.
     // WebGL reads these bytes from a Float32Array.
     struct alignas(16) MaterialUniforms { material_params_t Values; };
@@ -463,6 +573,17 @@ void SceneRenderer::DrawImpl(const Scene& scene,const Camera& camera,const Mat4&
         frameLighting.FarPlane = camera.FarPlane;
         frameLighting.Orthographic = camera.Projection == CameraProjection::Orthographic;
         frameLighting.Pbr = settings_.Pbr && frameLighting.Advanced;
+        if (environment_) {
+            const auto& light = scene.GetEnvironmentLighting();
+            frameLighting.EnvironmentTexture = environment_->View;
+            frameLighting.EnvironmentSampler = environment_->Sampler;
+            frameLighting.EnvironmentDiffuse = environment_->Map->Diffuse;
+            frameLighting.EnvironmentRotation = light.RotationRadians;
+            frameLighting.EnvironmentIntensity = light.Intensity;
+            frameLighting.EnvironmentScale = environment_->Scale;
+            frameLighting.EnvironmentMaxLod = static_cast<float>(environment_->Levels-1);
+            frameLighting.EnvironmentLdr = !settings_.PostProcessing;
+        }
         frameLighting.Eye = camera.Position;
         frameLighting.ViewDirection = {camera.Position.X-camera.Target.X,camera.Position.Y-camera.Target.Y,camera.Position.Z-camera.Target.Z};
         fragment.emplace(MaterialUniforms{PrepareMaterialUniforms(scene.Sun, frameLighting)});
@@ -478,7 +599,7 @@ void SceneRenderer::DrawImpl(const Scene& scene,const Camera& camera,const Mat4&
             lighting.VertexOverride = clothStreams_.at(item.Object)->Buffer;
             lighting.Mirrored = item.Cloth->Mirrored;
         }
-        const auto textures = SelectMaterialTextures(material,settings_);
+        const auto textures = SelectMaterialTextures(material,settings_,environment_ != nullptr);
         const auto bindMap = [&](std::optional<std::size_t> textureIndex, bool linear, sg_view& view, sg_sampler& mapSampler) {
             if (!textureIndex) { return; }
             const auto imageIndex = item.Model->Textures.at(*textureIndex).ImageIndex;
@@ -486,7 +607,7 @@ void SceneRenderer::DrawImpl(const Scene& scene,const Camera& camera,const Mat4&
             mapSampler = model.Samplers.at(*textureIndex);
         };
         bindMap(textures.Normal,true,lighting.NormalTexture,lighting.NormalSampler);
-        if (lighting.Pbr) {
+        if (lighting.Pbr || lighting.EnvironmentTexture.id) {
             bindMap(textures.MetallicRoughness,true,lighting.MetallicRoughnessTexture,lighting.MetallicRoughnessSampler);
             bindMap(textures.Emissive,false,lighting.EmissiveTexture,lighting.EmissiveSampler);
             lighting.PackedOcclusion = textures.Occlusion && textures.Occlusion == textures.MetallicRoughness;
@@ -513,7 +634,7 @@ void SceneRenderer::DrawImpl(const Scene& scene,const Camera& camera,const Mat4&
         if (found == models_.end()) { throw std::logic_error("Call SceneRenderer::Prepare after changing visible model instances."); }
         const auto& model = *found->second;
         const auto& pose = item.Pose;
-        for (const auto& part : item.Model->Parts) {
+        for (const auto& part : item.VisibleParts()) {
             const auto weights=item.Model->Meshes.at(part.MeshIndex).MorphWeights.empty() ? std::vector<float>{}:item.Animation->EvaluateMorphWeights(part.Node);
             const auto meshBounds=item.Cloth ? item.Cloth->WorldBounds : model.BoundsFor(part.MeshIndex,weights);
             auto transform = item.Cloth ? Mat4::Identity() :
@@ -558,6 +679,7 @@ void SceneRenderer::DrawImpl(const Scene& scene,const Camera& camera,const Mat4&
                 if (shadowPass) {
                     auto* renderer = model.Meshes.at(part.MeshIndex).at(i).get();
                     MeshLighting instances;
+                    instances.Section=frameLighting.Section;
                     instances.MorphWeights = weights;
                     if (item.Cloth) {
                         instances.VertexOverride = clothStreams_.at(item.Object)->Buffer;
@@ -618,7 +740,7 @@ Mat4 SceneRenderer::ShadowViewProjection(const Scene& scene,Vec3* extent) const 
     for (const auto& item:items_) {
         const auto found=models_.find(item.Model.get());if (found == models_.end()) {continue;}
         const auto& pose = item.Pose;
-        for (const auto& part:item.Model->Parts) {
+        for (const auto& part:item.VisibleParts()) {
             const auto weights=item.Model->Meshes.at(part.MeshIndex).MorphWeights.empty() ? std::vector<float>{}:item.Animation->EvaluateMorphWeights(part.Node);
             const auto bounds=item.Cloth ? item.Cloth->WorldBounds : found->second->BoundsFor(part.MeshIndex,weights);
             const auto corners=[&](const Mat4& m) {for (unsigned mask=0;mask<8;++mask) {add(m.TransformPoint({mask&1?bounds.Max.X:bounds.Min.X,mask&2?bounds.Max.Y:bounds.Min.Y,mask&4?bounds.Max.Z:bounds.Min.Z}));}};
@@ -641,6 +763,7 @@ Mat4 SceneRenderer::ShadowViewProjection(const Scene& scene,Vec3* extent) const 
 void SceneRenderer::Clear() noexcept {
     particles_.reset();
     area_.reset();
+    environment_.reset();
     items_.clear();
     batches_.clear();
     clothStreams_.clear();
@@ -660,6 +783,7 @@ void SceneRenderer::Inspect(std::vector<DebugResource>& resources) const {
         InspectBuffer(resources, stream->Buffer, "Cloth vertices");
     }
     if (particles_) { particles_->Inspect(resources); }
+    if (environment_) { InspectImage(resources,environment_->Image,"HDR environment radiance"); }
     if (area_) {
         InspectImage(resources, area_->Matrix, "Rect LTC matrix");
         InspectImage(resources, area_->Amplitude, "Rect LTC amplitude");

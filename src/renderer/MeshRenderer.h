@@ -43,6 +43,7 @@ struct ShadowSampling {
     const LocalShadowSampling* Local=nullptr;
 };
 struct MeshLighting {
+    ShaderVec4 Section{};
     sg_view NormalTexture{};sg_sampler NormalSampler{};
     std::span<const PointLight> Points;
     std::span<const SpotLight> Spots;
@@ -55,6 +56,12 @@ struct MeshLighting {
     float NearPlane=.1f,FarPlane=1000;
     bool Orthographic=false;
     bool Pbr=false;
+    sg_view EnvironmentTexture{};
+    sg_sampler EnvironmentSampler{};
+    std::span<const Vec3> EnvironmentDiffuse;
+    float EnvironmentRotation=0, EnvironmentIntensity=0, EnvironmentScale=1;
+    float EnvironmentMaxLod=0;
+    bool EnvironmentLdr=false;
     Vec3 Eye{},ViewDirection{0,0,1};
     sg_view MetallicRoughnessTexture{};sg_sampler MetallicRoughnessSampler{};
     sg_view EmissiveTexture{},OcclusionTexture{};

@@ -43,4 +43,22 @@ int main() {try {
     const auto& world=restored.GetScene();Check(world.Ambient.Color.Z==1&&world.Ambient.Intensity==ambient.Intensity&&world.RectLights.size()==1&&world.RectLights[0].Width==2&&world.PointLights[0].Shadow.Enabled&&world.SpotLights[0].Shadow.Enabled&&world.LocalShadowResolution==256,"lighting values and local shadow parameters round trip");
     auto json=nlohmann::json::parse(Read(file));Check(json["version"]==13,"writer version is 13");json["version"]=12;Write(file,json.dump());lv::AssetRegistry registry;auto legacy=lv::LoadScene(file,registry);Check(legacy&&legacy.Value().World.Ambient.Intensity==0&&legacy.Value().World.RectLights.empty()&&!legacy.Value().World.PointLights[0].Shadow.Enabled,"v12 retains original lighting defaults without reading future fields");
     json["version"]=13;json["pointLights"][0]["shadow"]["filter"]="typo";Write(file,json.dump());Check(!lv::LoadScene(file,registry),"unknown stored shadow filtering is rejected");
+    Check(doc.SetEnvironmentLighting({.RotationRadians=1,.Intensity=.75f,.Studio=true}) &&
+        doc.Undo() && !doc.GetScene().GetEnvironmentLighting().Enabled() && doc.Redo() &&
+        doc.GetScene().GetEnvironmentLighting().Enabled(),"studio edit supports Undo/Redo");
+    Check(bool(doc.Save(file)) && nlohmann::json::parse(Read(file))["version"]==23 && bool(restored.Open(file)),
+        "Studio scenes save and reopen as v23");
+    const auto& lighting=restored.GetScene().GetEnvironmentLighting();
+    Check(lighting.Studio && lighting.RotationRadians==1 && lighting.Intensity==.75f,"studio settings round trip");
+    Check(!restored.SetEnvironmentLighting({.Intensity=17,.Studio=true}) &&
+        restored.GetScene().GetEnvironmentLighting().Intensity==.75f,"invalid environment edits retain previous values");
+    const std::array<lv::Vec3,2> radiance{{{3,1,0},{1,2,1}}};
+    auto environment=lv::MakeEnvironmentMap(2,1,radiance);
+    Rejects([&]{(void)lv::MakeEnvironmentMap(1,2,radiance);},"invalid HDR panorama dimensions are rejected");
+    Rejects([&]{scene.SetEnvironmentLighting({.Map=environment,.Studio=true});},"two environment sources are rejected");
+    const auto hdr=path.File("tiny.hdr");
+    auto contents=std::string("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 2\n");
+    contents.append("\xC0\x40\x40\x82\x40\x40\xC0\x82",8);
+    Write(hdr,contents);
+    Check(bool(lv::LoadEnvironmentMap(hdr)),"Radiance HDR panoramas load through the public asset API");
 }catch(const std::exception& e){Check(false,e.what());}return Finish();}

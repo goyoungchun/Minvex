@@ -1,0 +1,49 @@
+{
+  "format": "MinvexProductCatalog",
+  "version": 1,
+  "id": "accessory-stand",
+  "name": "Accessory Stand",
+  "model": "SharedBox.glb",
+  "material": 0,
+  "finishes": [
+    { "id": "graphite", "name": "Graphite", "color": [0.18, 0.23, 0.28], "metallic": 0.45, "roughness": 0.31 },
+    { "id": "sand", "name": "Sand", "color": [0.72, 0.49, 0.27], "metallic": 0.05, "roughness": 0.68 }
+  ],
+  "slots": [
+    {
+      "id": "tall",
+      "name": "Tall pedestal",
+      "anchor": "Root",
+      "frame": { "position": [-0.7, 0.7, 0] },
+      "options": [
+        {
+          "id": "headphones",
+          "name": "Black headphones",
+          "model": "garments/black-over-ear-headphones.glb",
+          "relative": { "position": [0, 0.33, 0], "scale": [0.34, 0.34, 0.34] },
+          "finishes": ["original", "graphite"]
+        },
+        {
+          "id": "glasses",
+          "name": "Black glasses",
+          "model": "garments/black-frame-eyeglasses.glb",
+          "relative": { "position": [0, 0.13, 0], "scale": [0.39, 0.39, 0.39] }
+        }
+      ]
+    },
+    {
+      "id": "short",
+      "name": "Short pedestal",
+      "anchor": "Root",
+      "frame": { "position": [0.7, 0.375, 0] },
+      "options": [
+        {
+          "id": "glasses",
+          "name": "Black glasses",
+          "model": "garments/black-frame-eyeglasses.glb",
+          "relative": { "position": [0, 0.11, 0], "scale": [0.34, 0.34, 0.34] }
+        }
+      ]
+    }
+  ]
+}

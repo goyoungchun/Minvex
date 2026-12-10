@@ -140,7 +140,10 @@ std::optional<std::size_t> ImportContext::Texture(const std::string& name,std::s
     } else {Reserve(embedded.size());Hash(embedded);}
     if (embedded.size()>INT_MAX || embedded.size()>Model.Settings.MaxFileBytes) {ImportLimit("Encoded texture exceeds MaxFileBytes.");}
     int width=0,height=0,channels=0;
-    if (!stbi_info_from_memory(embedded.data(),static_cast<int>(embedded.size()),&width,&height,&channels)) {ImportInvalid("Texture is not a supported PNG/JPEG: "+name);}
+    if (stbi_is_hdr_from_memory(embedded.data(),static_cast<int>(embedded.size())) ||
+        !stbi_info_from_memory(embedded.data(),static_cast<int>(embedded.size()),&width,&height,&channels)) {
+        ImportInvalid("Texture is not a supported PNG/JPEG: "+name);
+    }
     if (width<=0 || height<=0 || width>Model.Settings.MaxImageDimension || height>Model.Settings.MaxImageDimension) {ImportLimit("Texture exceeds MaxImageDimension.");}
     const auto size=static_cast<std::size_t>(width)*height*4;Reserve(size);
     std::unique_ptr<stbi_uc,decltype(&stbi_image_free)> rgba(stbi_load_from_memory(embedded.data(),static_cast<int>(embedded.size()),&width,&height,&channels,4),stbi_image_free);

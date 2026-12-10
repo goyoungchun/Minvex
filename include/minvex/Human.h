@@ -23,7 +23,8 @@ struct HumanBody {
 
 const char* HumanModelName(HumanPreset preset);
 
-// CPU-only, immutable, rigged model in meters. Requires no asset files at runtime.
+// CPU-only, immutable, rigged model in meters. Geometry is embedded; clips
+// come from the configured local human animation pack when available.
 // Invalid inputs and unsupported combinations throw std::invalid_argument.
 ModelHandle MakeHumanModel(HumanPreset preset, const HumanMeasurements& measurements = {});
 

@@ -289,7 +289,8 @@ bool RenderSurface::Render(const Scene& scene,double now,bool force,const std::a
     const auto mode=state_.Effective->OnDemand;
     std::uint64_t pbrMaps=14695981039346656037ull;
     const auto geometry = (shadow_ || mode != OnDemandMode::Off) ?
-        SceneGeometrySignature(items,state_.Effective->Pbr && mode != OnDemandMode::Off ? &pbrMaps : nullptr) : 0;
+        SceneGeometrySignature(scene,items,(state_.Effective->Pbr || HasEnvironmentLighting(scene,*state_.Effective)) &&
+            mode != OnDemandMode::Off ? &pbrMaps : nullptr) : 0;
     if (mode != OnDemandMode::Off) {
         signature=SceneRenderSignature(scene,camera,geometry);
         signature^=pbrMaps;signature*=1099511628211ull;

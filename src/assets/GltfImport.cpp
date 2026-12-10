@@ -400,7 +400,10 @@ void ImportMaterials(Context& context, const cgltf_data& data) {
                 if (encoded.empty() || encoded.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) { Invalid("Invalid encoded image size."); }
                 int width = 0, height = 0, channels = 0;
                 const auto byteCount = static_cast<int>(encoded.size());
-                if (!stbi_info_from_memory(encoded.data(), byteCount, &width, &height, &channels)) { Invalid("Image is not a supported PNG/JPEG."); }
+                if (stbi_is_hdr_from_memory(encoded.data(),byteCount) ||
+                    !stbi_info_from_memory(encoded.data(),byteCount,&width,&height,&channels)) {
+                    Invalid("Image is not a supported PNG/JPEG.");
+                }
                 if (width <= 0 || height <= 0 || width > model.Settings.MaxImageDimension || height > model.Settings.MaxImageDimension) { Limit("Texture exceeds MaxImageDimension."); }
                 const auto decodedSize = static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4;
                 context.Reserve(decodedSize);

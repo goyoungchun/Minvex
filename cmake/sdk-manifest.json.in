@@ -21,6 +21,7 @@
   "advancedParticleSceneVersion": 16,
   "extendedSceneVersion": 17,
   "collisionGroupsSceneVersion": 18,
+  "studioSceneVersion": 23,
   "poseVersion": 1,
   "qualityVersion": 2,
   "uiVersion": 3,

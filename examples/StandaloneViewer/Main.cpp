@@ -26,6 +26,7 @@ int main(int argc, char* argv[]) {
     std::optional<lv::CameraView> initialView;
     std::optional<int> targetFps;
     lv::QualityProfile quality;
+    std::optional<std::string_view> environment;
     std::filesystem::path telemetryJson,telemetryCsv;
     for (int i = 1; i < argc; ++i) {
         const std::string_view argument(argv[i]);
@@ -33,6 +34,7 @@ int main(int argc, char* argv[]) {
             std::puts("Usage: minvex_standalone [model.glb|model.gltf] [--frames N] [--animation clip-index]\n"
                 "  [--view perspective|front|back|left|right|top|bottom]\n"
                 "  [--preset low|medium|high] [--quality profile.mvxquality.json] [--target-fps 0..240]\n"
+                "  [--environment studio|off|panorama.hdr]\n"
                 "  [--allow-fallback] [--telemetry-json path] [--telemetry-csv path]\n"
                 "Target FPS 0 lets VSync pace rendering at the display refresh rate.\n"
                 "Left drag: orbit | Right/middle/Shift+left drag: pan | Wheel: zoom | F: frame | Esc: close\n"
@@ -66,14 +68,25 @@ int main(int argc, char* argv[]) {
         } else if (argument == "--preset" && i+1 < argc) {
             const std::string_view preset(argv[++i]);if (preset != "low" && preset != "medium" && preset != "high") {std::fputs("Unknown quality preset.\n",stderr);return 2;}
             quality=lv::MakeQualityProfile(preset == "low" ? lv::QualityPreset::Low:preset == "high" ? lv::QualityPreset::High:lv::QualityPreset::Medium);
-        } else if (argument == "--allow-fallback") {quality.AllowFallback=true;}
+        } else if (argument == "--environment" && i+1 < argc) {environment=argv[++i];}
+        else if (argument == "--allow-fallback") {quality.AllowFallback=true;}
         else if (argument == "--telemetry-json" && i+1 < argc) {telemetryJson=argv[++i];}
         else if (argument == "--telemetry-csv" && i+1 < argc) {telemetryCsv=argv[++i];}
         else if (!argument.starts_with("--") && !hasPath) { path = argv[i]; hasPath = true; }
         else { std::fprintf(stderr,"Unknown or incomplete argument: %s\n",argv[i]); return 2; }
     }
     if (targetFps) {quality.Overrides.TargetFps=*targetFps;}
-    lv::ViewerOptions options;options.Quality=quality;lv::Viewer viewer(options);
+    lv::ViewerOptions options;
+    options.Quality=quality;
+    options.AutoStudioLighting=!environment.has_value();
+    lv::Viewer viewer(options);
+    if (environment == "studio") {
+        viewer.GetScene().SetEnvironmentLighting({.Studio=true});
+    } else if (environment && *environment != "off") {
+        const auto loaded=lv::LoadEnvironmentMap(std::filesystem::path(*environment));
+        if (!loaded) {PrintError(loaded.Error());return 1;}
+        viewer.GetScene().SetEnvironmentLighting({.Map=loaded.Value()});
+    }
     const auto model = viewer.AddModel(path);
     if (!model) { PrintError(model.Error()); return 1; }
     if (animation) { const auto playing = viewer.PlayAnimation(model.Value(),*animation); if (!playing) { PrintError(playing.Error()); return 1; } }

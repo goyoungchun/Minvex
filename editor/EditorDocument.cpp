@@ -36,6 +36,8 @@ std::unique_ptr<EditorDocument::Snapshot> EditorDocument::Capture() const {
     auto s=std::make_unique<Snapshot>();s->Registry=registry_;s->Library=library_;s->Selection=selection_;s->Revision=revision_;
     s->World.objects_=world_.objects_;s->World.userKeys_=world_.userKeys_;s->World.order_=world_.order_;s->World.MainCamera=world_.MainCamera;s->World.Sun=world_.Sun;s->World.Ambient=world_.Ambient;s->World.LocalShadowResolution=world_.LocalShadowResolution;s->World.PointLights=world_.PointLights;s->World.SpotLights=world_.SpotLights;s->World.RectLights=world_.RectLights;
     s->World.panorama_=world_.panorama_;
+    s->World.environmentLighting_=world_.environmentLighting_;
+    s->World.sectionPlane_=world_.sectionPlane_;
     world_.CopyParticleEffectsTo(s->World);
     world_.CopyGarmentClothTo(s->World);
     return s;
@@ -112,6 +114,9 @@ Result<ObjectId> EditorDocument::OpenPreparedModel(ModelHandle model,float aspec
         const auto registered=next.registry_.AddPrepared(model);
         next.library_.push_back(registered);
         const auto id = next.world_.AddModel(registered);
+        if (registered->Format == AssetFormat::Gltf) {
+            next.world_.SetEnvironmentLighting({.Studio=true});
+        }
         next.world_.MainCamera = detail::FitSceneCamera(next.world_,aspect);
         next.selection_ = id; next.MarkChanged();
         *this = std::move(next);
@@ -124,7 +129,14 @@ Result<AssetId> EditorDocument::CommitImport(ModelHandle model,bool place) {
     auto result=Change([&] {
         auto registry=registry_;const auto imported=registry.AddPrepared(model);auto library=library_;
         const bool added=std::find(library.begin(),library.end(),imported) == library.end();if (added) {library.push_back(imported);}
-        ObjectId instance=NoObject;if (place) {instance=world_.AddModel(imported);}
+        ObjectId instance=NoObject;
+        if (place) {
+            instance=world_.AddModel(imported);
+            const auto& environment=world_.GetEnvironmentLighting();
+            if (world_.Size()==1 && imported->Format==AssetFormat::Gltf && !environment.Studio && !environment.Map) {
+                world_.SetEnvironmentLighting({.Studio=true});
+            }
+        }
         registry_=std::move(registry);library_=std::move(library);if (place) {selection_=instance;}if (added || place) {MarkChanged();}return imported->Id;
     });
     if (!result) {auto error=result.Error();if (model) {error.SourcePath=model->SourcePath;}return Result<AssetId>::Failure(std::move(error));}return result;
@@ -294,6 +306,9 @@ Result<void> EditorDocument::SetLocalLights(std::vector<PointLight> points,std::
     return SetLocalLights(std::move(points),std::move(spots),world_.RectLights);
 }
 Result<void> EditorDocument::SetAmbientLight(const AmbientLight& light) {return Change([&] {light.Validate();world_.Ambient=light;MarkChanged();});}
+Result<void> EditorDocument::SetEnvironmentLighting(EnvironmentLighting lighting) {
+    return Change([&] {world_.SetEnvironmentLighting(std::move(lighting));MarkChanged();});
+}
 Result<void> EditorDocument::SetLocalShadowResolution(int resolution) {return Change([&] {Scene candidate;candidate.LocalShadowResolution=resolution;candidate.ValidateLighting();world_.LocalShadowResolution=resolution;MarkChanged();});}
 Result<void> EditorDocument::SetLocalLights(std::vector<PointLight> points,std::vector<SpotLight> spots,std::vector<RectLight> rects) {
     return Change([&] {Scene candidate;candidate.PointLights=std::move(points);candidate.SpotLights=std::move(spots);candidate.RectLights=std::move(rects);candidate.ValidateLighting();world_.PointLights=std::move(candidate.PointLights);world_.SpotLights=std::move(candidate.SpotLights);world_.RectLights=std::move(candidate.RectLights);MarkChanged();});

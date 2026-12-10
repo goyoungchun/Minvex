@@ -96,11 +96,14 @@ std::optional<SurfaceHit> Scene::PickSurface(const Ray& ray, ObjectId object) co
         throw std::invalid_argument("Invalid surface ray or distance interval.");
     }
     const auto direction = heading*(1/length);
+    const auto& section = GetSectionPlane();
+    const auto sectionNormal = section ? ToVector(section->Normal) : Vector{};
     std::optional<SurfaceHit> hit;
     double closest = ray.MaxDistance;
     std::vector<Vector> points;
     for (const auto& item : CollectRenderItems(nullptr, object)) {
         for (std::size_t partIndex=0; partIndex<item.Model->Parts.size(); ++partIndex) {
+            if (item.IsolatedPart && *item.IsolatedPart != partIndex) { continue; }
             const auto& part = item.Model->Parts[partIndex];
             const auto& mesh = item.Model->Meshes.at(part.MeshIndex);
             const auto weights = mesh.MorphWeights.empty() ? std::vector<float>{} : item.Animation->EvaluateMorphWeights(part.Node);
@@ -156,8 +159,10 @@ std::optional<SurfaceHit> Scene::PickSurface(const Ray& ray, ObjectId object) co
                     if (u < -edgeTolerance || v < -edgeTolerance || u+v > 1+edgeTolerance ||
                         !std::isfinite(distance) || distance < ray.MinDistance || distance > closest ||
                         (hit && distance == closest)) { continue; }
+                    const auto position = origin+direction*distance;
+                    if (section && sectionNormal.Dot(position) < section->Offset) { continue; }
                     closest = distance;
-                    hit = SurfaceHit{item.Object,(origin+direction*distance).ToVec3(),distance,
+                    hit = SurfaceHit{item.Object,position.ToVec3(),distance,
                                      partIndex,primitiveIndex,index/3,{1-u-v,u,v}};
                 }
             }

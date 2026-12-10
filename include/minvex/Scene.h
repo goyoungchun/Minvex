@@ -3,6 +3,7 @@
 #include <minvex/Asset.h>
 #include <minvex/CinematicCamera.h>
 #include <minvex/Cloth.h>
+#include <minvex/Environment.h>
 #include <minvex/Garment.h>
 #include <minvex/Particles.h>
 #include <minvex/Skeleton.h>
@@ -101,6 +102,13 @@ struct SurfaceHit {
     std::array<double, 3> Barycentric{}; // Index order within the source triangle.
 };
 
+// World-space mesh section. The visible side satisfies dot(Normal, position) >= Offset.
+struct SectionPlane {
+    Vec3 Normal{1,0,0};
+    float Offset = 0; // World units after normalizing Normal.
+    SectionPlane Normalized() const;
+};
+
 struct DirectionalLight {
     Vec3 Direction{-0.4f, -0.8f, -0.6f}; // Direction in which light travels.
     Vec3 Color{1, 1, 1};
@@ -163,6 +171,7 @@ struct SceneObject {
     std::string UserKey;
     std::map<std::string, std::string, std::less<>> UserMetadata;
     std::uint32_t ParticleCollisionGroups = DefaultParticleCollisionGroup;
+    std::optional<std::size_t> IsolatedPart;
 };
 
 struct RenderItem {
@@ -173,6 +182,11 @@ struct RenderItem {
     const std::unordered_map<std::size_t,MaterialAsset>* MaterialOverrides = nullptr;
     std::shared_ptr<const EvaluatedPose> Pose; // Owned snapshot, model-node index order. Shared during collection.
     std::shared_ptr<const ClothSurface> Cloth; // World-space snapshot for a cloth-bound model.
+    std::optional<std::size_t> IsolatedPart;
+    std::span<const ModelPart> VisibleParts() const noexcept {
+        const std::span<const ModelPart> parts{Model->Parts};
+        return IsolatedPart ? parts.subspan(*IsolatedPart,1) : parts;
+    }
 };
 
 class Scene {
@@ -201,10 +215,15 @@ public:
     void SetUserMetadata(ObjectId id, std::string key, std::optional<std::string> value); // nullopt erases.
     void SetEnvironmentPanorama(EnvironmentPanorama panorama); // Empty image clears the runtime background.
     const EnvironmentPanorama& GetEnvironmentPanorama() const noexcept { return panorama_; }
+    void SetEnvironmentLighting(EnvironmentLighting lighting);
+    const EnvironmentLighting& GetEnvironmentLighting() const noexcept { return environmentLighting_; }
     void SetParent(ObjectId id, ObjectId parent); // Keeps local TRS; clears socket attachment; rejects cycles.
     void SetTransform(ObjectId id, const Transform& transform);
     void SetWorldTransform(ObjectId id, const Mat4& world); // Includes socket frame; rejects local shear.
     void SetVisible(ObjectId id, bool visible);
+    void SetIsolatedPart(ObjectId id, std::optional<std::size_t> part); // Index into ModelAsset::Parts.
+    void SetSectionPlane(std::optional<SectionPlane> plane);
+    const std::optional<SectionPlane>& GetSectionPlane() const noexcept { return sectionPlane_; }
     void SetModel(ObjectId id, ModelHandle model); // Empty handle detaches the model.
     void SetSocket(ObjectId id, const SkeletonSocket& socket); // Per-instance definition/override.
     void RemoveSocket(ObjectId id, std::string_view name); // Removes instance override; requires fallback or no attachments.
@@ -295,6 +314,8 @@ private:
     std::unordered_map<ObjectId, SceneObject> objects_;
     std::map<std::string, ObjectId, std::less<>> userKeys_;
     EnvironmentPanorama panorama_;
+    EnvironmentLighting environmentLighting_;
+    std::optional<SectionPlane> sectionPlane_;
     std::vector<ObjectId> order_;
     std::unique_ptr<detail::SceneParticles> particles_;
     std::unordered_map<ObjectId, std::shared_ptr<detail::ClothInstance>> cloths_;

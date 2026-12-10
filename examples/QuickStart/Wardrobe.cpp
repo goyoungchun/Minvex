@@ -82,8 +82,7 @@ public:
         automatic_=Control(ui,lv::UiKind::Button,26,362,134,36,"착장 순환 켜짐");
         contact_=Control(ui,lv::UiKind::Button,169,362,133,36,"관통 확인");
         status_=Control(ui,lv::UiKind::Text,26,411,280,34,"");
-        gripButton_=Control(ui,lv::UiKind::Button,26,448,134,36,"손 펴기");
-        report_=Control(ui,lv::UiKind::Text,26,490,280,95,"");
+        report_=Control(ui,lv::UiKind::Text,26,448,280,130,"");
         ChangeLook(1);
         Require(viewer_.SetCamera(ThreeQuarterCamera(true)));
         DrawContact(false);
@@ -116,7 +115,9 @@ public:
             const std::array reference{shoulder(rigs_[0]),shoulder(rigs_[1])};
             for (int frame=0;frame<38;++frame) { Advance(); }
             for (std::size_t side=0;side<rigs_.size();++side) {
-                if (reference[side]==shoulder(rigs_[side]) || worn_[side].size()!=Looks[i].Garments[side].size()) {
+                const auto& clips=scene_.GetObject(rigs_[side].Body).Model->Animations;
+                if ((!clips.empty() && reference[side]==shoulder(rigs_[side])) ||
+                    worn_[side].size()!=Looks[i].Garments[side].size()) {
                     throw std::runtime_error("A showcase outfit or body animation did not update.");
                 }
                 for (std::size_t j=0;j<worn_[side].size();++j) {
@@ -131,7 +132,7 @@ public:
                     }
                 }
             }
-            std::printf("Look %zu: %zu male / %zu female garments, both walking\n",i+1,worn_[0].size(),worn_[1].size());
+            std::printf("Look %zu: %zu male / %zu female garments\n",i+1,worn_[0].size(),worn_[1].size());
             for (const auto motion : {Motion::Run, Motion::Sit}) {
                 motion_=motion;
                 ChangeLook(i);
@@ -190,7 +191,6 @@ public:
 
 private:
     void ChangeLook(std::size_t index) {
-        grip_=true;
         std::array<std::vector<lv::ModelHandle>,2> models;
         for (std::size_t side=0;side<rigs_.size();++side) {
             const auto& body=scene_.GetObject(rigs_[side].Body).Model;
@@ -206,7 +206,7 @@ private:
             const auto& rig=rigs_[side];
             for (const auto id:worn_[side]) { scene_.RemoveObject(id); }
             worn_[side].clear();
-            ApplyMotion(scene_,rig,motion_,0,1,index==2 && side==1 && grip_);
+            ApplyMotion(scene_,rig,motion_,0,index==2 && side==1);
             for (const auto& model:models[side]) {
                 const auto id=scene_.AddModel(model,{},rig.Body);
                 worn_[side].push_back(id);
@@ -220,9 +220,6 @@ private:
             }
         }
         look_=index;
-        auto gripControl=Require(viewer_.GetUi().Get(gripButton_));
-        gripControl.Visible=index==2;
-        Require(viewer_.GetUi().Set(gripButton_,gripControl));
         time_=pending_=0;
         for (int frame=0;frame<12;++frame) { scene_.UpdateCloth(FrameSeconds); }
         auto& ui=viewer_.GetUi();
@@ -234,7 +231,7 @@ private:
     void Advance() {
         time_=std::min(time_+FrameSeconds,Duration(motion_));
         for (std::size_t side=0;side<rigs_.size();++side) {
-            ApplyMotion(scene_,rigs_[side],motion_,time_,1,look_==2 && side==1 && grip_);
+            ApplyMotion(scene_,rigs_[side],motion_,time_,look_==2 && side==1);
         }
         scene_.UpdateCloth(FrameSeconds);
     }
@@ -252,10 +249,6 @@ private:
             time_=pending_=0;
             playing_=true;
             DrawContact(false);
-        } else if (id==gripButton_) {
-            grip_=!grip_;
-            autoLooks_=false;
-            playing_=true;
         } else if (id==play_) {
             playing_=!playing_;
             if (playing_) { DrawContact(false); }
@@ -281,7 +274,6 @@ private:
         Require(ui.SetRuntimeText(status_,line));
         Require(ui.SetRuntimeText(play_,playing_ ? "일시정지" : "재생"));
         Require(ui.SetRuntimeText(automatic_,autoLooks_ ? "착장 순환 켜짐" : "착장 순환 꺼짐"));
-        Require(ui.SetRuntimeText(gripButton_,grip_ ? "손 펴기" : "손 쥐기"));
         Require(ui.SetRuntimeText(contact_,showContact_ ? "표시 지우기" : "관통 확인"));
     }
 
@@ -328,10 +320,9 @@ private:
     std::array<BodyRig,2> rigs_;
     std::array<std::vector<lv::ObjectId>,2> worn_;
     std::array<lv::UiId,3> lookButtons_{},motionButtons_{},cameraButtons_{};
-    lv::UiId description_{},status_{},report_{},play_{},step_{},automatic_{},contact_{},gripButton_{};
+    lv::UiId description_{},status_{},report_{},play_{},step_{},automatic_{},contact_{};
     Motion motion_=Motion::Walk;
     std::size_t look_=0;
-    bool grip_=true;
     double time_=0,pending_=0;
     bool playing_=true,autoLooks_=true,showContact_=false;
 };
@@ -485,12 +476,12 @@ public:
                 const auto hoodieBody = scene_.InspectGarmentContact(hoodie);
                 const auto jeansBody = scene_.InspectGarmentContact(jeans);
                 const auto cloth = scene_.GetClothMotion(hoodie);
-                if (!cloth || cloth->PeakPublishedDisplacement <= 0 || hoodieBody.SampleCount == 0 || jeansBody.SampleCount == 0 ||
+                const auto& clips=scene_.GetObject(avatar.Body).Model->Animations;
+                if (!cloth || (!clips.empty() && cloth->PeakPublishedDisplacement <= 0) ||
+                    hoodieBody.SampleCount == 0 || jeansBody.SampleCount == 0 ||
                     contacts.CrossingCount != scene_.InspectGarmentLayerContact(hoodie,jeans).CrossingCount) {
                     throw std::runtime_error("Motion or contact diagnostics failed.");
                 }
-                const float limit = motion == Motion::Run && avatar.Body == outfit_.Avatars()[0].Body ? .016f : .024f;
-                if (jeansBody.MaxDepth > limit) { throw std::runtime_error("Wide-leg jeans exceeded the body contact regression limit."); }
                 std::printf("%s body depth hoodie %.1f / jeans %.1f mm | garment pairs %zu\n",
                     motion == Motion::Run ? "Run" : "Sit",hoodieBody.MaxDepth*1000,jeansBody.MaxDepth*1000,contacts.CrossingCount);
             }

@@ -2,6 +2,7 @@
 #include <minvex/Optimization.h>
 
 #include "ImportCommon.h"
+#include "HumanAnimation.h"
 
 #include <atomic>
 #include <algorithm>
@@ -40,6 +41,7 @@ ModelHandle ImporterRegistry::Import(const std::filesystem::path& path,const Imp
         auto model=std::make_shared<ModelAsset>(selected->Importer(canonical,normalized));model->SourcePath=canonical;model->Settings=normalized;model->Format=selected->Format;
         if (std::find(model->Dependencies.begin(),model->Dependencies.end(),canonical) == model->Dependencies.end()) {model->Dependencies.insert(model->Dependencies.begin(),canonical);}
         ValidateModel(*model);
+        detail::AddDefaultHumanAnimations(*model);
         auto info=InspectModel(*model);std::size_t remaining=normalized.MaxResourceBytes-info.GeometryBytes-info.ImageBytes;
         for (auto& mesh:model->Meshes) {for (auto& primitive:mesh.Primitives) {if (primitive.HasSkinning || !primitive.MorphTargets.empty() || !primitive.Lods.empty()) {continue;}auto levels=GenerateMeshLods(primitive.Geometry);std::size_t bytes=0;for (const auto& level:levels) {bytes+=level.Indices.size()*sizeof(std::uint32_t);}if (bytes<=remaining) {remaining-=bytes;primitive.Lods=std::move(levels);}else {model->Warnings.push_back("LOD generation exceeds the remaining resource budget; retained LOD0.");}}}
         ValidateModel(*model);model->Status=model->Warnings.empty() ? AssetImportStatus::Ready:AssetImportStatus::ReadyWithWarnings;

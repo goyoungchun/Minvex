@@ -5,9 +5,12 @@ foreach(_dir CMAKE_INSTALL_INCLUDEDIR CMAKE_INSTALL_LIBDIR CMAKE_INSTALL_DATADIR
     endif()
 endforeach()
 
-set(_sdk_public core animation assets scene scene_io quality telemetry debug optimization editor_document viewer embedded ui)
+set(_sdk_public core animation assets scene scene_io inspection product_configurator model_comparison robot_replay fit_review quality telemetry debug optimization editor_document viewer embedded ui)
 if(MINVEX_BUILD_PHYSICS)
     list(APPEND _sdk_public physics)
+endif()
+if(MINVEX_BUILD_SIMULATION)
+    list(APPEND _sdk_public simulation)
 endif()
 set(_sdk_internal json_io asset_codecs camera meshoptimizer)
 if(MINVEX_BUILD_RENDERER)

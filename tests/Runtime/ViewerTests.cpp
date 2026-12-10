@@ -112,6 +112,12 @@ void TestFacade() {
     const auto first = viewer.AddModel(Fixture("SharedBox.glb"));
     Check(first.HasValue() && viewer.GetScene().Size() == 1,"minimal AddModel creates a scene instance");
     if (!first) { throw std::runtime_error(first.Error().Message); }
+    Check(viewer.GetScene().GetEnvironmentLighting().Studio,"opening the first GLB applies studio lighting");
+    lv::ViewerOptions previewOptions;
+    previewOptions.AutoStudioLighting = false;
+    lv::Viewer preview(previewOptions);
+    Check(preview.AddModel(Fixture("SharedBox.glb")) && !preview.GetScene().GetEnvironmentLighting().Enabled(),
+        "the native Viewer can disable automatic studio lighting");
     CheckFramed(viewer,1280.0f/720);
     lv::ModelOptions options;
     options.Transform.Position = {20,5,-3}; options.Transform.Scale = {-2,3,1};

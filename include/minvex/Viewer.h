@@ -65,6 +65,7 @@ struct ViewerOptions {
     CameraControlOptions CameraControls;
     QualityProfile Quality;
     ViewerGpuPoolOptions GpuPools;
+    bool AutoStudioLighting = true; // Apply the studio on the first GLB/glTF added to an empty Viewer.
 };
 
 struct ModelOptions {

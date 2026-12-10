@@ -27,6 +27,7 @@ constexpr std::uint64_t PbrMaterialSceneVersion = 19;
 constexpr std::uint64_t CinematicCameraSceneVersion = 20;
 constexpr std::uint64_t HumanSceneVersion = 21;
 constexpr std::uint64_t GarmentSceneVersion = 22;
+constexpr std::uint64_t StudioSceneVersion = 23;
 void Require(bool valid, const char* message) { if (!valid) { throw std::invalid_argument(message); } }
 std::string Utf8(const std::filesystem::path& path) {
     const auto text = path.generic_u8string(); return {text.begin(),text.end()};
@@ -772,6 +773,11 @@ Result<void> SaveScene(const Scene& scene, const std::filesystem::path& path, st
         const auto& c = scene.MainCamera; const auto& l = scene.Sun;
         const bool cinematic = c.Cinematic != CinematicCameraSettings{};
         if (cinematic) { version = std::max(version, CinematicCameraSceneVersion); }
+        const auto& environment = scene.GetEnvironmentLighting();
+        if (environment.Studio) {
+            version = std::max(version,StudioSceneVersion);
+            root["studioLighting"] = {{"rotation",environment.RotationRadians},{"intensity",environment.Intensity}};
+        }
         root["version"] = version;
         if (version >= ParticleSceneVersion && !hasParticles) { root["particleEffects"] = Json::array(); }
         root["camera"] = {{"position",Vector(c.Position)},{"target",Vector(c.Target)},{"up",Vector(c.Up)},
@@ -792,7 +798,7 @@ Result<void> SaveScene(const Scene& scene, const std::filesystem::path& path, st
 Result<SceneArchive> LoadScene(const std::filesystem::path& path, AssetRegistry& registry) {
     try {
         const auto root = ReadJson(path); const auto version = UInt(root.at("version"));
-        Require(detail::MatchesDocumentFormat(root.at("format"), "MinvexScene") && (version >= 1 && version <= GarmentSceneVersion),"Unsupported scene format/version.");
+        Require(detail::MatchesDocumentFormat(root.at("format"), "MinvexScene") && (version >= 1 && version <= StudioSceneVersion),"Unsupported scene format/version.");
         const auto& assets = root.at("assets"); const auto& objects = root.at("objects");
         Require(assets.is_array() && assets.size() <= MaxAssets,"Invalid scene asset list.");
         Require(objects.is_array() && objects.size() <= MaxObjects,"Invalid scene object list.");
@@ -860,6 +866,12 @@ Result<SceneArchive> LoadScene(const std::filesystem::path& path, AssetRegistry&
         }
         const auto& l = root.at("light");
         scene.Sun = {Vector(l.at("direction")),Vector(l.at("color")),Float(l.at("intensity")),Float(l.at("ambient"))};
+        Require(root.contains("studioLighting") == (version >= StudioSceneVersion), "Studio lighting requires Scene v23.");
+        if (version >= StudioSceneVersion) {
+            const auto& studio = root.at("studioLighting");
+            scene.SetEnvironmentLighting({.RotationRadians=Float(studio.at("rotation")),
+                .Intensity=Float(studio.at("intensity")),.Studio=true});
+        }
         if (version >= 3) {
             const auto& points=root.at("pointLights");const auto& spots=root.at("spotLights");Require(points.is_array() && spots.is_array() && points.size()+spots.size() <= MaxLocalLights,"Invalid local light arrays.");
             for (const auto& p:points) {scene.PointLights.push_back({Vector(p.at("position")),Vector(p.at("color")),Float(p.at("intensity")),Float(p.at("range"))});}

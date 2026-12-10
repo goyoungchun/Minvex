@@ -4,6 +4,7 @@
 #include "optimization/IndexPacking.h"
 #include "renderer/LightMath.h"
 #include "renderer/MaterialTextures.h"
+#include "assets/EnvironmentMap.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -25,6 +26,8 @@ ResourceCost Cost(const Scene& scene,const QualityState& quality,std::uint64_t& 
     std::unordered_set<const ModelAsset*> assets;
     std::unordered_map<const ModelAsset*,std::unordered_set<std::size_t>> meshes,images;
     bool usesMeshFallback = false;
+    const bool environment = detail::HasEnvironmentLighting(scene,settings);
+    bool needsEnvironment = false;
     const auto items = scene.CollectRenderItems();
     for (const auto& item:items) {
         if (assets.insert(item.Model.get()).second) {detail::HashResourceIdentity(signature,item.Model.get());}
@@ -37,7 +40,9 @@ ResourceCost Cost(const Scene& scene,const QualityState& quality,std::uint64_t& 
                     if (settings.Lod) {for (const auto& lod:primitive.Lods) {cost.BufferBytes=Add(cost.BufferBytes,Multiply(lod.Indices.size(),detail::IndexElementBytes(primitive.Geometry.Vertices.size())));}}cost.BufferBytes=Add(cost.BufferBytes,Multiply(Multiply(primitive.Geometry.Vertices.size(),primitive.MorphTargets.size()),48));
                     usesMeshFallback = true;
                 }
-                const auto textures = detail::SelectMaterialTextures(scene.GetMaterial(item.Object,primitive.MaterialIndex),settings);
+                const auto& material = scene.GetMaterial(item.Object,primitive.MaterialIndex);
+                needsEnvironment |= environment && detail::UsesPbrMaterial(material);
+                const auto textures = detail::SelectMaterialTextures(material,settings,environment);
                 const auto countImage = [&](std::optional<std::size_t> texture, bool linear) {
                     if (!texture) { return; }
                     const auto imageIndex=asset.Textures.at(*texture).ImageIndex;const auto key=imageIndex+(linear ? asset.Images.size():0);
@@ -56,6 +61,12 @@ ResourceCost Cost(const Scene& scene,const QualityState& quality,std::uint64_t& 
         }
     }
     if (usesMeshFallback) {cost.TextureBytes=Add(cost.TextureBytes,4);}
+    if (needsEnvironment) {
+        const bool detailed = settings.Textures != TextureQuality::Low && settings.MaxTextureSize >= EnvironmentMap::DetailedWidth;
+        const auto texels = EnvironmentMap::Texels + (detailed ? EnvironmentMap::DetailedBaseTexels : 0);
+        cost.TextureBytes=Add(cost.TextureBytes,texels*8); // Conservative RGBA16F footprint.
+        detail::HashEnvironmentResources(signature,scene.GetEnvironmentLighting());
+    }
     detail::HashMaterialResources(signature,items);
     detail::HashLightAllocations(signature,scene,settings.Lighting==LightingMode::Advanced,settings.Shadow!=ShadowMode::Off);
     if (const auto& panorama = scene.GetEnvironmentPanorama().Image) {
@@ -135,7 +146,7 @@ Result<QualityEstimate> EstimateQualityResources(const QualityProfile& p,const Q
             if (!suspended && old.Shadow != ShadowMode::Off && next.Shadow != ShadowMode::Off && old.ShadowResolution == next.ShadowResolution) {e.ReusedBytes=shadowBytes(next);}
             if(!suspended&&current->LocalShadowFaces==e.LocalShadowFaces&&current->LocalShadowResolution==e.LocalShadowResolution){e.ReusedBytes=Add(e.ReusedBytes,oldLocal);}
             if (!suspended && old.MsaaSamples == next.MsaaSamples && old.PostProcessing == next.PostProcessing && current->Quality.RenderWidth == e.Quality.RenderWidth && current->Quality.RenderHeight == e.Quality.RenderHeight) {e.ReusedBytes=Add(e.ReusedBytes,std::min(e.Cost.RenderTargetBytes-shadowBytes(next)-layout.Bytes(),current->Cost.RenderTargetBytes-shadowBytes(old)-oldLocal));}
-            if (current->AssetSignature == e.AssetSignature && old.MsaaSamples == next.MsaaSamples && old.MaxTextureSize == next.MaxTextureSize && old.Anisotropy == next.Anisotropy && old.PostProcessing == next.PostProcessing && old.Lod == next.Lod && old.Compression == next.Compression && old.Pbr == next.Pbr && (old.Shadow != ShadowMode::Off) == (next.Shadow != ShadowMode::Off) && (old.Lighting == LightingMode::Advanced) == (next.Lighting == LightingMode::Advanced)) {e.ReusedBytes=Add(e.ReusedBytes,std::min(e.Cost.TextureBytes,current->Cost.TextureBytes));e.ReusedBytes=Add(e.ReusedBytes,std::min(e.Cost.BufferBytes,current->Cost.BufferBytes));}
+            if (current->AssetSignature == e.AssetSignature && old.MsaaSamples == next.MsaaSamples && old.MaxTextureSize == next.MaxTextureSize && old.Textures == next.Textures && old.Anisotropy == next.Anisotropy && old.PostProcessing == next.PostProcessing && old.Lod == next.Lod && old.Compression == next.Compression && old.Pbr == next.Pbr && (old.Shadow != ShadowMode::Off) == (next.Shadow != ShadowMode::Off) && (old.Lighting == LightingMode::Advanced) == (next.Lighting == LightingMode::Advanced)) {e.ReusedBytes=Add(e.ReusedBytes,std::min(e.Cost.TextureBytes,current->Cost.TextureBytes));e.ReusedBytes=Add(e.ReusedBytes,std::min(e.Cost.BufferBytes,current->Cost.BufferBytes));}
         }
         e.AdditionalBytes=e.Cost.TotalBytes-e.ReusedBytes;e.TemporaryPeakBytes=Add(current ? current->Cost.TotalBytes:0,e.AdditionalBytes);
         return Result<QualityEstimate>::Success(std::move(e));

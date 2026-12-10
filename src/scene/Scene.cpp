@@ -203,6 +203,14 @@ void Scene::SetEnvironmentPanorama(EnvironmentPanorama panorama) {
     panorama_ = std::move(panorama);
 }
 
+void Scene::SetEnvironmentLighting(EnvironmentLighting lighting) {
+    if ((lighting.Studio && lighting.Map) || !std::isfinite(lighting.RotationRadians) ||
+        !std::isfinite(lighting.Intensity) || lighting.Intensity < 0 || lighting.Intensity > 16) {
+        throw std::invalid_argument("Choose one environment source, a finite rotation, and intensity in [0,16].");
+    }
+    environmentLighting_ = std::move(lighting);
+}
+
 void Scene::SetParent(ObjectId id, ObjectId parent) {
     const auto& object = GetObject(id);
     if (object.Model && object.Model->Garment && parent && GetObject(parent).Model != object.Model->Garment->Body) {
@@ -223,6 +231,28 @@ void Scene::SetTransform(ObjectId id, const Transform& transform) {
 }
 
 void Scene::SetVisible(ObjectId id, bool visible) { (void)GetObject(id); objects_.at(id).Visible = visible; }
+
+SectionPlane SectionPlane::Normalized() const {
+    const double length = std::hypot(double(Normal.X),double(Normal.Y),double(Normal.Z));
+    if (!std::isfinite(length) || length <= 0 || !std::isfinite(Offset)) {
+        throw std::invalid_argument("A section plane needs a finite nonzero direction and finite offset.");
+    }
+    return {{static_cast<float>(Normal.X/length),static_cast<float>(Normal.Y/length),
+             static_cast<float>(Normal.Z/length)},Offset};
+}
+
+void Scene::SetSectionPlane(std::optional<SectionPlane> plane) {
+    sectionPlane_ = plane ? std::optional{plane->Normalized()} : std::nullopt;
+}
+
+void Scene::SetIsolatedPart(ObjectId id, std::optional<std::size_t> part) {
+    const auto& object = GetObject(id);
+    if (part && (!object.Model || *part >= object.Model->Parts.size())) {
+        throw std::invalid_argument("The isolated part must belong to the current model.");
+    }
+    objects_.at(id).IsolatedPart = part;
+}
+
 void Scene::SetModel(ObjectId id, ModelHandle model) {
     ValidateSocketModel(id, model); AnimationPlayer animation; animation.Bind(model);
     const auto& previous = GetObject(id);
@@ -277,12 +307,14 @@ void Scene::SetModel(ObjectId id, ModelHandle model) {
     } else { cloths_.erase(id); }
     if (model && model->Garment && model->Garment->Spec.Style==GarmentStyle::Handbag) { handbags_[id].reset(); }
     else { handbags_.erase(id); }
+    if (previous.Model != model) { objects_.at(id).IsolatedPart.reset(); }
     objects_.at(id).Model = std::move(model); objects_.at(id).Animation = std::move(animation);objects_.at(id).MaterialOverrides.clear();
     objects_.at(id).SkeletonMap = std::move(binding);
     if (nextCloths) { nextCloths->erase(id); cloths_.swap(*nextCloths); }
     for (auto& refit:refits) {
         auto& child=objects_.at(refit.Id);
         child.Model=std::move(refit.Asset);
+        child.IsolatedPart.reset();
         child.Animation=std::move(refit.Player);
     }
 }
@@ -339,9 +371,11 @@ void Scene::SetHumanMeasurements(ObjectId id, const HumanMeasurements& measureme
     object.Model = std::move(model);
     object.Animation = std::move(animation);
     object.SkeletonMap = std::move(binding);
+    object.IsolatedPart.reset();
     for (auto& worn : garments) {
         auto& child = objects_.at(worn.Id);
         child.Model = std::move(worn.Model);
+        child.IsolatedPart.reset();
         child.Animation = std::move(worn.Animation);
     }
 }
@@ -452,6 +486,7 @@ std::size_t Scene::ReplaceModel(ModelHandle previous, ModelHandle replacement) {
         auto& object = objects_.at(entry.Id);
         if (!entry.Model->Garment || !entry.Model->Garment->UsesCloth) { cloths_.erase(entry.Id); }
         object.Model = std::move(entry.Model);
+        object.IsolatedPart.reset();
         object.Animation = std::move(entry.Player);
         object.SkeletonMap = std::move(entry.Binding);
     }
@@ -520,7 +555,7 @@ std::vector<RenderItem> Scene::CollectRenderItems(const std::array<std::uint32_t
             auto cloth = cloths_.empty() ? nullptr : GetClothSurface(id);
             const auto pose = !cloth && (object.LeaderPose || object.Animation.NeedsEvaluation() || GarmentWearer(object) || HighHeelLift(object))
                 ? ResolvePose(id, poses) : nullptr;
-            result.push_back({id, object.Model, state.World,&object.Animation,&object.MaterialOverrides,pose,std::move(cloth)});
+            result.push_back({id, object.Model, state.World,&object.Animation,&object.MaterialOverrides,pose,std::move(cloth),object.IsolatedPart});
         }
     }
     return result;

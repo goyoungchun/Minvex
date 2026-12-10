@@ -62,6 +62,8 @@ cmake --build quickstart-build
 
 `--frames`를 생략하면 창을 닫을 때까지 회전하는 큐브를 표시합니다. 모델 경로를 첫 인자로 주면 해당 모델을 표시합니다.
 
+Standalone Viewer와 Editor의 **Open Model**에서 GLB/glTF를 열면 내장 스튜디오 조명이 기본으로 적용됩니다. 확산 환경광과 재질의 금속성·거칠기에 따른 반사를 Low에서도 볼 수 있습니다. Standalone에서 `--preset low`를, 외부 HDR 조명에는 `--environment studio.hdr`를 사용합니다. `--environment off`로 기존 조명 경로를 선택할 수 있습니다. [환경 조명 API](docs/API.md#hdr-환경-조명과-스튜디오)
+
 앱 코드에서 실제 렌더 프레임 수와 제출 통계는 `Viewer::GetTelemetry()`로 확인합니다. [Viewer 실행 검사](docs/API.md#viewer-실행-검사)
 
 Minvex C++ SDK는 `ViewerOptions::GpuPools`로 Standalone Viewer의 GPU 슬롯을 설정하고, 활성 렌더 세션에서 이미터·UI 갱신·객체별 배치 사유와 GPU 풀 점유량을 진단할 수 있습니다. [GPU 풀 설정과 진단](docs/API.md#standalone-viewer-gpu-풀)
@@ -90,6 +92,17 @@ cmake --build --preset windows-release --target minvex_cloth
 
 설치 SDK의 Quick Start 전체 예제에서도 `minvex_cloth` 타깃을 빌드할 수 있습니다.
 
+#### 인체 애니메이션 팩 실행
+
+로컬 Mixamo FBX 팩을 연결하면 기본 남녀 인체와 호환되는 인체 리그에서 클립을 사용할 수 있습니다. 모델에 애니메이션이 들어 있으면 그 클립을 사용합니다. Editor의 **Animation Controls**에서 클립을 선택하거나, `minvex_human_motion`에서 남녀 인체가 같은 동작을 재생하는 모습을 비교할 수 있습니다. 예제의 제자리 재생은 화면에서 두 인체를 비교하기 위한 설정입니다.
+
+FBX를 모은 전용 디렉터리를 `MINVEX_HUMAN_ANIMATION_DIR` 환경 변수로 지정합니다. 소스 빌드에서는 `assets/human-animations` 디렉터리도 자동으로 연결합니다. Mixamo 원본은 각 사용자가 로컬에 준비하며 SDK 예제에는 동작 팩 로더가 포함됩니다. [인체 애니메이션 팩 API](docs/API.md#인체-애니메이션-팩) · [Adobe Mixamo 라이선스 안내](https://community.adobe.com/questions-696/mixamo-faq-licensing-royalties-ownership-eula-and-tos-589400)
+
+```powershell
+cmake --build --preset windows-release --target minvex_human_motion
+& .\out\build\windows-release\bin\minvex_human_motion.exe
+```
+
 #### 후디와 와이드진 착장 실행
 
 현재 소스의 `minvex_wardrobe`는 남녀 프리셋에 원본 GLB 후디와 와이드진을 M으로 맞춰 입힌 상태에서 시작합니다. 예제와 Editor는 함께 제공되는 의상·액세서리 GLB 13종의 표면, UV와 재질을 사용합니다. 원단은 경량 메시로 시뮬레이션하고 그 움직임을 원본 메시 표면에 전달합니다. **Run**, **Sit**, **Step 1/60 s**로 움직임을 살펴보고, 같은 카메라에서 **Pattern**, **Pose**, **Cloth**를 비교합니다. **Inspect contact**는 재생을 멈추고 인체 관통 깊이와 의상 삼각형 교차 수를 표시합니다. [착장 Quick Start](docs/API.md#후디와-와이드진-quick-start)
@@ -105,6 +118,12 @@ cmake --build --preset windows-release --target minvex_wardrobe
 캐주얼·스포츠·외출복을 남녀 착용자에게 입혀 비교하려면 `minvex_wardrobe --showcase`를 실행합니다. 처음에는 크루넥·슬림핏 티셔츠와 운동용 반바지를 입은 두 착용자가 같은 시점에 걷고, 이어서 다른 착장으로 전환됩니다. 화면에서 착장, 걷기·달리기·앉기, 정면·사선·옆면을 선택하고 현재 자세의 인체 관통을 확인할 수 있습니다. `--bodies left.glb right.glb`는 이 모드에서도 사용할 수 있습니다.
 
 이 소스에서 빌드한 SDK는 설치된 Quick Start에 `minvex_wardrobe`와 정면·측면 기준 캡처를 포함합니다. Windows에서는 `windows-release-examples` 프리셋을, macOS에서는 전체 예제 옵션을 사용합니다.
+
+#### 스마트 팩토리 시뮬레이션
+
+`minvex_factory`는 공장 바닥을 클릭하면 로봇이 목적지까지 경로를 찾아 이동하는 C++ 예제입니다. **Patrol**과 **Random wander**로 행동을 바꾸고 **Close gate A/B**로 통로를 막아 보세요. 다른 통로가 있으면 우회하고, 두 통로를 모두 막으면 대기합니다. 다시 열면 기존 목적지로 이동합니다. **Add traffic**은 기존 경로에서 일시 정지와 재출발을 확인하는 조작입니다. **Pause**, **Step**, **Reset**으로 동작을 재현할 수 있습니다.
+
+설치 SDK의 [Quick Start](#설치-sdk로-첫-장면-실행)에서 `minvex_factory` 타깃을 빌드하세요. C++ 앱에서는 CPU 전용 `minvex::simulation` 컴포넌트를 연결합니다. [시뮬레이션 API](docs/API.md#시뮬레이션-에이전트와-경로-탐색)
 
 #### 지형 측량·적재 미리보기
 
@@ -123,6 +142,56 @@ Editor의 **Window → Terrain**에서 평면 생성, 산악 프리셋, 브러�
 
 - **Hierarchy**에서 빈 자식 객체를 만들거나, 가져온 에셋을 객체 위로 드래그해 자식으로 배치합니다. **Inspector → Model**에서 기존 객체의 모델을 교체하거나 분리할 수 있습니다.
 - **Viewport → Surface Measure**에서 두 점을 클릭하면 모델 표면의 월드 좌표와 두 점 사이의 직선 거리·수평 거리·높이 차이가 표시됩니다. `F`는 선택 객체, `Shift+F`는 전체 장면을 화면에 맞춥니다.
+
+#### GLB 조립·검사
+
+예제를 빌드한 뒤 `minvex_inspection_viewer`에 검사할 GLB 경로를 넘깁니다. 다른 GLB도 같은 실행 파일로 열 수 있습니다.
+
+```powershell
+.\out\build\windows-release\bin\minvex_inspection_viewer.exe .\examples\assets\SharedBox.glb
+```
+
+- 모델을 클릭하거나 **Previous / Next**로 메시 노드를 고르고 **Isolate part**로 해당 부품을 표시합니다.
+- **Section plane → Enable**에서 X/Y/Z 평면 하나를 켭니다. **Move − / Move +**로 이동하고 **Flip**으로 표시할 면을 바꿉니다.
+- **Measure**를 켜고 보이는 두 표면을 클릭하면 직선 거리와 측정선을 표시합니다.
+- **Save view**와 **Restore view**는 카메라, 부품 격리, 절단 평면, 측정점을 `<모델>.mvxinspection.json`에 저장하고 복원합니다. `--view <경로>`로 파일 위치를 지정할 수 있습니다. [검사 모듈 API](docs/API.md#조립검사-모듈)
+
+#### 제품 옵션·호환성 확인
+
+`minvex_product_viewer`에 제품 카탈로그를 넘깁니다. 카탈로그에서 기본 GLB, 색상·금속성·거칠기, 부착할 메시와 모델 노드, 허용 조합을 정합니다. 다른 제품에도 같은 실행 파일을 사용할 수 있습니다.
+
+```powershell
+.\out\build\windows-release\bin\minvex_product_viewer.exe .\examples\assets\AccessoryStand.mvxcatalog.json
+```
+
+**Finish**와 슬롯별 **Part**를 고르고 **Apply selection**으로 화면에 반영합니다. 예제에서는 검은 헤드폰을 Original 또는 Graphite 마감과 조합할 수 있습니다. **Save selection / Restore selection**은 적용한 조합을 기본적으로 `<카탈로그>.mvxproduct.json`에 저장하고 복원합니다. `--selection <경로>`로 저장 위치를, `--restore`로 시작 시 복원을 선택할 수 있습니다. [제품 옵션 API](docs/API.md#제품-옵션과-호환성)
+
+#### GLB 모델 버전 비교
+
+`minvex_comparison_viewer`에 변경 전과 변경 후 GLB를 순서대로 넘깁니다.
+
+```powershell
+.\out\build\windows-release\bin\minvex_comparison_viewer.exe .\examples\assets\MaintenanceGearbox.glb .\examples\assets\MaintenanceGearboxAlt.glb
+```
+
+**Before / After**로 같은 카메라에서 두 버전을 확인합니다. 추가는 초록, 삭제는 빨강, 이동은 주황, 메시·재질 변경은 보라색 경계로 표시합니다. **Previous part / Next part**나 모델 클릭으로 부품을 고르고 **Isolate part**로 해당 부품을 살펴볼 수 있습니다. **Frame both** 또는 `F`로 두 모델을 함께 화면에 맞춥니다. [모델 버전 비교 API](docs/API.md#모델-버전-비교)
+
+#### 로봇·설비 상태 재생
+
+```powershell
+.\out\build\windows-release\bin\minvex_robot_replay.exe .\examples\assets\RobotArm.mvxreplay.json
+```
+
+**Play / Pause**로 관절·센서 기록을 재생합니다. 시간축, 초 단위 입력, 이벤트 이동으로 원하는 순간을 열 수 있으며, 대상이 연결된 이벤트를 선택하면 해당 모델로 카메라가 이동합니다. `--model arm.glb`를 사용하면 기록이 가리키는 관절 이름을 가진 GLB를 표시할 수 있습니다. [설비 재생 API](docs/API.md#로봇설비-상태-재생)
+
+#### 의상 피팅 검수
+
+```powershell
+.\out\build\windows-release\bin\minvex_fit_review.exe --sizes S L
+.\out\build\windows-release\bin\minvex_fit_review.exe --sizes S L --output .\out\fit-review
+```
+
+같은 체형의 두 인체에 서로 다른 사이즈의 후디와 와이드진을 입힙니다. 서기·앉기·걷기 자세에서 인체 관통 깊이와 의상끼리 교차한 위치를 표시합니다. `--output`은 고정 시점에서 자세별 BMP와 수치를 담은 `fit-review.csv`를 저장합니다. `--body female`로 체형을, `--pose seated`처럼 자세 하나를 선택할 수 있습니다. [피팅 검수 API](docs/API.md#의상-피팅-검수)
 - **Window → Box Physics**에서 선택 객체를 상자 콜라이더로 추가한 뒤 받침을 검사하거나 중력과 회전을 미리 봅니다. **Apply transforms**를 누르면 장면에 반영되며, Undo 한 번으로 되돌릴 수 있습니다. 이 패널은 상자 물리 옵션을 켠 빌드에서 제공됩니다.
 - **Terrain → Edit grid sample**에서 행과 열을 지정해 한 지점의 표고를 편집합니다. **Inspector → Materials**에서는 불투명·알파 마스크·알파 블렌딩을 설정합니다.
 - **UI Designer → + Number**로 숫자 입력 필드를 추가하고 초기값·허용 범위·단위를 설정합니다. **Interact with UI in viewport**를 켜면 화면에서 직접 값을 입력해 확인할 수 있습니다.
@@ -212,7 +281,7 @@ macOS에서는 `out/build/macos-release`를 사용합니다. 설치한 SDK의 `o
 | **Mesh**                 | Static/Skeletal Mesh, GPU Skinning, 정점당 최대 4개 Bone 영향                                                                                                   |
 | **Morph**                | Morph Target, GPU Morph, 노드별 독립 Weight, Weight Animation                                                                                                |
 | **Material·Lighting**    | Base Color·Texture·Normal Map, 독립 Ambient·Directional·Point·Spot·LTC Rect Light, Sun Basic/PCF/PCSS·Point/Spot Hard/PCF 그림자, HDR·FXAA                                                            |
-| **PBR**                  | Metallic/Roughness, HDR 발광, 텍스처 기반 앰비언트 오클루전, 품질별 ON/OFF |
+| **PBR**                  | Metallic/Roughness, HDR 발광, 앰비언트 오클루전, HDR 환경 조명과 내장 스튜디오, 품질별 직접광 PBR |
 | **Camera**               | Perspective/Orthographic, Orbit·Pan·Zoom, 자동 Focus, Standalone Viewer·Editor Bounds Picking                                                             |
 | **화면 UI**                | 텍스트·버튼·패널·숫자 입력, 시스템/Font 폴더 폰트, 계층·Row/Column/Grid 자동 배치·Fixed/Fill/Hug·scroll/clip, 리치텍스트, UI Undo/Redo, 상태별 디자인, UI Designer·별도 UI 파일                      |
 | **Skeleton·Pose**        | Bone Transform, Reference/Full/Partial Pose, Override, Pose 저장·불러오기, Shared Skeleton·Leader Pose 의상/파츠 동기화                                              |

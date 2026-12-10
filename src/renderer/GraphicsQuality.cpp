@@ -54,14 +54,16 @@ QualityCapabilities QueryQualityCapabilities() {
 #endif
     return caps;
 }
-std::uint64_t SceneGeometrySignature(std::span<const RenderItem> items,std::uint64_t* pbrMaps) {
+std::uint64_t SceneGeometrySignature(const Scene& scene,std::span<const RenderItem> items,std::uint64_t* pbrMaps) {
     std::uint64_t hash=14695981039346656037ull;
     const auto hashInteger=[](std::uint64_t& dst,std::uint64_t value){for (int i=0;i<8;++i) {dst^=(value>>(i*8))&255;dst*=1099511628211ull;}};
     const auto integer=[&](std::uint64_t value){hashInteger(hash,value);};
     const auto scalar=[&](float value){integer(std::bit_cast<std::uint32_t>(value));};
     const auto vector=[&](Vec3 value){scalar(value.X);scalar(value.Y);scalar(value.Z);};
+    if (const auto& plane=scene.GetSectionPlane()) { vector(plane->Normal);scalar(plane->Offset); }
     for (const auto& item:items) {
         integer(item.Object);integer(reinterpret_cast<std::uintptr_t>(item.Model.get()));
+        integer(item.IsolatedPart ? *item.IsolatedPart+1 : 0);
         if (item.MaterialOverrides) {
             integer(item.MaterialOverrides->size());
             for (std::size_t index=0;index<item.Model->Materials.size();++index) {
@@ -115,6 +117,11 @@ std::uint64_t SceneRenderSignature(const Scene& scene, const Camera& c, std::uin
     integer(reinterpret_cast<std::uintptr_t>(panorama.Image.get()));
     scalar(panorama.RotationRadians);
     scalar(panorama.Intensity);
+    const auto& environment = scene.GetEnvironmentLighting();
+    integer(reinterpret_cast<std::uintptr_t>(environment.Map.get()));
+    integer(environment.Studio);
+    scalar(environment.RotationRadians);
+    scalar(environment.Intensity);
     vector(c.Position);vector(c.Target);vector(c.Up);scalar(c.VerticalFovRadians);scalar(c.NearPlane);scalar(c.FarPlane);
     integer(static_cast<unsigned>(c.Projection));scalar(c.OrthographicHeight);
     const auto& cinematic = c.Cinematic;

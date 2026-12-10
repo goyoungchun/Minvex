@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <numbers>
 
 namespace wardrobe {
 
@@ -46,110 +45,51 @@ inline lv::Camera ThreeQuarterCamera(bool controls = false) {
     return camera;
 }
 
-inline float Ease(double time, double begin, double end) {
-    const float t = static_cast<float>(std::clamp((time-begin)/(end-begin),0.0,1.0));
-    return t*t*(3-2*t);
-}
-
-inline lv::Quaternion Rotation(lv::Vec3 axis, float degrees) {
-    const float angle = degrees*(std::numbers::pi_v<float>/360);
-    const float s = std::sin(angle);
-    return {axis.X*s,axis.Y*s,axis.Z*s,std::cos(angle)};
-}
-
-inline lv::Quaternion Multiply(lv::Quaternion a, lv::Quaternion b) {
-    return {a.W*b.X+a.X*b.W+a.Y*b.Z-a.Z*b.Y, a.W*b.Y-a.X*b.Z+a.Y*b.W+a.Z*b.X,
-            a.W*b.Z+a.X*b.Y-a.Y*b.X+a.Z*b.W, a.W*b.W-a.X*b.X-a.Y*b.Y-a.Z*b.Z};
-}
-
 struct BodyRig {
     lv::ObjectId Body;
     lv::Transform Station;
-    lv::EvaluatedPose Reference;
+    lv::JointId Pelvis;
+    lv::Vec3 RestPelvis;
 };
 
 inline BodyRig AddBody(lv::Scene& scene,lv::ModelHandle model,lv::HumanPreset preset,float station) {
     const lv::Transform transform{{station,0,-station}};
     const auto body=scene.AddModel(model ? std::move(model) : lv::MakeHumanModel(preset),transform);
     const auto& skeleton=scene.GetObject(body).Model->Skeleton;
-    return {body,transform,lv::ComposePose(skeleton,lv::ReferencePoseBuffer(skeleton))};
+    const auto pelvis=lv::FindSkeletonJoint(skeleton,"Pelvis");
+    const auto rest=lv::ComposePose(skeleton,lv::ReferencePoseBuffer(skeleton));
+    return {body,transform,pelvis,rest.Global[pelvis].TransformPoint({})};
 }
 
 struct Avatar : BodyRig {
     std::array<lv::ObjectId,2> Garments; // Jeans first so they are the inner layer.
 };
 
-inline void ApplyMotion(lv::Scene& scene,const BodyRig& avatar,Motion motion,double seconds,float armsDown=1,bool grip=false) {
-    const auto& skeleton=scene.GetObject(avatar.Body).Model->Skeleton;
-    lv::PoseAsset pose;
-    pose.SkeletonSignature=skeleton.Signature;
-    pose.Joints.reserve(11);
-    const auto rotate=[&](std::string_view name,float x,float y,float z) {
-        const auto index=lv::FindSkeletonJoint(skeleton,name);
-        const auto& joint=skeleton.Joints[index];
-        const auto inverse=avatar.Reference.Global[joint.Parent].InverseAffine();
-        const auto origin=inverse.TransformPoint({});
-        const auto axis=[&](lv::Vec3 a) {
-            const auto p=inverse.TransformPoint(a);
-            return lv::Vec3{p.X-origin.X,p.Y-origin.Y,p.Z-origin.Z};
-        };
-        auto local=joint.ReferenceLocal;
-        local.Rotation=Multiply(Multiply(Rotation(axis({1,0,0}),x),
-            Multiply(Rotation(axis({0,1,0}),y),Rotation(axis({0,0,1}),z))),local.Rotation);
-        pose.Joints.push_back({index,local});
-    };
-    const auto fade=[&](double ramp,double end) {
-        return Ease(seconds,0,ramp)*(1-Ease(seconds,end,Duration(motion)));
-    };
-    const float walk=motion==Motion::Walk ? fade(.48,4.9) : 0;
-    const float run=motion==Motion::Run ? fade(.42,2.95) : 0;
-    const float sit=motion==Motion::Sit ? Ease(seconds,.15,1.25)*(1-Ease(seconds,2.7,3.95)) : 0;
-    const float phase=static_cast<float>(seconds)*(2*std::numbers::pi_v<float>*(motion==Motion::Walk ? .92f : 1.62f));
-    rotate("Chest",2*walk+13*run+13*sit+23*std::sin(std::numbers::pi_v<float>*sit),(5*walk+11*run)*std::sin(phase),0);
-    constexpr std::array upper{"UpperArm.L","UpperArm.R"},forearm{"Forearm.L","Forearm.R"};
-    constexpr std::array hip{"Hip.L","Hip.R"},shin{"Shin.L","Shin.R"},foot{"Foot.L","Foot.R"};
-    for (std::size_t i=0;i<upper.size();++i) {
-        const float sign=i==0 ? 1.f : -1.f;
-        const float swing=sign*std::sin(phase);
-        const float flex=std::max(0.f,-sign*std::cos(phase));
-        const float thigh=walk*(-3-19*swing)+run*(-12-39*swing)-80*sit;
-        const float knee=walk*(5+28*flex*flex)+run*(15+69*flex*flex)+91*sit;
-        rotate(upper[i],14*walk*swing+run*(-7+34*swing)-37*sit,0,-sign*58*armsDown);
-        rotate(forearm[i],0,-sign*(12*armsDown+walk*(9+6*swing)+run*(62+13*swing)+48*sit),0);
-        rotate(hip[i],thigh,0,0);
-        rotate(shin[i],knee,0,0);
-        rotate(foot[i],-.42f*(thigh+knee),0,0);
-    }
+inline void ResetBody(lv::Scene& scene,const BodyRig& avatar) {
+    scene.GetAnimation(avatar.Body).ResetPose();
+    scene.SetTransform(avatar.Body,avatar.Station);
+}
+
+inline void SampleInPlace(lv::Scene& scene,const BodyRig& avatar,std::size_t clip,double seconds) {
     auto& player=scene.GetAnimation(avatar.Body);
-    if (grip) {
-        // Curl towards the palm in the model's reference space. A rig without
-        // articulated fingers can play the body animation with an open hand.
-        for (const auto digit:{"Index","Middle","Ring","Pinky","Thumb"}) {
-            const bool thumb=std::string_view(digit)=="Thumb";
-            for (int n=1;n<=3;++n) {
-                const auto name=std::string(digit)+std::to_string(n)+".R";
-                if (std::ranges::find(skeleton.Joints,name,&lv::SkeletonJoint::Name)!=skeleton.Joints.end()) {
-                    rotate(name,thumb ? 22.f : 0.f,thumb ? -24.f : 0.f,thumb ? 27.f : n==1 ? 50.f : 76.f);
-                }
-            }
-        }
-    }
-    player.ApplyPose(pose);
+    if (player.Clip()!=clip) { player.Play(clip); player.Pause(); }
+    player.Seek(seconds);
+    const auto hips=player.Evaluate().Global[avatar.Pelvis].TransformPoint({});
     auto transform=avatar.Station;
-    if (seconds>0) {
-        const auto evaluated=player.Evaluate();
-        const auto lowest=[&](const lv::EvaluatedPose& current) {
-            const auto height=[&](std::string_view name) {
-                return current.Global[lv::FindSkeletonJoint(skeleton,name)].TransformPoint({}).Y;
-            };
-            return std::min({height("Toes.L"),height("Toes.R"),height("Foot.L")-.085f,height("Foot.R")-.085f});
-        };
-        const float swing=std::sin(phase);
-        transform.Position.Y=lowest(avatar.Reference)-lowest(evaluated)+(.016f*walk+.045f*run)*swing*swing;
-    }
-    if (transform.Position.Y!=scene.GetObject(avatar.Body).LocalTransform.Position.Y) {
-        scene.SetTransform(avatar.Body,transform);
-    }
+    transform.Position.X+=avatar.RestPelvis.X-hips.X;
+    transform.Position.Z+=avatar.RestPelvis.Z-hips.Z;
+    scene.SetTransform(avatar.Body,transform);
+}
+
+inline void ApplyMotion(lv::Scene& scene,const BodyRig& avatar,Motion motion,double seconds,bool bag=false) {
+    const auto& clips=scene.GetObject(avatar.Body).Model->Animations;
+    if (clips.empty()) { return; }
+    const auto name=motion==Motion::Run ? "Slow Run" : motion==Motion::Sit ? "Stand To Sit" :
+        bag ? "Walking With Shopping Bag" : "Walking";
+    auto clip=std::ranges::find(clips,name,&lv::AnimationClip::Name);
+    if (clip==clips.end()) { clip=clips.begin(); }
+    if (motion!=Motion::Sit && clip->Duration>0) { seconds=std::fmod(seconds,clip->Duration); }
+    SampleInPlace(scene,avatar,static_cast<std::size_t>(clip-clips.begin()),seconds);
 }
 
 class Wardrobe {
@@ -163,7 +103,7 @@ public:
 
     void Reset(Motion motion, View view, bool sharedLayers = true) {
         for (const auto& avatar : avatars_) {
-            ApplyMotion(scene_,avatar,motion,0,0);
+            ResetBody(scene_,avatar);
             for (const auto id : avatar.Garments) {
                 auto spec = scene_.GetObject(id).Model->Garment->Spec;
                 spec.Fit.SimulateCloth = view == View::Cloth;
@@ -178,18 +118,14 @@ public:
                 }
             }
         }
+        if (view != View::Pattern) { Pose(motion,0); }
         if (view == View::Cloth) {
-            for (int frame = 1; frame <= 42; ++frame) {
-                Pose(motion,0,Ease(frame,0,27));
-                scene_.UpdateCloth(FrameSeconds);
-            }
-        } else {
-            Pose(motion,0,view == View::Pattern ? 0.f : 1.f);
+            for (int frame = 0; frame < 42; ++frame) { scene_.UpdateCloth(FrameSeconds); }
         }
     }
 
-    void Pose(Motion motion, double seconds, float armsDown = 1) {
-        for (const auto& avatar : avatars_) { ApplyMotion(scene_,avatar,motion,seconds,armsDown); }
+    void Pose(Motion motion, double seconds) {
+        for (const auto& avatar : avatars_) { ApplyMotion(scene_,avatar,motion,seconds); }
     }
 
     const std::array<Avatar,2>& Avatars() const { return avatars_; }
