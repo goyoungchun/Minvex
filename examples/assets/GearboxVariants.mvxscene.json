@@ -1,0 +1,211 @@
+{
+  "ambientLight": {
+    "color": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "intensity": 0.0
+  },
+  "assets": [
+    {
+      "id": 1,
+      "import": {
+        "animationBakeRate": 30.0,
+        "generateMissingNormals": true,
+        "importAnimations": true,
+        "importMaterials": true,
+        "maxAnimationSamples": 2000000,
+        "maxFileBytes": 268435456,
+        "maxImageDimension": 8192,
+        "maxIndices": 12000000,
+        "maxMorphTargets": 8,
+        "maxNodes": 65536,
+        "maxResourceBytes": 536870912,
+        "maxVertices": 4000000,
+        "textureDirectory": ""
+      },
+      "path": "MaintenanceGearbox.glb"
+    },
+    {
+      "id": 2,
+      "import": {
+        "animationBakeRate": 30.0,
+        "generateMissingNormals": true,
+        "importAnimations": true,
+        "importMaterials": true,
+        "maxAnimationSamples": 2000000,
+        "maxFileBytes": 268435456,
+        "maxImageDimension": 8192,
+        "maxIndices": 12000000,
+        "maxMorphTargets": 8,
+        "maxNodes": 65536,
+        "maxResourceBytes": 536870912,
+        "maxVertices": 4000000,
+        "textureDirectory": ""
+      },
+      "path": "MaintenanceGearboxAlt.glb"
+    }
+  ],
+  "blendTrees": [],
+  "camera": {
+    "cinematic": {
+      "aperture": 4.0,
+      "applyManualExposure": true,
+      "exposureCompensation": 0.0,
+      "flareThreshold": 0.8500000238418579,
+      "focusDistance": 5.0,
+      "focusMode": "off",
+      "iso": 100.0,
+      "lensFlare": 0.0,
+      "letterboxAspect": 0.0,
+      "maxBlurPixels": 8.0,
+      "shutterSeconds": 0.015625,
+      "vignette": 0.0
+    },
+    "far": 15.4190034866333,
+    "fov": 1.0471975803375244,
+    "near": 1.9273754358291626,
+    "orthographicHeight": 4.468578815460205,
+    "position": [
+      6.319231986999512,
+      3.601499557495117,
+      6.817627906799316
+    ],
+    "projection": "orthographic",
+    "target": [
+      3.633500099182129,
+      1.2050000429153442,
+      1.4901161193847656e-08
+    ],
+    "up": [
+      0.0,
+      1.0,
+      0.0
+    ]
+  },
+  "format": "MinvexScene",
+  "light": {
+    "ambient": 0.25,
+    "color": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "direction": [
+      -0.4000000059604645,
+      -0.800000011920929,
+      -0.6000000238418579
+    ],
+    "intensity": 0.75
+  },
+  "localShadowResolution": 512,
+  "objects": [
+    {
+      "animation": {
+        "additive": null,
+        "blend": null,
+        "clip": null,
+        "clipName": "",
+        "eventOverrides": [],
+        "loop": true,
+        "morphOverrides": [],
+        "morphSignature": "0000000000000000",
+        "overrides": {
+          "joints": [],
+          "name": "",
+          "skeleton": "14f7931759e0d75d"
+        },
+        "speed": 1.0,
+        "state": 0,
+        "time": 0.0,
+        "tree": null
+      },
+      "asset": 1,
+      "attachmentSocket": "",
+      "id": 1,
+      "leaderPose": 0,
+      "materials": [],
+      "name": "MaintenanceGearbox",
+      "parent": 0,
+      "position": [
+        1.690000057220459,
+        1.0049999952316284,
+        0.01750001311302185
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "sharedSkeleton": 0,
+      "sockets": [],
+      "userKey": "item.1",
+      "visible": true
+    },
+    {
+      "animation": {
+        "additive": null,
+        "blend": null,
+        "clip": null,
+        "clipName": "",
+        "eventOverrides": [],
+        "loop": true,
+        "morphOverrides": [],
+        "morphSignature": "0000000000000000",
+        "overrides": {
+          "joints": [],
+          "name": "",
+          "skeleton": "551a5916a8fa370a"
+        },
+        "speed": 1.0,
+        "state": 0,
+        "time": 0.0,
+        "tree": null
+      },
+      "asset": 2,
+      "attachmentSocket": "",
+      "id": 2,
+      "leaderPose": 0,
+      "materials": [],
+      "name": "MaintenanceGearboxAlt",
+      "parent": 0,
+      "position": [
+        5.577000141143799,
+        1.0049999952316284,
+        0.01750001311302185
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "sharedSkeleton": 0,
+      "sockets": [],
+      "userKey": "item.2",
+      "visible": true
+    }
+  ],
+  "particleEffects": [],
+  "pointLights": [],
+  "rectLights": [],
+  "sharedSkeletons": [],
+  "spotLights": [],
+  "studioLighting": {
+    "intensity": 1.0,
+    "rotation": 0.0
+  },
+  "version": 23
+}

@@ -217,6 +217,13 @@ public:
     const EnvironmentPanorama& GetEnvironmentPanorama() const noexcept { return panorama_; }
     void SetEnvironmentLighting(EnvironmentLighting lighting);
     const EnvironmentLighting& GetEnvironmentLighting() const noexcept { return environmentLighting_; }
+    void SetAtmosphereSky(std::optional<AtmosphereSky> sky); // nullopt restores the previous background source.
+    const std::optional<AtmosphereSky>& GetAtmosphereSky() const noexcept { return atmosphereSky_; }
+    void SetAtmospherePreset(AtmospherePreset preset); // Sets the sky, Sun and Ambient.
+    void AdvanceAtmosphere(double deltaSeconds); // Advances animated clouds on the Scene owner thread.
+    void SetWaterSurface(std::optional<WaterSurface> water);
+    const std::optional<WaterSurface>& GetWaterSurface() const noexcept { return water_; }
+    void AdvanceWater(double deltaSeconds);
     void SetParent(ObjectId id, ObjectId parent); // Keeps local TRS; clears socket attachment; rejects cycles.
     void SetTransform(ObjectId id, const Transform& transform);
     void SetWorldTransform(ObjectId id, const Mat4& world); // Includes socket frame; rejects local shear.
@@ -288,6 +295,10 @@ public:
     void UpdateCloth(double deltaSeconds);
     // Optional CPU timing of the most recent call. No clock sampling in the single-argument overload.
     void UpdateCloth(double deltaSeconds, ClothUpdateTiming& timing);
+    // Runtime setting, enabled by default. Disable for a lower-cost preview of proxy-driven garments.
+    // Simulation contacts, vertex fitting and box colliders remain active. Set after loading a new Scene.
+    void SetClothRenderMeshRefinement(bool enabled) noexcept { refineClothRenderMesh_ = enabled; }
+    bool GetClothRenderMeshRefinement() const noexcept { return refineClothRenderMesh_; }
     Mat4 GetWorldTransform(ObjectId id) const;
     std::vector<RenderItem> CollectRenderItems() const;
     // Closest two-sided LOD0 triangle after pose, morphs or cloth.
@@ -314,23 +325,27 @@ private:
     std::unordered_map<ObjectId, SceneObject> objects_;
     std::map<std::string, ObjectId, std::less<>> userKeys_;
     EnvironmentPanorama panorama_;
+    std::optional<AtmosphereSky> atmosphereSky_;
+    std::optional<WaterSurface> water_;
     EnvironmentLighting environmentLighting_;
     std::optional<SectionPlane> sectionPlane_;
     std::vector<ObjectId> order_;
     std::unique_ptr<detail::SceneParticles> particles_;
+    mutable std::unique_ptr<detail::ParticleColliders> heelGround_;
     std::unordered_map<ObjectId, std::shared_ptr<detail::ClothInstance>> cloths_;
     std::unordered_map<ObjectId,std::shared_ptr<detail::HandbagDynamics>> handbags_;
     std::optional<Mat4> HandbagWorld(ObjectId id) const;
     detail::ClothInstance& RequireCloth(ObjectId id);
-    void UpdateClothImpl(double deltaSeconds, ClothUpdateTiming* timing);
+    void UpdateClothImpl(double deltaSeconds, ClothUpdateTiming* timing, ObjectId fitWearer=NoObject);
     static std::shared_ptr<detail::ClothInstance> PrepareCloth(const ModelHandle& model, const Mat4& world,
         std::span<const std::uint32_t> pins, const ClothMaterial& material,const EvaluatedPose* pose=nullptr);
     std::shared_ptr<detail::ClothInstance> RefitCloth(ObjectId id,const ModelHandle& model,const Mat4& world,
         std::span<const std::uint32_t> pins,const ClothMaterial& material) const;
     ObjectId GarmentWearer(const SceneObject& object) const;
-    std::optional<float> HighHeelLift(const SceneObject& wearer) const;
+    const GarmentData* WornHeels(const SceneObject& wearer) const;
     void CopyGarmentClothTo(Scene& target) const;
     bool measureParticleUpdates_ = false;
+    bool refineClothRenderMesh_ = true;
     std::optional<ParticleUpdateStatistics> particleUpdateStatistics_;
     std::vector<RenderItem> CollectRenderItems(const std::array<std::uint32_t, 2>* colliderGroups, ObjectId only = NoObject) const;
     std::uint64_t ParticleRenderSignature() const;

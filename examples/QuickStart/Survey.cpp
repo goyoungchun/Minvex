@@ -12,10 +12,36 @@ template<class T> T Require(lv::Result<T> result) {
 }
 void Check(bool condition, const char* message) { if (!condition) { throw std::runtime_error(message); } }
 
+lv::TerrainGrid SurveyLandscape() {
+    const lv::TerrainLayout layout{129,97,1,1,{3500000,7200000,1000}};
+    const lv::MountainPreset relief{28,0.8,42};
+    lv::TerrainGrid grid(layout);
+    grid.GenerateMountain(relief);
+#ifndef MINVEX_SURVEY_LEGACY_LANDSCAPE
+    // A second ridge gives the survey two distinct crests and a saddle to measure.
+    for (std::size_t row=0; row<layout.Rows; ++row) {
+        for (std::size_t col=0; col<layout.Columns; ++col) {
+            const double x=double(col)/(layout.Columns-1), z=double(row)/(layout.Rows-1);
+            const double ridgeOffset=(z-.20-.09*std::sin(8*x))/.18;
+            const double ridgeHeight=19+6*std::cos(11*x)+2*std::sin(23*x);
+            const double height=grid.Heights()[row*layout.Columns+col];
+            grid.SetHeight(col,row,height+ridgeHeight*std::exp(-ridgeOffset*ridgeOffset));
+        }
+    }
+    grid.SetSurface(lv::MakeTerrainSurface(lv::TerrainSurfacePreset::Alpine));
+    grid.GenerateSplatMap({.RockSlopeDegrees=39,.HighElevation=.70,.Seed=relief.Seed});
+#endif
+    return grid;
+}
+
 class SurveyViewer {
 public:
-    SurveyViewer(lv::Viewer& viewer, lv::TerrainGrid grid) : viewer_(viewer), grid_(std::move(grid)) {
+    SurveyViewer(lv::Viewer& viewer, lv::TerrainGrid grid, bool landscape)
+        : viewer_(viewer), grid_(std::move(grid)), landscape_(landscape), contours_(landscape) {
         terrain_ = viewer.GetScene().AddModel(lv::MakeTerrainModel(grid_));
+#ifndef MINVEX_SURVEY_LEGACY_LANDSCAPE
+        if (landscape_) { viewer.GetScene().SetAtmospherePreset(lv::AtmospherePreset::Day); }
+#endif
         lv::UiElement label;
         label.Kind = lv::UiKind::Text;
         label.Layout = {16,16,620,50};
@@ -96,6 +122,9 @@ private:
         camera.Up = top ? lv::Vec3{0,0,-1} : lv::Vec3{0,1,0};
         camera.Position = top ? lv::Vec3{camera.Target.X,camera.Target.Y+2*span,camera.Target.Z}
                               : lv::Vec3{camera.Target.X-0.9f*span,camera.Target.Y+1.1f*span,camera.Target.Z+1.4f*span};
+        if (landscape_ && !top) {
+            camera.Position = {.19f*width,static_cast<float>(*high)*.67f,.99f*depth};
+        }
         camera.OrthographicHeight = 1.5f*span;
         camera.NearPlane = span*0.001f;
         camera.FarPlane = span*6;
@@ -128,7 +157,7 @@ private:
         } else if (points_.size() == 1) {
             const auto p = Point(0);
             std::snprintf(label,sizeof label,"E %.3f   N %.3f   Elev %.3f m   |   Shift+click second point",p.Easting,p.Northing,p.Elevation);
-        } else { std::snprintf(label,sizeof label,"Shift+click two points   |   O switches view   C toggles contours"); }
+        } else { std::snprintf(label,sizeof label,"Shift+click two points   |   O: Map / Perspective   C: Contours"); }
         Require(viewer_.SetDebugDraw(lines));
         Require(viewer_.GetUi().SetRuntimeText(label_,label));
     }
@@ -147,6 +176,7 @@ private:
 
     lv::Viewer& viewer_;
     lv::TerrainGrid grid_;
+    bool landscape_;
     lv::ObjectId terrain_ = lv::NoObject;
     lv::UiId label_ = lv::NoUi;
     bool top_ = false, measuring_ = false, contours_ = false;
@@ -162,21 +192,32 @@ int main(int argc, char* argv[]) {
 #endif
     try {
         std::filesystem::path csv;
+        std::filesystem::path sceneOutput;
         bool exercise = false;
         for (int i=1; i<argc; ++i) {
             const std::filesystem::path arg(argv[i]);
             if (arg == "--exercise") { exercise = true; }
+            else if (arg == "--save-scene" && i+1<argc && sceneOutput.empty()) {
+                sceneOutput = argv[++i];
+                if (sceneOutput.empty() || sceneOutput.native().starts_with(std::filesystem::path("--").native())) {
+                    throw std::invalid_argument("--save-scene requires an output path.");
+                }
+            }
             else if (csv.empty() && !arg.native().starts_with(std::filesystem::path("--").native())) { csv = arg; }
-            else { throw std::invalid_argument("Usage: minvex_survey [grid.csv] [--exercise]"); }
+            else { throw std::invalid_argument("Usage: minvex_survey [grid.csv] [--exercise | --save-scene FILE]"); }
         }
+        if (exercise && !sceneOutput.empty()) { throw std::invalid_argument("Choose --exercise or --save-scene."); }
         if (exercise && csv.empty()) { throw std::invalid_argument("Pass SurveySlope.csv with --exercise."); }
-        lv::TerrainGrid grid = csv.empty() ? lv::TerrainGrid({129,97,1,1,{3500000,7200000,1000}}) : lv::LoadTerrainCsv(csv);
-        if (csv.empty()) { grid.GenerateMountain({28,0.8,42}); }
+        auto grid = csv.empty() ? SurveyLandscape() : lv::LoadTerrainCsv(csv);
         lv::ViewerOptions options;
         options.Title = "Minvex | Terrain Survey";
         options.AutoFrame = false;
         lv::Viewer viewer(options);
-        SurveyViewer survey(viewer,std::move(grid));
+        SurveyViewer survey(viewer,std::move(grid),csv.empty());
+        if (!sceneOutput.empty()) {
+            Require(viewer.SaveScene(sceneOutput));
+            return 0;
+        }
         lv::ViewerRunOptions run;
         run.OnInput = [&](lv::Viewer&,const lv::ViewerInputEvent& input) { return survey.Input(input); };
         if (exercise) {

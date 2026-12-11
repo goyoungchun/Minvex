@@ -54,7 +54,43 @@ double RegularSpacing(std::vector<double>& axis) {
     }
     return spacing;
 }
+
+ImageAsset ReadSurfacePng(const std::filesystem::path& path, bool requireAlpha) {
+    std::vector<stbi_uc> bytes(FileSize(path));
+    std::ifstream input(path,std::ios::binary);
+    if (!input.read(reinterpret_cast<char*>(bytes.data()),static_cast<std::streamsize>(bytes.size()))) {
+        throw std::runtime_error("Could not read terrain texture PNG.");
+    }
+    const bool png=bytes.size()>=8 && bytes[0]==137 && bytes[1]=='P' && bytes[2]=='N' && bytes[3]=='G';
+    int width=0,height=0,channels=0;
+    const auto size=static_cast<int>(bytes.size());
+    const int limit=requireAlpha ? MaxTerrainPaintDimension : MaxTerrainTileDimension;
+    if (!png || !stbi_info_from_memory(bytes.data(),size,&width,&height,&channels) ||
+        width<2 || height<2 || width>limit || height>limit ||
+        (requireAlpha && channels!=4)) {
+        throw std::invalid_argument(requireAlpha ? "Expected an RGBA splat PNG from 2 to 256 pixels per axis." :
+                                                    "Expected a tile PNG from 2 to 512 pixels per axis.");
+    }
+    std::unique_ptr<stbi_uc,decltype(&stbi_image_free)> pixels(
+        stbi_load_from_memory(bytes.data(),size,&width,&height,&channels,4),stbi_image_free);
+    if (!pixels) { throw std::invalid_argument("Could not decode the terrain texture PNG."); }
+    return {width,height,{pixels.get(),pixels.get()+static_cast<std::size_t>(width)*height*4}};
+}
 } // namespace
+
+TerrainSplatMap LoadTerrainSplatMap(const std::filesystem::path& png) {
+    const auto image=ReadSurfacePng(png,true);
+    TerrainSplatMap map{image.Width,image.Height,{}};
+    map.Weights.reserve(image.Rgba.size()/4);
+    for (std::size_t i=0;i<image.Rgba.size();i+=4) {
+        map.Weights.push_back({image.Rgba[i],image.Rgba[i+1],image.Rgba[i+2],image.Rgba[i+3]});
+    }
+    return map;
+}
+
+std::shared_ptr<const ImageAsset> LoadTerrainTile(const std::filesystem::path& png) {
+    return std::make_shared<const ImageAsset>(ReadSurfacePng(png,false));
+}
 
 TerrainGrid LoadTerrainCsv(const std::filesystem::path& path) {
     const auto size = FileSize(path);

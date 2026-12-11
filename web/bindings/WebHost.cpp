@@ -58,18 +58,21 @@ lv::ObjectId Id(const Json& request) {
     const auto n=value.get<double>();if (!std::isfinite(n) || n<1 || n>9007199254740991.0 || std::floor(n)!=n) {Fail(lv::ErrorCode::InvalidHandle,"Invalid object ID.");}return static_cast<lv::ObjectId>(n);
 }
 lv::QualityProfile Profile(const Json& value) {
-    const auto p=value.is_string() ? value.get<std::string>():value.value("preset",std::string("low"));
-    if (p!="low" && p!="medium" && p!="high") {throw std::invalid_argument("Unknown quality preset.");}
-    auto q=lv::MakeQualityProfile(p=="low" ? lv::QualityPreset::Low:p=="medium" ? lv::QualityPreset::Medium:lv::QualityPreset::High);
+    const auto p=value.is_string() ? value.get<std::string>():value.value("preset",std::string("default"));
+    if (p!="default" && p!="low" && p!="medium" && p!="high") {throw std::invalid_argument("Unknown quality preset.");}
+    auto q=p=="default" ? lv::MakeDefaultQualityProfile() :
+        lv::MakeQualityProfile(p=="low" ? lv::QualityPreset::Low:p=="medium" ? lv::QualityPreset::Medium:lv::QualityPreset::High);
     q.AllowFallback=value.is_object() ? value.value("allowFallback",true):true;
     if (value.is_object()) {
-        for (const auto& [key,item]:value.items()) {(void)item;if (key!="preset" && key!="allowFallback" && key!="pbr" && key!="targetFps" && key!="resolutionScale" && key!="shadow" && key!="postProcessing" && key!="msaaSamples" && key!="onDemand") {throw std::invalid_argument("Unknown Web quality option: "+key);}}
+        for (const auto& [key,item]:value.items()) {(void)item;if (key!="preset" && key!="allowFallback" && key!="pbr" && key!="targetFps" && key!="resolutionScale" && key!="maxRenderHeight" && key!="shadow" && key!="postProcessing" && key!="fxaa" && key!="msaaSamples" && key!="onDemand") {throw std::invalid_argument("Unknown Web quality option: "+key);}}
         auto& o=q.Overrides;
         if (value.contains("pbr")) {o.Pbr=value.at("pbr").get<bool>();}
         if (value.contains("targetFps")) {o.TargetFps=Integer<int>(value.at("targetFps"));}
         if (value.contains("resolutionScale")) {o.ResolutionScale=value.at("resolutionScale").get<float>();}
+        if (value.contains("maxRenderHeight")) {o.MaxRenderHeight=Integer<int>(value.at("maxRenderHeight"));}
         if (value.contains("shadow")) {const auto mode=value.at("shadow").get<std::string>();if (mode!="off" && mode!="basic" && mode!="pcf" && mode!="pcss") {throw std::invalid_argument("Unknown shadow mode.");}o.Shadow=mode=="off" ? lv::ShadowMode::Off:mode=="basic" ? lv::ShadowMode::Basic:mode=="pcf" ? lv::ShadowMode::Pcf:lv::ShadowMode::Pcss;}
         if (value.contains("postProcessing")) {o.PostProcessing=value.at("postProcessing").get<bool>();}
+        if (value.contains("fxaa")) {o.Fxaa=value.at("fxaa").get<bool>();}
         if (value.contains("msaaSamples")) {o.MsaaSamples=Integer<int>(value.at("msaaSamples"));}
         if (value.contains("onDemand")) {o.OnDemand=value.at("onDemand").get<bool>() ? lv::OnDemandMode::On:lv::OnDemandMode::Off;}
     }
@@ -84,7 +87,7 @@ class WebHost {
     std::unordered_map<lv::ObjectId,lv::BlendTreeHandle> trees_;
     EMSCRIPTEN_WEBGL_CONTEXT_HANDLE context_=0;
     int width_=1,height_=1;bool disposed_=false,lost_=false,graphicsError_=false;
-    double now_=0;lv::QualityProfile profile_=lv::MakeQualityProfile(lv::QualityPreset::Low);
+    double now_=0;lv::QualityProfile profile_=lv::MakeDefaultQualityProfile();
     static void Log(const char*,std::uint32_t level,std::uint32_t item,const char* message,std::uint32_t,const char*,void* user) {auto* host=static_cast<WebHost*>(user);if (host->context_ && emscripten_is_webgl_context_lost(host->context_)) {return;}if (level<=1) {host->graphicsError_=true;}if (level<=1 || (message && std::string_view(message).find("ERROR")!=std::string_view::npos)) {emscripten_log(EM_LOG_ERROR,"Sokol WebGL item %u: %s",item,message ? message:"resource error");}}
     void Current() {if (emscripten_webgl_make_context_current(context_)!=EMSCRIPTEN_RESULT_SUCCESS) {Fail(lv::ErrorCode::Rendering,"Cannot activate the WebGL2 context.");}}
     void Setup() {
@@ -122,7 +125,7 @@ class WebHost {
     }
     Json Quality() {
         const auto& q=surface_->Quality();const auto& e=*q.Effective;Json changes=Json::array();for (const auto& a:q.Adjustments) {changes.push_back({{"field",a.Field},{"reason",a.Reason}});}
-        return {{"pbr",e.Pbr},{"shadow",static_cast<int>(e.Shadow)},{"postProcessing",e.PostProcessing},{"msaaSamples",e.MsaaSamples},{"width",q.RenderWidth},{"height",q.RenderHeight},{"adjustments",changes},{"backend","WebGL2"},{"gpuSkinning",true},{"morph","CPU"},{"maxSkinJoints",lv::detail::ShaderSkinJoints}};
+        return {{"pbr",e.Pbr},{"shadow",static_cast<int>(e.Shadow)},{"postProcessing",e.PostProcessing},{"fxaa",e.Fxaa},{"msaaSamples",e.MsaaSamples},{"width",q.RenderWidth},{"height",q.RenderHeight},{"adjustments",changes},{"backend","WebGL2"},{"gpuSkinning",true},{"morph","CPU"},{"maxSkinJoints",lv::detail::ShaderSkinJoints}};
     }
     Json Execute(const Json& r) {
         const auto op=r.at("op").get<std::string>();if (op=="dispose") {Dispose();return nullptr;}
@@ -130,7 +133,7 @@ class WebHost {
         if (op=="initialize") {
             if (context_) {Fail(lv::ErrorCode::InvalidState,"Viewer is already initialized.");}
             width_=Integer<int>(r.at("width"));height_=Integer<int>(r.at("height"));if (width_<1 || height_<1 || width_>8192 || height_>8192) {throw std::invalid_argument("Invalid Canvas extent.");}
-            profile_=Profile(r.value("quality",Json("low")));if (!lease_.Acquire()) {Fail(lv::ErrorCode::InvalidState,"This module already owns a graphics context.");}
+            profile_=Profile(r.value("quality",Json("default")));if (!lease_.Acquire()) {Fail(lv::ErrorCode::InvalidState,"This module already owns a graphics context.");}
             EmscriptenWebGLContextAttributes a;emscripten_webgl_init_context_attributes(&a);a.majorVersion=2;a.minorVersion=0;a.alpha=false;a.antialias=false;a.depth=true;a.stencil=true;a.preserveDrawingBuffer=true;
             context_=emscripten_webgl_create_context(r.at("selector").get<std::string>().c_str(),&a);
             if (context_<=0) {context_=0;lease_.Release();Fail(lv::ErrorCode::UnsupportedFeature,"WebGL2 is unavailable for this Canvas.");}
@@ -181,7 +184,7 @@ class WebHost {
             if (lost_ || emscripten_is_webgl_context_lost(context_)) {Fail(lv::ErrorCode::InvalidState,"Context is lost.");}Current();const auto dt=r.value("dt",0.0);if (!std::isfinite(dt) || dt<0 || dt>1) {throw std::invalid_argument("Frame delta must be in [0,1].");}
             const int w=r.contains("width") ? Integer<int>(r.at("width")):width_,h=r.contains("height") ? Integer<int>(r.at("height")):height_;if (w<1 || h<1 || w>8192 || h>8192) {throw std::invalid_argument("Invalid Canvas extent.");}
             if (w!=width_ || h!=height_) {Check(surface_->Resize(world_,w,h));width_=w;height_=h;}
-            world_.UpdateAnimations(dt);now_+=dt;
+            world_.UpdateAnimations(dt);world_.AdvanceAtmosphere(dt);world_.AdvanceWater(dt);now_+=dt;
             if (sceneCallbacks_.OnFrame) {
                 const lv::ViewerFrameInfo frame{frameNumber_++,dt,width_,height_};
                 InvokeSceneCallback("Web scene frame callback failed",sceneCallbacks_.OnFrame,world_,frame);

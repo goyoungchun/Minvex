@@ -13,6 +13,7 @@ inline constexpr std::size_t MaxClothInstances = 16;
 inline constexpr std::size_t MaxClothVertices = 8192;
 inline constexpr std::size_t MaxClothTriangles = 16384;
 inline constexpr std::size_t MaxClothCapsules = 16;
+inline constexpr std::size_t MaxClothBoxes = 16;
 
 struct ClothMaterial {
     float SurfaceDensity = 0.20f; // kg/m². Triangle area determines the particle masses.
@@ -51,6 +52,7 @@ struct ClothEnvironment {
     bool CollideWithInnerGarments = false;
     // Requires CollideWithInnerGarments. Contacts share corrections between movable particles.
     bool ShareLayerCorrection = false;
+    std::vector<Bounds> Boxes; // Static axis-aligned world-space colliders, with positive extents on all axes.
 };
 
 struct ClothSurface {

@@ -1,0 +1,2478 @@
+{
+  "ambientLight": {
+    "color": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "intensity": 0.0
+  },
+  "assets": [
+    {
+      "id": 1,
+      "import": {
+        "animationBakeRate": 30.0,
+        "generateMissingNormals": true,
+        "importAnimations": true,
+        "importMaterials": true,
+        "maxAnimationSamples": 2000000,
+        "maxFileBytes": 268435456,
+        "maxImageDimension": 8192,
+        "maxIndices": 12000000,
+        "maxMorphTargets": 8,
+        "maxNodes": 65536,
+        "maxResourceBytes": 536870912,
+        "maxVertices": 4000000,
+        "textureDirectory": ""
+      },
+      "path": "WardrobeReferenceStage.glb"
+    },
+    {
+      "human": {
+        "measurements": {
+          "height": 174.0
+        },
+        "preset": "male"
+      },
+      "id": 2
+    },
+    {
+      "id": 3,
+      "import": {
+        "animationBakeRate": 30.0,
+        "generateMissingNormals": true,
+        "importAnimations": true,
+        "importMaterials": true,
+        "maxAnimationSamples": 2000000,
+        "maxFileBytes": 268435456,
+        "maxImageDimension": 8192,
+        "maxIndices": 12000000,
+        "maxMorphTargets": 8,
+        "maxNodes": 65536,
+        "maxResourceBytes": 536870912,
+        "maxVertices": 4000000,
+        "textureDirectory": ""
+      },
+      "path": "garments/white-hoodie.glb"
+    },
+    {
+      "garment": {
+        "body": 2,
+        "custom": {
+          "asset": 3,
+          "fabric": {
+            "airDrag": 1.0,
+            "bend": 4.0,
+            "damping": 1.5,
+            "density": 0.20000000298023224,
+            "friction": 0.25,
+            "iterations": 6,
+            "stretch": 1.9999999494757503e-05,
+            "thickness": 0.00800000037997961,
+            "weld": false
+          },
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "pins": [],
+          "reference": 0,
+          "region": 0,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": 1.0
+        },
+        "followBody": true,
+        "lengthPercent": 100.0,
+        "shoeLengthMm": 260.0,
+        "simulateCloth": true,
+        "size": 0.0,
+        "style": 2,
+        "widthPercent": 100.0
+      },
+      "id": 4
+    },
+    {
+      "id": 5,
+      "import": {
+        "animationBakeRate": 30.0,
+        "generateMissingNormals": true,
+        "importAnimations": true,
+        "importMaterials": true,
+        "maxAnimationSamples": 2000000,
+        "maxFileBytes": 268435456,
+        "maxImageDimension": 8192,
+        "maxIndices": 12000000,
+        "maxMorphTargets": 8,
+        "maxNodes": 65536,
+        "maxResourceBytes": 536870912,
+        "maxVertices": 4000000,
+        "textureDirectory": ""
+      },
+      "path": "garments/jogger-sweatpants.glb"
+    },
+    {
+      "garment": {
+        "body": 2,
+        "custom": {
+          "asset": 5,
+          "fabric": {
+            "airDrag": 1.0,
+            "bend": 4.0,
+            "damping": 1.5,
+            "density": 0.20000000298023224,
+            "friction": 0.25,
+            "iterations": 6,
+            "stretch": 1.9999999494757503e-05,
+            "thickness": 0.00800000037997961,
+            "weld": false
+          },
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "pins": [],
+          "reference": 0,
+          "region": 0,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": 1.0
+        },
+        "followBody": true,
+        "lengthPercent": 92.0,
+        "shoeLengthMm": 260.0,
+        "simulateCloth": true,
+        "size": 0.0,
+        "style": 1,
+        "widthPercent": 100.0
+      },
+      "id": 6
+    },
+    {
+      "id": 7,
+      "import": {
+        "animationBakeRate": 30.0,
+        "generateMissingNormals": true,
+        "importAnimations": true,
+        "importMaterials": true,
+        "maxAnimationSamples": 2000000,
+        "maxFileBytes": 268435456,
+        "maxImageDimension": 8192,
+        "maxIndices": 12000000,
+        "maxMorphTargets": 8,
+        "maxNodes": 65536,
+        "maxResourceBytes": 536870912,
+        "maxVertices": 4000000,
+        "textureDirectory": ""
+      },
+      "path": "garments/black-ankle-boot.glb"
+    },
+    {
+      "garment": {
+        "body": 2,
+        "custom": {
+          "asset": 7,
+          "fabric": {
+            "airDrag": 1.0,
+            "bend": 4.0,
+            "damping": 1.5,
+            "density": 0.20000000298023224,
+            "friction": 0.25,
+            "iterations": 6,
+            "stretch": 1.9999999494757503e-05,
+            "thickness": 0.00800000037997961,
+            "weld": false
+          },
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "pins": [],
+          "reference": 0,
+          "region": 0,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": 1.0399999618530273
+        },
+        "followBody": true,
+        "lengthPercent": 100.0,
+        "shoeLengthMm": 260.0,
+        "simulateCloth": true,
+        "size": 0.0,
+        "style": 3,
+        "widthPercent": 100.0
+      },
+      "id": 8
+    },
+    {
+      "id": 9,
+      "import": {
+        "animationBakeRate": 30.0,
+        "generateMissingNormals": true,
+        "importAnimations": true,
+        "importMaterials": true,
+        "maxAnimationSamples": 2000000,
+        "maxFileBytes": 268435456,
+        "maxImageDimension": 8192,
+        "maxIndices": 12000000,
+        "maxMorphTargets": 8,
+        "maxNodes": 65536,
+        "maxResourceBytes": 536870912,
+        "maxVertices": 4000000,
+        "textureDirectory": ""
+      },
+      "path": "garments/white-crew-neck-t-shirt.glb"
+    },
+    {
+      "garment": {
+        "body": 2,
+        "custom": {
+          "asset": 9,
+          "fabric": {
+            "airDrag": 1.0,
+            "bend": 4.0,
+            "damping": 1.5,
+            "density": 0.20000000298023224,
+            "friction": 0.25,
+            "iterations": 6,
+            "stretch": 1.9999999494757503e-05,
+            "thickness": 0.00800000037997961,
+            "weld": false
+          },
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "pins": [],
+          "reference": 0,
+          "region": 0,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": 1.0
+        },
+        "followBody": true,
+        "lengthPercent": 100.0,
+        "shoeLengthMm": 260.0,
+        "simulateCloth": true,
+        "size": 0.0,
+        "style": 7,
+        "widthPercent": 100.0
+      },
+      "id": 10
+    },
+    {
+      "id": 11,
+      "import": {
+        "animationBakeRate": 30.0,
+        "generateMissingNormals": true,
+        "importAnimations": true,
+        "importMaterials": true,
+        "maxAnimationSamples": 2000000,
+        "maxFileBytes": 268435456,
+        "maxImageDimension": 8192,
+        "maxIndices": 12000000,
+        "maxMorphTargets": 8,
+        "maxNodes": 65536,
+        "maxResourceBytes": 536870912,
+        "maxVertices": 4000000,
+        "textureDirectory": ""
+      },
+      "path": "garments/denim-shorts.glb"
+    },
+    {
+      "garment": {
+        "body": 2,
+        "custom": {
+          "asset": 11,
+          "fabric": {
+            "airDrag": 1.0,
+            "bend": 4.0,
+            "damping": 1.5,
+            "density": 0.20000000298023224,
+            "friction": 0.25,
+            "iterations": 6,
+            "stretch": 1.9999999494757503e-05,
+            "thickness": 0.00800000037997961,
+            "weld": false
+          },
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "pins": [],
+          "reference": 0,
+          "region": 0,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": 1.0
+        },
+        "followBody": true,
+        "lengthPercent": 100.0,
+        "shoeLengthMm": 260.0,
+        "simulateCloth": true,
+        "size": 0.0,
+        "style": 5,
+        "widthPercent": 100.0
+      },
+      "id": 12
+    },
+    {
+      "id": 13,
+      "import": {
+        "animationBakeRate": 30.0,
+        "generateMissingNormals": true,
+        "importAnimations": true,
+        "importMaterials": true,
+        "maxAnimationSamples": 2000000,
+        "maxFileBytes": 268435456,
+        "maxImageDimension": 8192,
+        "maxIndices": 12000000,
+        "maxMorphTargets": 8,
+        "maxNodes": 65536,
+        "maxResourceBytes": 536870912,
+        "maxVertices": 4000000,
+        "textureDirectory": ""
+      },
+      "path": "garments/leather-work-boot.glb"
+    },
+    {
+      "garment": {
+        "body": 2,
+        "custom": {
+          "asset": 13,
+          "fabric": {
+            "airDrag": 1.0,
+            "bend": 4.0,
+            "damping": 1.5,
+            "density": 0.20000000298023224,
+            "friction": 0.25,
+            "iterations": 6,
+            "stretch": 1.9999999494757503e-05,
+            "thickness": 0.00800000037997961,
+            "weld": false
+          },
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "pins": [],
+          "reference": 0,
+          "region": 0,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": 1.0
+        },
+        "followBody": true,
+        "lengthPercent": 100.0,
+        "shoeLengthMm": 260.0,
+        "simulateCloth": true,
+        "size": 0.0,
+        "style": 3,
+        "widthPercent": 100.0
+      },
+      "id": 14
+    },
+    {
+      "human": {
+        "measurements": {
+          "height": 170.0
+        },
+        "preset": "female"
+      },
+      "id": 15
+    },
+    {
+      "id": 16,
+      "import": {
+        "animationBakeRate": 30.0,
+        "generateMissingNormals": true,
+        "importAnimations": true,
+        "importMaterials": true,
+        "maxAnimationSamples": 2000000,
+        "maxFileBytes": 268435456,
+        "maxImageDimension": 8192,
+        "maxIndices": 12000000,
+        "maxMorphTargets": 8,
+        "maxNodes": 65536,
+        "maxResourceBytes": 536870912,
+        "maxVertices": 4000000,
+        "textureDirectory": ""
+      },
+      "path": "garments/denim-mini-skirt.glb"
+    },
+    {
+      "garment": {
+        "body": 15,
+        "custom": {
+          "asset": 16,
+          "fabric": {
+            "airDrag": 1.0,
+            "bend": 4.0,
+            "damping": 1.5,
+            "density": 0.20000000298023224,
+            "friction": 0.25,
+            "iterations": 6,
+            "stretch": 1.9999999494757503e-05,
+            "thickness": 0.00800000037997961,
+            "weld": false
+          },
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "pins": [],
+          "reference": 0,
+          "region": 0,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": 1.0
+        },
+        "followBody": true,
+        "garmentFabric": 1,
+        "lengthPercent": 100.0,
+        "shoeLengthMm": 260.0,
+        "simulateCloth": true,
+        "size": 0.0,
+        "style": 4,
+        "widthPercent": 100.0
+      },
+      "id": 17
+    },
+    {
+      "id": 18,
+      "import": {
+        "animationBakeRate": 30.0,
+        "generateMissingNormals": true,
+        "importAnimations": true,
+        "importMaterials": true,
+        "maxAnimationSamples": 2000000,
+        "maxFileBytes": 268435456,
+        "maxImageDimension": 8192,
+        "maxIndices": 12000000,
+        "maxMorphTargets": 8,
+        "maxNodes": 65536,
+        "maxResourceBytes": 536870912,
+        "maxVertices": 4000000,
+        "textureDirectory": ""
+      },
+      "path": "garments/crewneck-sweatshirt.glb"
+    },
+    {
+      "garment": {
+        "body": 15,
+        "custom": {
+          "asset": 18,
+          "fabric": {
+            "airDrag": 1.0,
+            "bend": 4.0,
+            "damping": 1.5,
+            "density": 0.20000000298023224,
+            "friction": 0.25,
+            "iterations": 6,
+            "stretch": 1.9999999494757503e-05,
+            "thickness": 0.00800000037997961,
+            "weld": false
+          },
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "pins": [],
+          "reference": 0,
+          "region": 0,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": 1.0
+        },
+        "followBody": true,
+        "lengthPercent": 100.0,
+        "shoeLengthMm": 260.0,
+        "simulateCloth": true,
+        "size": 0.0,
+        "style": 2,
+        "widthPercent": 100.0
+      },
+      "id": 19
+    },
+    {
+      "id": 20,
+      "import": {
+        "animationBakeRate": 30.0,
+        "generateMissingNormals": true,
+        "importAnimations": true,
+        "importMaterials": true,
+        "maxAnimationSamples": 2000000,
+        "maxFileBytes": 268435456,
+        "maxImageDimension": 8192,
+        "maxIndices": 12000000,
+        "maxMorphTargets": 8,
+        "maxNodes": 65536,
+        "maxResourceBytes": 536870912,
+        "maxVertices": 4000000,
+        "textureDirectory": ""
+      },
+      "path": "garments/black-high-heel-shoe.glb"
+    },
+    {
+      "garment": {
+        "body": 15,
+        "custom": {
+          "asset": 20,
+          "fabric": {
+            "airDrag": 1.0,
+            "bend": 4.0,
+            "damping": 1.5,
+            "density": 0.20000000298023224,
+            "friction": 0.25,
+            "iterations": 6,
+            "stretch": 1.9999999494757503e-05,
+            "thickness": 0.00800000037997961,
+            "weld": false
+          },
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "pins": [],
+          "reference": 0,
+          "region": 0,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": 1.0199999809265137
+        },
+        "followBody": true,
+        "lengthPercent": 100.0,
+        "shoeLengthMm": 260.0,
+        "simulateCloth": true,
+        "size": 0.0,
+        "style": 9,
+        "widthPercent": 100.0
+      },
+      "id": 21
+    },
+    {
+      "id": 22,
+      "import": {
+        "animationBakeRate": 30.0,
+        "generateMissingNormals": true,
+        "importAnimations": true,
+        "importMaterials": true,
+        "maxAnimationSamples": 2000000,
+        "maxFileBytes": 268435456,
+        "maxImageDimension": 8192,
+        "maxIndices": 12000000,
+        "maxMorphTargets": 8,
+        "maxNodes": 65536,
+        "maxResourceBytes": 536870912,
+        "maxVertices": 4000000,
+        "textureDirectory": ""
+      },
+      "path": "garments/long-maxi-skirt.glb"
+    },
+    {
+      "garment": {
+        "body": 15,
+        "custom": {
+          "asset": 22,
+          "fabric": {
+            "airDrag": 1.0,
+            "bend": 4.0,
+            "damping": 1.5,
+            "density": 0.20000000298023224,
+            "friction": 0.25,
+            "iterations": 6,
+            "stretch": 1.9999999494757503e-05,
+            "thickness": 0.00800000037997961,
+            "weld": false
+          },
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "pins": [],
+          "reference": 0,
+          "region": 0,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": 1.0
+        },
+        "followBody": true,
+        "lengthPercent": 100.0,
+        "shoeLengthMm": 260.0,
+        "simulateCloth": true,
+        "size": 0.0,
+        "style": 4,
+        "widthPercent": 100.0
+      },
+      "id": 23
+    },
+    {
+      "id": 24,
+      "import": {
+        "animationBakeRate": 30.0,
+        "generateMissingNormals": true,
+        "importAnimations": true,
+        "importMaterials": true,
+        "maxAnimationSamples": 2000000,
+        "maxFileBytes": 268435456,
+        "maxImageDimension": 8192,
+        "maxIndices": 12000000,
+        "maxMorphTargets": 8,
+        "maxNodes": 65536,
+        "maxResourceBytes": 536870912,
+        "maxVertices": 4000000,
+        "textureDirectory": ""
+      },
+      "path": "garments/low-poly-blue-polo-shirt.glb"
+    },
+    {
+      "garment": {
+        "body": 15,
+        "custom": {
+          "asset": 24,
+          "fabric": {
+            "airDrag": 1.0,
+            "bend": 4.0,
+            "damping": 1.5,
+            "density": 0.20000000298023224,
+            "friction": 0.25,
+            "iterations": 6,
+            "stretch": 1.9999999494757503e-05,
+            "thickness": 0.00800000037997961,
+            "weld": false
+          },
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "pins": [],
+          "reference": 0,
+          "region": 0,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": 1.0
+        },
+        "followBody": true,
+        "lengthPercent": 100.0,
+        "shoeLengthMm": 260.0,
+        "simulateCloth": true,
+        "size": 0.0,
+        "style": 7,
+        "widthPercent": 100.0
+      },
+      "id": 25
+    },
+    {
+      "id": 26,
+      "import": {
+        "animationBakeRate": 30.0,
+        "generateMissingNormals": true,
+        "importAnimations": true,
+        "importMaterials": true,
+        "maxAnimationSamples": 2000000,
+        "maxFileBytes": 268435456,
+        "maxImageDimension": 8192,
+        "maxIndices": 12000000,
+        "maxMorphTargets": 8,
+        "maxNodes": 65536,
+        "maxResourceBytes": 536870912,
+        "maxVertices": 4000000,
+        "textureDirectory": ""
+      },
+      "path": "garments/white-leather-sneaker.glb"
+    },
+    {
+      "garment": {
+        "body": 15,
+        "custom": {
+          "asset": 26,
+          "fabric": {
+            "airDrag": 1.0,
+            "bend": 4.0,
+            "damping": 1.5,
+            "density": 0.20000000298023224,
+            "friction": 0.25,
+            "iterations": 6,
+            "stretch": 1.9999999494757503e-05,
+            "thickness": 0.00800000037997961,
+            "weld": false
+          },
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "pins": [],
+          "reference": 0,
+          "region": 0,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": 1.0
+        },
+        "followBody": true,
+        "lengthPercent": 100.0,
+        "shoeLengthMm": 260.0,
+        "simulateCloth": true,
+        "size": 0.0,
+        "style": 3,
+        "widthPercent": 100.0
+      },
+      "id": 27
+    },
+    {
+      "id": 28,
+      "import": {
+        "animationBakeRate": 30.0,
+        "generateMissingNormals": true,
+        "importAnimations": true,
+        "importMaterials": true,
+        "maxAnimationSamples": 2000000,
+        "maxFileBytes": 268435456,
+        "maxImageDimension": 8192,
+        "maxIndices": 12000000,
+        "maxMorphTargets": 8,
+        "maxNodes": 65536,
+        "maxResourceBytes": 536870912,
+        "maxVertices": 4000000,
+        "textureDirectory": ""
+      },
+      "path": "garments/vintage-athletic-dress-uniform.glb"
+    },
+    {
+      "garment": {
+        "body": 15,
+        "custom": {
+          "asset": 28,
+          "fabric": {
+            "airDrag": 1.0,
+            "bend": 4.0,
+            "damping": 1.5,
+            "density": 0.20000000298023224,
+            "friction": 0.25,
+            "iterations": 6,
+            "stretch": 1.9999999494757503e-05,
+            "thickness": 0.00800000037997961,
+            "weld": false
+          },
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "pins": [],
+          "reference": 0,
+          "region": 0,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": 1.0
+        },
+        "followBody": true,
+        "lengthPercent": 100.0,
+        "shoeLengthMm": 260.0,
+        "simulateCloth": true,
+        "size": 0.0,
+        "style": 14,
+        "widthPercent": 100.0
+      },
+      "id": 29
+    },
+    {
+      "garment": {
+        "body": 15,
+        "custom": {
+          "asset": 26,
+          "fabric": {
+            "airDrag": 1.0,
+            "bend": 4.0,
+            "damping": 1.5,
+            "density": 0.20000000298023224,
+            "friction": 0.25,
+            "iterations": 6,
+            "stretch": 1.9999999494757503e-05,
+            "thickness": 0.00800000037997961,
+            "weld": false
+          },
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "pins": [],
+          "reference": 0,
+          "region": 0,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": 1.0
+        },
+        "followBody": true,
+        "lengthPercent": 100.0,
+        "shoeLengthMm": 260.0,
+        "simulateCloth": true,
+        "size": 0.0,
+        "style": 3,
+        "widthPercent": 100.0
+      },
+      "id": 30
+    },
+    {
+      "id": 31,
+      "import": {
+        "animationBakeRate": 30.0,
+        "generateMissingNormals": true,
+        "importAnimations": true,
+        "importMaterials": true,
+        "maxAnimationSamples": 2000000,
+        "maxFileBytes": 268435456,
+        "maxImageDimension": 8192,
+        "maxIndices": 12000000,
+        "maxMorphTargets": 8,
+        "maxNodes": 65536,
+        "maxResourceBytes": 536870912,
+        "maxVertices": 4000000,
+        "textureDirectory": ""
+      },
+      "path": "garments/athletic-gym-shorts.glb"
+    },
+    {
+      "garment": {
+        "body": 2,
+        "custom": {
+          "asset": 31,
+          "fabric": {
+            "airDrag": 1.0,
+            "bend": 4.0,
+            "damping": 1.5,
+            "density": 0.20000000298023224,
+            "friction": 0.25,
+            "iterations": 6,
+            "stretch": 1.9999999494757503e-05,
+            "thickness": 0.00800000037997961,
+            "weld": false
+          },
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "pins": [],
+          "reference": 0,
+          "region": 0,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": 1.0
+        },
+        "followBody": true,
+        "lengthPercent": 100.0,
+        "shoeLengthMm": 260.0,
+        "simulateCloth": true,
+        "size": 0.0,
+        "style": 5,
+        "widthPercent": 86.0
+      },
+      "id": 32
+    },
+    {
+      "id": 33,
+      "import": {
+        "animationBakeRate": 30.0,
+        "generateMissingNormals": true,
+        "importAnimations": true,
+        "importMaterials": true,
+        "maxAnimationSamples": 2000000,
+        "maxFileBytes": 268435456,
+        "maxImageDimension": 8192,
+        "maxIndices": 12000000,
+        "maxMorphTargets": 8,
+        "maxNodes": 65536,
+        "maxResourceBytes": 536870912,
+        "maxVertices": 4000000,
+        "textureDirectory": ""
+      },
+      "path": "garments/black-hooded-cloak.glb"
+    },
+    {
+      "garment": {
+        "body": 2,
+        "custom": {
+          "asset": 33,
+          "fabric": {
+            "airDrag": 1.0,
+            "bend": 4.0,
+            "damping": 1.5,
+            "density": 0.20000000298023224,
+            "friction": 0.25,
+            "iterations": 6,
+            "stretch": 1.9999999494757503e-05,
+            "thickness": 0.00800000037997961,
+            "weld": false
+          },
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "pins": [],
+          "reference": 0,
+          "region": 0,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": 1.0
+        },
+        "followBody": true,
+        "lengthPercent": 100.0,
+        "shoeLengthMm": 260.0,
+        "simulateCloth": true,
+        "size": 0.0,
+        "style": 15,
+        "widthPercent": 100.0
+      },
+      "id": 34
+    },
+    {
+      "garment": {
+        "body": 2,
+        "custom": {
+          "asset": 26,
+          "fabric": {
+            "airDrag": 1.0,
+            "bend": 4.0,
+            "damping": 1.5,
+            "density": 0.20000000298023224,
+            "friction": 0.25,
+            "iterations": 6,
+            "stretch": 1.9999999494757503e-05,
+            "thickness": 0.00800000037997961,
+            "weld": false
+          },
+          "offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "pins": [],
+          "reference": 0,
+          "region": 0,
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": 1.0
+        },
+        "followBody": true,
+        "lengthPercent": 100.0,
+        "shoeLengthMm": 260.0,
+        "simulateCloth": true,
+        "size": 0.0,
+        "style": 3,
+        "widthPercent": 100.0
+      },
+      "id": 35
+    }
+  ],
+  "blendTrees": [],
+  "camera": {
+    "cinematic": {
+      "aperture": 4.0,
+      "applyManualExposure": true,
+      "exposureCompensation": 0.0,
+      "flareThreshold": 0.8500000238418579,
+      "focusDistance": 5.0,
+      "focusMode": "off",
+      "iso": 100.0,
+      "lensFlare": 0.0,
+      "letterboxAspect": 0.0,
+      "maxBlurPixels": 8.0,
+      "shutterSeconds": 0.015625,
+      "vignette": 0.0
+    },
+    "far": 1000.0,
+    "fov": 1.0471975803375244,
+    "near": 0.10000000149011612,
+    "orthographicHeight": 3.880000114440918,
+    "position": [
+      0.0,
+      1.0700000524520874,
+      7.0
+    ],
+    "projection": "orthographic",
+    "target": [
+      0.0,
+      1.0700000524520874,
+      0.0
+    ],
+    "up": [
+      0.0,
+      1.0,
+      0.0
+    ]
+  },
+  "format": "MinvexScene",
+  "light": {
+    "ambient": 0.5699999928474426,
+    "color": [
+      1.0,
+      0.9700000286102295,
+      0.9300000071525574
+    ],
+    "direction": [
+      -0.3799999952316284,
+      -0.6100000143051147,
+      -0.6899999976158142
+    ],
+    "intensity": 1.190000057220459
+  },
+  "localShadowResolution": 512,
+  "objects": [
+    {
+      "animation": {
+        "additive": null,
+        "blend": null,
+        "clip": null,
+        "clipName": "",
+        "eventOverrides": [],
+        "loop": true,
+        "morphOverrides": [],
+        "morphSignature": "0000000000000000",
+        "overrides": {
+          "joints": [],
+          "name": "",
+          "skeleton": "923586abefaff3ec"
+        },
+        "speed": 1.0,
+        "state": 0,
+        "time": 0.0,
+        "tree": null
+      },
+      "asset": 1,
+      "attachmentSocket": "",
+      "id": 1,
+      "leaderPose": 0,
+      "materials": [],
+      "name": "Wardrobe display",
+      "parent": 0,
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "sharedSkeleton": 0,
+      "sockets": [],
+      "visible": true
+    },
+    {
+      "animation": {
+        "additive": null,
+        "blend": null,
+        "clip": null,
+        "clipName": "",
+        "eventOverrides": [],
+        "loop": true,
+        "morphOverrides": [],
+        "morphSignature": "0000000000000000",
+        "overrides": {
+          "joints": [
+            {
+              "joint": 6,
+              "position": [
+                -5.999999848427251e-05,
+                0.11282999813556671,
+                9.999999747378752e-06
+              ],
+              "rotation": [
+                -0.5801987648010254,
+                0.024314595386385918,
+                0.0033990005031228065,
+                0.8141155242919922
+              ],
+              "scale": [
+                1.0,
+                1.0,
+                1.0
+              ]
+            },
+            {
+              "joint": 25,
+              "position": [
+                5.999999848427251e-05,
+                0.11282999813556671,
+                9.999999747378752e-06
+              ],
+              "rotation": [
+                -0.5801987648010254,
+                -0.024314595386385918,
+                -0.0033990005031228065,
+                0.8141155242919922
+              ],
+              "scale": [
+                1.0,
+                1.0,
+                1.0
+              ]
+            }
+          ],
+          "name": "",
+          "skeleton": "4800a89060bf8218"
+        },
+        "speed": 1.0,
+        "state": 0,
+        "time": 0.0,
+        "tree": null
+      },
+      "asset": 2,
+      "attachmentSocket": "",
+      "id": 2,
+      "leaderPose": 0,
+      "materials": [],
+      "name": "Streetwear / joggers and ankle boots",
+      "parent": 0,
+      "position": [
+        -2.6499998569488525,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.19080901145935059,
+        0.0,
+        0.9816271662712097
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "sharedSkeleton": 0,
+      "sockets": [],
+      "userKey": "wardrobe.street",
+      "visible": true
+    },
+    {
+      "animation": {
+        "additive": null,
+        "blend": null,
+        "clip": null,
+        "clipName": "",
+        "eventOverrides": [],
+        "loop": true,
+        "morphOverrides": [],
+        "morphSignature": "0000000000000000",
+        "overrides": {
+          "joints": [],
+          "name": "",
+          "skeleton": "a8c7f832281a39c5"
+        },
+        "speed": 1.0,
+        "state": 0,
+        "time": 0.0,
+        "tree": null
+      },
+      "asset": 4,
+      "attachmentSocket": "",
+      "id": 3,
+      "leaderPose": 0,
+      "materials": [],
+      "name": "Hoodie",
+      "parent": 2,
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "sharedSkeleton": 0,
+      "sockets": [],
+      "userKey": "wardrobe.street.white-hoodie.glb",
+      "visible": true
+    },
+    {
+      "animation": {
+        "additive": null,
+        "blend": null,
+        "clip": null,
+        "clipName": "",
+        "eventOverrides": [],
+        "loop": true,
+        "morphOverrides": [],
+        "morphSignature": "0000000000000000",
+        "overrides": {
+          "joints": [],
+          "name": "",
+          "skeleton": "a8c7f832281a39c5"
+        },
+        "speed": 1.0,
+        "state": 0,
+        "time": 0.0,
+        "tree": null
+      },
+      "asset": 6,
+      "attachmentSocket": "",
+      "id": 4,
+      "leaderPose": 0,
+      "materials": [],
+      "name": "Jogger sweatpants",
+      "parent": 2,
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "sharedSkeleton": 0,
+      "sockets": [],
+      "userKey": "wardrobe.street.jogger-sweatpants.glb",
+      "visible": true
+    },
+    {
+      "animation": {
+        "additive": null,
+        "blend": null,
+        "clip": null,
+        "clipName": "",
+        "eventOverrides": [],
+        "loop": true,
+        "morphOverrides": [],
+        "morphSignature": "0000000000000000",
+        "overrides": {
+          "joints": [],
+          "name": "",
+          "skeleton": "4800a89060bf8218"
+        },
+        "speed": 1.0,
+        "state": 0,
+        "time": 0.0,
+        "tree": null
+      },
+      "asset": 8,
+      "attachmentSocket": "",
+      "id": 5,
+      "leaderPose": 0,
+      "materials": [],
+      "name": "Black ankle boots",
+      "parent": 2,
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "sharedSkeleton": 0,
+      "sockets": [],
+      "userKey": "wardrobe.street.black-ankle-boot.glb",
+      "visible": true
+    },
+    {
+      "animation": {
+        "additive": null,
+        "blend": null,
+        "clip": null,
+        "clipName": "",
+        "eventOverrides": [],
+        "loop": true,
+        "morphOverrides": [],
+        "morphSignature": "0000000000000000",
+        "overrides": {
+          "joints": [
+            {
+              "joint": 6,
+              "position": [
+                -5.999999848427251e-05,
+                0.11282999813556671,
+                9.999999747378752e-06
+              ],
+              "rotation": [
+                -0.5943063497543335,
+                0.02490580826997757,
+                0.0033559908624738455,
+                0.8038568496704102
+              ],
+              "scale": [
+                1.0,
+                1.0,
+                1.0
+              ]
+            },
+            {
+              "joint": 25,
+              "position": [
+                5.999999848427251e-05,
+                0.11282999813556671,
+                9.999999747378752e-06
+              ],
+              "rotation": [
+                -0.5943063497543335,
+                -0.02490580826997757,
+                -0.0033559908624738455,
+                0.8038568496704102
+              ],
+              "scale": [
+                1.0,
+                1.0,
+                1.0
+              ]
+            }
+          ],
+          "name": "",
+          "skeleton": "4800a89060bf8218"
+        },
+        "speed": 1.0,
+        "state": 0,
+        "time": 0.0,
+        "tree": null
+      },
+      "asset": 2,
+      "attachmentSocket": "",
+      "id": 6,
+      "leaderPose": 0,
+      "materials": [],
+      "name": "Utility / denim shorts and work boots",
+      "parent": 0,
+      "position": [
+        -1.5899999141693115,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        -0.0,
+        -0.11320322006940842,
+        -0.0,
+        0.9935718774795532
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "sharedSkeleton": 0,
+      "sockets": [],
+      "userKey": "wardrobe.utility",
+      "visible": true
+    },
+    {
+      "animation": {
+        "additive": null,
+        "blend": null,
+        "clip": null,
+        "clipName": "",
+        "eventOverrides": [],
+        "loop": true,
+        "morphOverrides": [],
+        "morphSignature": "0000000000000000",
+        "overrides": {
+          "joints": [],
+          "name": "",
+          "skeleton": "a8c7f832281a39c5"
+        },
+        "speed": 1.0,
+        "state": 0,
+        "time": 0.0,
+        "tree": null
+      },
+      "asset": 10,
+      "attachmentSocket": "",
+      "id": 7,
+      "leaderPose": 0,
+      "materials": [],
+      "name": "Crew-neck T-shirt",
+      "parent": 6,
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "sharedSkeleton": 0,
+      "sockets": [],
+      "userKey": "wardrobe.utility.white-crew-neck-t-shirt.glb",
+      "visible": true
+    },
+    {
+      "animation": {
+        "additive": null,
+        "blend": null,
+        "clip": null,
+        "clipName": "",
+        "eventOverrides": [],
+        "loop": true,
+        "morphOverrides": [],
+        "morphSignature": "0000000000000000",
+        "overrides": {
+          "joints": [],
+          "name": "",
+          "skeleton": "a8c7f832281a39c5"
+        },
+        "speed": 1.0,
+        "state": 0,
+        "time": 0.0,
+        "tree": null
+      },
+      "asset": 12,
+      "attachmentSocket": "",
+      "id": 8,
+      "leaderPose": 0,
+      "materials": [],
+      "name": "Denim shorts",
+      "parent": 6,
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "sharedSkeleton": 0,
+      "sockets": [],
+      "userKey": "wardrobe.utility.denim-shorts.glb",
+      "visible": true
+    },
+    {
+      "animation": {
+        "additive": null,
+        "blend": null,
+        "clip": null,
+        "clipName": "",
+        "eventOverrides": [],
+        "loop": true,
+        "morphOverrides": [],
+        "morphSignature": "0000000000000000",
+        "overrides": {
+          "joints": [],
+          "name": "",
+          "skeleton": "4800a89060bf8218"
+        },
+        "speed": 1.0,
+        "state": 0,
+        "time": 0.0,
+        "tree": null
+      },
+      "asset": 14,
+      "attachmentSocket": "",
+      "id": 9,
+      "leaderPose": 0,
+      "materials": [],
+      "name": "Leather work boots",
+      "parent": 6,
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "sharedSkeleton": 0,
+      "sockets": [],
+      "userKey": "wardrobe.utility.leather-work-boot.glb",
+      "visible": true
+    },
+    {
+      "animation": {
+        "additive": null,
+        "blend": null,
+        "clip": null,
+        "clipName": "",
+        "eventOverrides": [],
+        "loop": true,
+        "morphOverrides": [],
+        "morphSignature": "0000000000000000",
+        "overrides": {
+          "joints": [
+            {
+              "joint": 6,
+              "position": [
+                0.00031999999191612005,
+                0.12988999485969543,
+                0.0
+              ],
+              "rotation": [
+                -0.5876417756080627,
+                0.012861782684922218,
+                0.017678696662187576,
+                0.8088200092315674
+              ],
+              "scale": [
+                1.0,
+                1.0,
+                1.0
+              ]
+            },
+            {
+              "joint": 25,
+              "position": [
+                -0.00031999999191612005,
+                0.12988999485969543,
+                0.0
+              ],
+              "rotation": [
+                -0.5876417756080627,
+                -0.012861782684922218,
+                -0.017678696662187576,
+                0.8088200092315674
+              ],
+              "scale": [
+                1.0,
+                1.0,
+                1.0
+              ]
+            }
+          ],
+          "name": "",
+          "skeleton": "446e0fea1fbf61f2"
+        },
+        "speed": 1.0,
+        "state": 0,
+        "time": 0.0,
+        "tree": null
+      },
+      "asset": 15,
+      "attachmentSocket": "",
+      "id": 10,
+      "leaderPose": 0,
+      "materials": [],
+      "name": "Casual / fitted denim mini and high heels",
+      "parent": 0,
+      "position": [
+        -0.5299999713897705,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.07845909893512726,
+        0.0,
+        0.9969173073768616
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "sharedSkeleton": 0,
+      "sockets": [],
+      "userKey": "wardrobe.casual",
+      "visible": true
+    },
+    {
+      "animation": {
+        "additive": null,
+        "blend": null,
+        "clip": null,
+        "clipName": "",
+        "eventOverrides": [],
+        "loop": true,
+        "morphOverrides": [],
+        "morphSignature": "0000000000000000",
+        "overrides": {
+          "joints": [],
+          "name": "",
+          "skeleton": "a8c7f832281a39c5"
+        },
+        "speed": 1.0,
+        "state": 0,
+        "time": 0.0,
+        "tree": null
+      },
+      "asset": 17,
+      "attachmentSocket": "",
+      "id": 11,
+      "leaderPose": 0,
+      "materials": [],
+      "name": "Denim mini skirt",
+      "parent": 10,
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "sharedSkeleton": 0,
+      "sockets": [],
+      "userKey": "wardrobe.casual.denim-mini-skirt.glb",
+      "visible": true
+    },
+    {
+      "animation": {
+        "additive": null,
+        "blend": null,
+        "clip": null,
+        "clipName": "",
+        "eventOverrides": [],
+        "loop": true,
+        "morphOverrides": [],
+        "morphSignature": "0000000000000000",
+        "overrides": {
+          "joints": [],
+          "name": "",
+          "skeleton": "a8c7f832281a39c5"
+        },
+        "speed": 1.0,
+        "state": 0,
+        "time": 0.0,
+        "tree": null
+      },
+      "asset": 19,
+      "attachmentSocket": "",
+      "id": 12,
+      "leaderPose": 0,
+      "materials": [],
+      "name": "Crewneck sweatshirt",
+      "parent": 10,
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "sharedSkeleton": 0,
+      "sockets": [],
+      "userKey": "wardrobe.casual.crewneck-sweatshirt.glb",
+      "visible": true
+    },
+    {
+      "animation": {
+        "additive": null,
+        "blend": null,
+        "clip": null,
+        "clipName": "",
+        "eventOverrides": [],
+        "loop": true,
+        "morphOverrides": [],
+        "morphSignature": "0000000000000000",
+        "overrides": {
+          "joints": [],
+          "name": "",
+          "skeleton": "446e0fea1fbf61f2"
+        },
+        "speed": 1.0,
+        "state": 0,
+        "time": 0.0,
+        "tree": null
+      },
+      "asset": 21,
+      "attachmentSocket": "",
+      "id": 13,
+      "leaderPose": 0,
+      "materials": [],
+      "name": "High heels",
+      "parent": 10,
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "sharedSkeleton": 0,
+      "sockets": [],
+      "userKey": "wardrobe.casual.black-high-heel-shoe.glb",
+      "visible": true
+    },
+    {
+      "animation": {
+        "additive": null,
+        "blend": null,
+        "clip": null,
+        "clipName": "",
+        "eventOverrides": [],
+        "loop": true,
+        "morphOverrides": [],
+        "morphSignature": "0000000000000000",
+        "overrides": {
+          "joints": [
+            {
+              "joint": 6,
+              "position": [
+                0.00031999999191612005,
+                0.12988999485969543,
+                0.0
+              ],
+              "rotation": [
+                -0.5805612206459045,
+                0.012706809677183628,
+                0.017790552228689194,
+                0.8139172792434692
+              ],
+              "scale": [
+                1.0,
+                1.0,
+                1.0
+              ]
+            },
+            {
+              "joint": 25,
+              "position": [
+                -0.00031999999191612005,
+                0.12988999485969543,
+                0.0
+              ],
+              "rotation": [
+                -0.5805612206459045,
+                -0.012706809677183628,
+                -0.017790552228689194,
+                0.8139172792434692
+              ],
+              "scale": [
+                1.0,
+                1.0,
+                1.0
+              ]
+            }
+          ],
+          "name": "",
+          "skeleton": "446e0fea1fbf61f2"
+        },
+        "speed": 1.0,
+        "state": 0,
+        "time": 0.0,
+        "tree": null
+      },
+      "asset": 15,
+      "attachmentSocket": "",
+      "id": 14,
+      "leaderPose": 0,
+      "materials": [],
+      "name": "Long skirt / polo and pleated maxi",
+      "parent": 0,
+      "position": [
+        0.5299999713897705,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        -0.0,
+        -0.08715574443340302,
+        -0.0,
+        0.9961947202682495
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "sharedSkeleton": 0,
+      "sockets": [],
+      "userKey": "wardrobe.long-skirt",
+      "visible": true
+    },
+    {
+      "animation": {
+        "additive": null,
+        "blend": null,
+        "clip": null,
+        "clipName": "",
+        "eventOverrides": [],
+        "loop": true,
+        "morphOverrides": [],
+        "morphSignature": "0000000000000000",
+        "overrides": {
+          "joints": [],
+          "name": "",
+          "skeleton": "a8c7f832281a39c5"
+        },
+        "speed": 1.0,
+        "state": 0,
+        "time": 0.0,
+        "tree": null
+      },
+      "asset": 23,
+      "attachmentSocket": "",
+      "id": 15,
+      "leaderPose": 0,
+      "materials": [],
+      "name": "Long maxi skirt",
+      "parent": 14,
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "sharedSkeleton": 0,
+      "sockets": [],
+      "userKey": "wardrobe.long-skirt.long-maxi-skirt.glb",
+      "visible": true
+    },
+    {
+      "animation": {
+        "additive": null,
+        "blend": null,
+        "clip": null,
+        "clipName": "",
+        "eventOverrides": [],
+        "loop": true,
+        "morphOverrides": [],
+        "morphSignature": "0000000000000000",
+        "overrides": {
+          "joints": [],
+          "name": "",
+          "skeleton": "a8c7f832281a39c5"
+        },
+        "speed": 1.0,
+        "state": 0,
+        "time": 0.0,
+        "tree": null
+      },
+      "asset": 25,
+      "attachmentSocket": "",
+      "id": 16,
+      "leaderPose": 0,
+      "materials": [],
+      "name": "Blue polo shirt",
+      "parent": 14,
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "sharedSkeleton": 0,
+      "sockets": [],
+      "userKey": "wardrobe.long-skirt.low-poly-blue-polo-shirt.glb",
+      "visible": true
+    },
+    {
+      "animation": {
+        "additive": null,
+        "blend": null,
+        "clip": null,
+        "clipName": "",
+        "eventOverrides": [],
+        "loop": true,
+        "morphOverrides": [],
+        "morphSignature": "0000000000000000",
+        "overrides": {
+          "joints": [],
+          "name": "",
+          "skeleton": "446e0fea1fbf61f2"
+        },
+        "speed": 1.0,
+        "state": 0,
+        "time": 0.0,
+        "tree": null
+      },
+      "asset": 27,
+      "attachmentSocket": "",
+      "id": 17,
+      "leaderPose": 0,
+      "materials": [],
+      "name": "Leather sneakers",
+      "parent": 14,
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "sharedSkeleton": 0,
+      "sockets": [],
+      "userKey": "wardrobe.long-skirt.white-leather-sneaker.glb",
+      "visible": true
+    },
+    {
+      "animation": {
+        "additive": null,
+        "blend": null,
+        "clip": null,
+        "clipName": "",
+        "eventOverrides": [],
+        "loop": true,
+        "morphOverrides": [],
+        "morphSignature": "0000000000000000",
+        "overrides": {
+          "joints": [
+            {
+              "joint": 6,
+              "position": [
+                0.00031999999191612005,
+                0.12988999485969543,
+                0.0
+              ],
+              "rotation": [
+                -0.5734365582466125,
+                0.012550870887935162,
+                0.017901048064231873,
+                0.8189525604248047
+              ],
+              "scale": [
+                1.0,
+                1.0,
+                1.0
+              ]
+            },
+            {
+              "joint": 25,
+              "position": [
+                -0.00031999999191612005,
+                0.12988999485969543,
+                0.0
+              ],
+              "rotation": [
+                -0.5734365582466125,
+                -0.012550870887935162,
+                -0.017901048064231873,
+                0.8189525604248047
+              ],
+              "scale": [
+                1.0,
+                1.0,
+                1.0
+              ]
+            }
+          ],
+          "name": "",
+          "skeleton": "446e0fea1fbf61f2"
+        },
+        "speed": 1.0,
+        "state": 0,
+        "time": 0.0,
+        "tree": null
+      },
+      "asset": 15,
+      "attachmentSocket": "",
+      "id": 18,
+      "leaderPose": 0,
+      "materials": [],
+      "name": "Vintage / athletic dress",
+      "parent": 0,
+      "position": [
+        1.5899999141693115,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.09584575891494751,
+        0.0,
+        0.9953961968421936
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "sharedSkeleton": 0,
+      "sockets": [],
+      "userKey": "wardrobe.dress",
+      "visible": true
+    },
+    {
+      "animation": {
+        "additive": null,
+        "blend": null,
+        "clip": null,
+        "clipName": "",
+        "eventOverrides": [],
+        "loop": true,
+        "morphOverrides": [],
+        "morphSignature": "0000000000000000",
+        "overrides": {
+          "joints": [],
+          "name": "",
+          "skeleton": "a8c7f832281a39c5"
+        },
+        "speed": 1.0,
+        "state": 0,
+        "time": 0.0,
+        "tree": null
+      },
+      "asset": 29,
+      "attachmentSocket": "",
+      "id": 19,
+      "leaderPose": 0,
+      "materials": [],
+      "name": "Dress",
+      "parent": 18,
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "sharedSkeleton": 0,
+      "sockets": [],
+      "userKey": "wardrobe.dress.vintage-athletic-dress-uniform.glb",
+      "visible": true
+    },
+    {
+      "animation": {
+        "additive": null,
+        "blend": null,
+        "clip": null,
+        "clipName": "",
+        "eventOverrides": [],
+        "loop": true,
+        "morphOverrides": [],
+        "morphSignature": "0000000000000000",
+        "overrides": {
+          "joints": [],
+          "name": "",
+          "skeleton": "446e0fea1fbf61f2"
+        },
+        "speed": 1.0,
+        "state": 0,
+        "time": 0.0,
+        "tree": null
+      },
+      "asset": 30,
+      "attachmentSocket": "",
+      "id": 20,
+      "leaderPose": 0,
+      "materials": [],
+      "name": "Leather sneakers",
+      "parent": 18,
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "sharedSkeleton": 0,
+      "sockets": [],
+      "userKey": "wardrobe.dress.white-leather-sneaker.glb",
+      "visible": true
+    },
+    {
+      "animation": {
+        "additive": null,
+        "blend": null,
+        "clip": null,
+        "clipName": "",
+        "eventOverrides": [],
+        "loop": true,
+        "morphOverrides": [],
+        "morphSignature": "0000000000000000",
+        "overrides": {
+          "joints": [
+            {
+              "joint": 6,
+              "position": [
+                -5.999999848427251e-05,
+                0.11282999813556671,
+                9.999999747378752e-06
+              ],
+              "rotation": [
+                -0.6287739872932434,
+                0.02635025419294834,
+                0.003244023537263274,
+                0.7771459221839905
+              ],
+              "scale": [
+                1.0,
+                1.0,
+                1.0
+              ]
+            },
+            {
+              "joint": 25,
+              "position": [
+                5.999999848427251e-05,
+                0.11282999813556671,
+                9.999999747378752e-06
+              ],
+              "rotation": [
+                -0.6287739872932434,
+                -0.02635025419294834,
+                -0.003244023537263274,
+                0.7771459221839905
+              ],
+              "scale": [
+                1.0,
+                1.0,
+                1.0
+              ]
+            }
+          ],
+          "name": "",
+          "skeleton": "4800a89060bf8218"
+        },
+        "speed": 1.0,
+        "state": 0,
+        "time": 0.0,
+        "tree": null
+      },
+      "asset": 2,
+      "attachmentSocket": "",
+      "id": 21,
+      "leaderPose": 0,
+      "materials": [],
+      "name": "Outerwear / hooded cloak",
+      "parent": 0,
+      "position": [
+        2.6499998569488525,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        -0.0,
+        -0.10452846437692642,
+        -0.0,
+        0.9945219159126282
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "sharedSkeleton": 0,
+      "sockets": [],
+      "userKey": "wardrobe.cloak",
+      "visible": true
+    },
+    {
+      "animation": {
+        "additive": null,
+        "blend": null,
+        "clip": null,
+        "clipName": "",
+        "eventOverrides": [],
+        "loop": true,
+        "morphOverrides": [],
+        "morphSignature": "0000000000000000",
+        "overrides": {
+          "joints": [],
+          "name": "",
+          "skeleton": "a8c7f832281a39c5"
+        },
+        "speed": 1.0,
+        "state": 0,
+        "time": 0.0,
+        "tree": null
+      },
+      "asset": 32,
+      "attachmentSocket": "",
+      "id": 22,
+      "leaderPose": 0,
+      "materials": [],
+      "name": "Gym shorts",
+      "parent": 21,
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "sharedSkeleton": 0,
+      "sockets": [],
+      "userKey": "wardrobe.cloak.athletic-gym-shorts.glb",
+      "visible": true
+    },
+    {
+      "animation": {
+        "additive": null,
+        "blend": null,
+        "clip": null,
+        "clipName": "",
+        "eventOverrides": [],
+        "loop": true,
+        "morphOverrides": [],
+        "morphSignature": "0000000000000000",
+        "overrides": {
+          "joints": [],
+          "name": "",
+          "skeleton": "a8c7f832281a39c5"
+        },
+        "speed": 1.0,
+        "state": 0,
+        "time": 0.0,
+        "tree": null
+      },
+      "asset": 34,
+      "attachmentSocket": "",
+      "id": 23,
+      "leaderPose": 0,
+      "materials": [],
+      "name": "Hooded cloak",
+      "parent": 21,
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "sharedSkeleton": 0,
+      "sockets": [],
+      "userKey": "wardrobe.cloak.black-hooded-cloak.glb",
+      "visible": true
+    },
+    {
+      "animation": {
+        "additive": null,
+        "blend": null,
+        "clip": null,
+        "clipName": "",
+        "eventOverrides": [],
+        "loop": true,
+        "morphOverrides": [],
+        "morphSignature": "0000000000000000",
+        "overrides": {
+          "joints": [],
+          "name": "",
+          "skeleton": "4800a89060bf8218"
+        },
+        "speed": 1.0,
+        "state": 0,
+        "time": 0.0,
+        "tree": null
+      },
+      "asset": 35,
+      "attachmentSocket": "",
+      "id": 24,
+      "leaderPose": 0,
+      "materials": [],
+      "name": "Leather sneakers",
+      "parent": 21,
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "sharedSkeleton": 0,
+      "sockets": [],
+      "userKey": "wardrobe.cloak.white-leather-sneaker.glb",
+      "visible": true
+    }
+  ],
+  "particleEffects": [],
+  "pointLights": [],
+  "rectLights": [],
+  "sharedSkeletons": [],
+  "spotLights": [],
+  "version": 31
+}

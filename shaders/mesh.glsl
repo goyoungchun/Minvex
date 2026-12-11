@@ -20,6 +20,7 @@ out vec4 shadow_position;
 out vec4 color;
 out vec2 uv;
 out float bone_weight;
+out vec4 terrain_local;
 @end
 @block skin_common
 layout(binding=2) uniform skin_params {
@@ -48,6 +49,7 @@ void main() {
     world_normal=mat3(normal_matrix)*normal;
     world_tangent=vec4(mat3(model_matrix)*tangent.xyz,tangent.w*sign(determinant(mat3(model_matrix))));
     shadow_position=shadow_matrix*p;color=color0;uv=texcoord0;bone_weight=0.0;
+    terrain_local=vec4(normal,position.y);
 }
 @end
 @vs skin_vs
@@ -67,6 +69,7 @@ void main() {
     shadow_position=shadow_matrix*p;color=color0;uv=texcoord0;
     bone_weight=skin_options.y < 0.0 ? max(max(joint_weights.x,joint_weights.y),max(joint_weights.z,joint_weights.w)):dot(joint_weights,vec4(equal(joint_indices,uvec4(uint(skin_options.y)))));
     if (skin_options.x < .5) {bone_weight=0.0;}
+    terrain_local=vec4(n,p.y);
 }
 @end
 @vs morph_mesh_vs
@@ -79,6 +82,7 @@ void main() {
     world_normal=mat3(normal_matrix)*n;
     world_tangent=vec4(mat3(model_matrix)*t,tangent.w*sign(determinant(mat3(model_matrix))));
     shadow_position=shadow_matrix*p;color=color0;uv=texcoord0;bone_weight=0.0;
+    terrain_local=vec4(n,p.y);
 }
 @end
 @vs morph_skin_vs
@@ -99,6 +103,7 @@ void main() {
     shadow_position=shadow_matrix*p;color=color0;uv=texcoord0;
     bone_weight=skin_options.y < 0.0 ? max(max(joint_weights.x,joint_weights.y),max(joint_weights.z,joint_weights.w)):dot(joint_weights,vec4(equal(joint_indices,uvec4(uint(skin_options.y)))));
     if (skin_options.x < .5) {bone_weight=0.0;}
+    terrain_local=vec4(n,p.y);
 }
 @end
 @vs instance_vs
@@ -113,6 +118,7 @@ void main() {
     vec4 p=m*vec4(position,1);gl_Position=mvp*p;world_position=p.xyz;
     world_normal=(mat3(a,b,c)*normal)/d;world_tangent=vec4(linear*tangent.xyz,tangent.w*sign(d));
     shadow_position=shadow_matrix*p;color=color0;uv=texcoord0;bone_weight=0.0;
+    terrain_local=vec4(normal,position.y);
 }
 @end
 @block mesh_fragment
@@ -143,6 +149,16 @@ layout(binding=1) uniform basic_material_params {
     vec4 environment_options; // Inverse rotation cosine/sine, intensity, reflection encoding scale.
     vec4 environment_diffuse[9]; // Coefficients in RGB, last reflection mip in [0].w.
     vec4 section_plane; // World-space normal and offset. Zero disables clipping.
+    vec4 terrain_scale_x;
+    vec4 terrain_scale_z;
+    vec4 terrain_roughness;
+    vec4 terrain_projection; // Inverse metres per tile, including the B layer's side projections.
+    vec4 terrain_normal_strength;
+    vec4 terrain_variation;
+    vec4 cloud_shadow_layer; // Coverage, density, base height and thickness in km.
+    vec4 cloud_shadow_field; // X/Z wind offset in km, feature scale in km, shadow strength.
+    vec4 cloud_shadow_options; // Ground Y in km and single-layer shadow flag.
+    vec4 reflection_clip; // Water Y and clipping enable for planar captures.
 #if MINVEX_EXTENDED_LIGHTING
     vec4 rect_meta;
     vec4 rect_positions[4];
@@ -161,6 +177,12 @@ layout(binding=1) uniform texture2D normal_texture;
 layout(binding=1) uniform sampler normal_sampler;
 layout(binding=2) uniform texture2D shadow_texture;
 layout(binding=2) uniform sampler shadow_sampler;
+layout(binding=11) uniform texture2D terrain_weights;
+layout(binding=12) uniform texture2D terrain_green;
+layout(binding=13) uniform texture2D terrain_blue;
+layout(binding=14) uniform texture2D terrain_alpha;
+layout(binding=15) uniform texture2DArray terrain_normals;
+layout(binding=10) uniform sampler terrain_weight_sampler;
 #if MINVEX_PBR
 layout(binding=3) uniform texture2D metallic_roughness_texture;
 layout(binding=3) uniform sampler metallic_roughness_sampler;
@@ -188,11 +210,44 @@ in vec4 shadow_position;
 in vec4 color;
 in vec2 uv;
 in float bone_weight;
+in vec4 terrain_local;
 out vec4 frag_color;
+@include cloud_field.glsl
+
+float cloud_shadow_density(vec3 p, float eye, vec3 sun, float fraction) {
+    float height=cloud_shadow_layer.z+cloud_shadow_layer.w*fraction;
+    if (height <= eye) { return 0.0; }
+    const float earth=6371.0;
+    float offset=(height-eye)*(2.0*earth+height+eye);
+    float projection=(earth+eye)*sun.y;
+    float distance_to_layer=offset/(sqrt(projection*projection+offset)+projection);
+    vec2 q=(p.xz+sun.xz*distance_to_layer+cloud_shadow_field.xy)/cloud_shadow_field.z;
+    return cloud_field_density(q,fraction,cloud_shadow_layer.x,cloud_shadow_layer.y,
+        mix(.17,.56,smoothstep(5.0,28.0,distance_to_layer)));
+}
+float cloud_visibility(vec3 position, vec3 sun) {
+    if (light_direction.w<=0.0 || cloud_shadow_field.w<=0.0 ||
+        cloud_shadow_layer.x<=0.0 || cloud_shadow_layer.y<=0.0 || sun.y<=.022) { return 1.0; }
+    vec3 p=position*.001;
+    float eye=clamp(p.y-cloud_shadow_options.x,.001,79.9);
+    if (eye>=cloud_shadow_layer.z+cloud_shadow_layer.w) { return 1.0; }
+    float mid=cloud_shadow_density(p,eye,sun,.46);
+    float optical=mid;
+    if (cloud_shadow_options.y<.5) {
+        optical=.54*mid+.23*(cloud_shadow_density(p,eye,sun,.22)+cloud_shadow_density(p,eye,sun,.74));
+    }
+    float opacity=1.0-exp(-3.2*optical*cloud_shadow_layer.w/max(.26,sun.y));
+    return 1.0-cloud_shadow_field.w*smoothstep(.022,.115,sun.y)*opacity;
+}
+
 #if MINVEX_PBR
 vec3 environment_direction(vec3 d) {
     float c=environment_options.x,s=environment_options.y;
     return vec3(c*d.x+s*d.z,d.y,c*d.z-s*d.x);
+}
+vec2 environment_uv(vec3 r) {
+    float longitude=abs(r.x)+abs(r.z)>1e-6 ? atan(r.x,-r.z):0.0;
+    return vec2(.5+longitude*.159154943,acos(clamp(r.y,-1.0,1.0))*.318309886);
 }
 vec3 environment_light(vec3 diffuse,vec3 f0,float roughness,vec3 n,vec3 v) {
     vec3 d=environment_direction(n);
@@ -202,10 +257,11 @@ vec3 environment_light(vec3 diffuse,vec3 f0,float roughness,vec3 n,vec3 v) {
         +environment_diffuse[6].rgb*(.315392*(3.0*d.y*d.y-1.0))
         +environment_diffuse[8].rgb*(.546274*(d.x*d.x-d.z*d.z));
     vec3 r=environment_direction(reflect(-v,n));
-    float longitude=abs(r.x)+abs(r.z)>1e-6 ? atan(r.x,-r.z):0.0;
-    vec2 lookup=vec2(.5+longitude*.159154943,acos(clamp(r.y,-1.0,1.0))*.318309886);
     float lod=roughness*6.0+(environment_diffuse[0].w-6.0)*min(1.0,roughness*5.0);
-    vec3 radiance=textureLod(sampler2D(environment_texture,environment_sampler),lookup,lod).rgb*environment_options.w;
+    if (environment_diffuse[1].w>.5) { lod=environment_diffuse[0].w*clamp(1.37*roughness-.07,0.0,1.0); }
+    vec3 radiance=textureLod(sampler2D(environment_texture,environment_sampler),environment_uv(r),lod).rgb;
+    if (environment_diffuse[1].w>1.5) { radiance*=radiance; }
+    radiance *= environment_options.w;
     float edge=1.0-clamp(dot(n,v),0.0,1.0),edge2=edge*edge;
     vec3 fresnel=f0+(max(vec3(1.0-roughness),f0)-f0)*(edge2*edge2*edge);
     return environment_options.z*(diffuse*(1.0-fresnel)*max(irradiance,vec3(0))+radiance*fresnel*(1.0-.28*roughness));
@@ -433,10 +489,109 @@ float local_attenuation(int i,out vec3 direction,out float distance) {
     }
     return attenuation;
 }
+vec3 terrain_albedo(int layer,vec2 p,vec2 dx,vec2 dy) {
+    if (layer==0) {return textureGrad(sampler2D(base_texture,base_sampler),p,dx,dy).rgb;}
+    if (layer==1) {return textureGrad(sampler2D(terrain_green,base_sampler),p,dx,dy).rgb;}
+    if (layer==2) {return textureGrad(sampler2D(terrain_blue,base_sampler),p,dx,dy).rgb;}
+    return textureGrad(sampler2D(terrain_alpha,base_sampler),p,dx,dy).rgb;
+}
+vec2 terrain_slope(int layer,vec2 p,vec2 dx,vec2 dy) {
+    vec3 normal=textureGrad(sampler2DArray(terrain_normals,base_sampler),vec3(p,float(layer)),dx,dy).xyz*2.0-1.0;
+    // An 8-bit flat map encodes X and Y as 128.
+    return (normal.xy-vec2(1.0/255.0))/max(.25,normal.z);
+}
+vec3 terrain_random(vec2 node,int layer) {
+    vec3 ripple=fract(vec3(node.x,node.y,node.x+node.y+float(layer)*19.0)*vec3(.1031,.1030,.0973));
+    ripple+=dot(ripple,ripple.yzx+19.19);
+    return fract((ripple.xxy+ripple.yzz)*ripple.zyx);
+}
+vec3 terrain_layer(int layer,vec2 p,vec2 dx,vec2 dy,float strength,float variation,out vec2 slope) {
+    slope=vec2(0);
+    if (variation<=0.0) {
+        if (strength>0.0) {slope=terrain_slope(layer,p,dx,dy)*strength;}
+        return terrain_albedo(layer,p,dx,dy);
+    }
+    // A triangle's samples depend only on its shared vertices. A crossing sample's weight tends to zero at the edge.
+    vec2 grid=vec2(p.x-p.y*.57735027,p.y*1.15470054)/2.2;
+    vec2 f=fract(grid);
+    vec2 corner=floor(grid);
+    float flip=step(1.0,f.x+f.y);
+    vec3 weights=mix(vec3(1.0-f.x-f.y,f.x,f.y),vec3(f.x+f.y-1.0,1.0-f.y,1.0-f.x),flip);
+    weights*=weights;
+    weights/=dot(weights,vec3(1.0));
+    vec2 nodes[3]=vec2[3](corner+vec2(flip),corner+vec2(1,0),corner+vec2(0,1));
+    vec3 result=vec3(0);
+    for (int i=0;i<3;++i) {
+        vec3 random=terrain_random(nodes[i],layer);
+        float angle=(random.z-.5)*6.28318531*variation;
+        float c=cos(angle),s=sin(angle);
+        mat2 rotation=mat2(c,s,-s,c);
+        float scale=1.0+(random.y-.5)*.32*variation;
+        vec2 shifted=rotation*p*scale+(random.xy-.5)*variation;
+        // Stable gradients prevent distant tiling boundaries from choosing different mip levels.
+        vec2 gx=rotation*dx*scale,gy=rotation*dy*scale;
+        vec3 tint=vec3(1.0)+variation*(random.x-.5)*vec3(.23,.16,.21);
+        result+=terrain_albedo(layer,shifted,gx,gy)*tint*weights[i];
+        if (strength>0.0) {
+            slope+=transpose(rotation)*terrain_slope(layer,shifted,gx,gy)*(weights[i]*strength*scale);
+        }
+    }
+    return result;
+}
+void terrain_project(int layer,vec2 p,vec2 dx,vec2 dy,float weight,float strength,float variation,float inverseMeters,vec3 gradX,vec3 gradY,
+                     inout vec3 surface,inout vec3 relief) {
+    if (weight<=.000001) {return;}
+    vec2 slope;
+    surface+=weight*terrain_layer(layer,p,dx,dy,strength,variation,slope);
+    if (strength>0.0) {
+        relief+=weight*(gradX*dot(slope,dx)+gradY*dot(slope,dy))/inverseMeters;
+    }
+}
 void main() {
-    vec4 albedo=base_color*color*texture(sampler2D(base_texture,base_sampler),uv);
+    vec4 albedo=base_color*color;
     vec3 geometric=normalize(world_normal),n=geometric;
-    bool shadowDebug=debug_options.x>9.5;
+    vec3 terrainRelief=vec3(0);
+    bool shadowDebug=debug_options.x>9.5 && debug_options.x<13.5;
+    bool shadingNormalDebug=debug_options.x>13.5;
+    float surfaceRoughness=1.0;
+    if (normal_options.w>.5) {
+        vec4 weights=texture(sampler2D(terrain_weights,terrain_weight_sampler),uv);
+        float sum=dot(weights,vec4(1.0));
+        weights=sum>.00001 ? weights/sum : vec4(1,0,0,0);
+        vec2 uvDx=dFdx(uv),uvDy=dFdy(uv);
+        vec4 u=uv.x*terrain_scale_x,v=uv.y*terrain_scale_z;
+        vec4 ux=uvDx.x*terrain_scale_x,vx=uvDx.y*terrain_scale_z;
+        vec4 uy=uvDy.x*terrain_scale_x,vy=uvDy.y*terrain_scale_z;
+        vec4 strength=(options.y<.5 || shadowDebug) ? terrain_normal_strength : vec4(0);
+        vec3 gradX=vec3(0),gradY=vec3(0);
+        if (dot(strength,vec4(1))>0.0) {
+            vec3 px=dFdx(world_position),py=dFdy(world_position);
+            gradX=cross(py,geometric);
+            gradY=cross(geometric,px);
+            float determinant=dot(px,gradX);
+            float inverse=abs(determinant)>1e-12 ? 1.0/determinant : 0.0;
+            gradX*=inverse;
+            gradY*=inverse;
+        }
+        vec3 surface=vec3(0);
+        terrain_project(0,vec2(u.r,v.r),vec2(ux.r,vx.r),vec2(uy.r,vy.r),weights.r,strength.r,terrain_variation.r,terrain_projection.r,gradX,gradY,surface,terrainRelief);
+        terrain_project(1,vec2(u.g,v.g),vec2(ux.g,vx.g),vec2(uy.g,vy.g),weights.g,strength.g,terrain_variation.g,terrain_projection.g,gradX,gradY,surface,terrainRelief);
+        // The three projections contribute their surface gradients through the same weights as color.
+        vec3 axes=abs(terrain_local.xyz);
+        axes*=axes;
+        axes*=axes;
+        axes/=max(dot(axes,vec3(1.0)),.00001);
+        float height=terrain_local.w*terrain_projection.b;
+        float hx=dFdx(height),hy=dFdy(height);
+        terrain_project(2,vec2(u.b,v.b),vec2(ux.b,vx.b),vec2(uy.b,vy.b),weights.b*axes.y,strength.b,terrain_variation.b,terrain_projection.b,gradX,gradY,surface,terrainRelief);
+        terrain_project(2,vec2(v.b,height),vec2(vx.b,hx),vec2(vy.b,hy),weights.b*axes.x,strength.b,terrain_variation.b,terrain_projection.b,gradX,gradY,surface,terrainRelief);
+        terrain_project(2,vec2(u.b,height),vec2(ux.b,hx),vec2(uy.b,hy),weights.b*axes.z,strength.b,terrain_variation.b,terrain_projection.b,gradX,gradY,surface,terrainRelief);
+        terrain_project(3,vec2(u.a,v.a),vec2(ux.a,vx.a),vec2(uy.a,vy.a),weights.a,strength.a,terrain_variation.a,terrain_projection.a,gradX,gradY,surface,terrainRelief);
+        albedo.rgb*=surface;
+        surfaceRoughness=dot(weights,terrain_roughness);
+    } else {
+        albedo*=texture(sampler2D(base_texture,base_sampler),uv);
+    }
     bool needsNormal=normal_options.y>.5 && (options.y<.5 || shadowDebug);
     // Draw-uniform guards keep derivatives valid before alpha discard.
     bool needsUvGrad=needsNormal;
@@ -461,7 +616,8 @@ void main() {
         }
     }
     if (options.x >= 0.0 && albedo.a < options.x) {discard;}
-    if (dot(section_plane.xyz,world_position)<section_plane.w) {discard;}
+    if (dot(section_plane.xyz,world_position)<section_plane.w ||
+        (reflection_clip.y>.5 && world_position.y<reflection_clip.x)) {discard;}
     float alpha = normal_options.z > .5 ? clamp(albedo.a, 0.0, 1.0) : 1.0;
     if (debug_options.x > .5 && debug_options.x < 1.5) {frag_color=vec4(albedo.rgb,alpha);return;}
     if (debug_options.x > 1.5 && debug_options.x < 2.5) {frag_color=vec4(1);return;}
@@ -469,7 +625,7 @@ void main() {
     if (debug_options.x > 3.5 && debug_options.x < 4.5) {frag_color=vec4(fract(uv),0,1);return;}
     if (debug_options.x > 4.5 && debug_options.x < 5.5) {float depth=debug_options.w > .5 ? (debug_options.y+gl_FragCoord.z*(debug_options.z-debug_options.y))/debug_options.z:debug_options.y/(debug_options.z-gl_FragCoord.z*(debug_options.z-debug_options.y));frag_color=vec4(vec3(depth),1);return;}
     if (debug_options.x > 6.5 && debug_options.x < 7.5) {float w=clamp(bone_weight,0.0,1.0);frag_color=vec4(w,1.0-abs(w*2.0-1.0),1.0-w,1);return;}
-    if (options.y>.5 && !shadowDebug) {frag_color=vec4(clamp(albedo.rgb,vec3(0),vec3(65000)),alpha);return;}
+    if (options.y>.5 && !shadowDebug && !shadingNormalDebug) {frag_color=vec4(clamp(albedo.rgb,vec3(0),vec3(65000)),alpha);return;}
     if (needsNormal) {
         vec3 t;vec3 b;
         if (abs(world_tangent.w) > .5) {
@@ -484,12 +640,16 @@ void main() {
         vec3 transformed=t*mapped.x+b*mapped.y+geometric*mapped.z;
         if (dot(transformed,transformed) > 0.00000001) {n=normalize(transformed);}
     }
+    vec3 detailed=n+terrainRelief;
+    if (dot(detailed,detailed)>1e-8) {n=normalize(detailed);}
     n*=gl_FrontFacing ? 1.0:-1.0;
+    if (shadingNormalDebug) {frag_color=vec4(n*.5+.5,1);return;}
     vec4 shadow=needsSunShadow ? shadow_result(n,shadow_plane) : vec4(1,0,1,0);
     if (shadowDebug) {
         float value=debug_options.x<10.5 ? shadow.y:debug_options.x<11.5 ? shadow.z:debug_options.x<12.5 ? shadow.w:shadow.x;
         frag_color=vec4(vec3(value),1);return;
     }
+    shadow.x*=cloud_visibility(world_position,light_direction.xyz);
     vec3 direct_albedo=albedo.rgb;
     vec3 indirect=albedo.rgb*ambient_color.rgb;
 #if MINVEX_PBR
@@ -498,7 +658,7 @@ void main() {
         if (pbr_options.w>.5) {
             orm=textureGrad(sampler2D(metallic_roughness_texture,metallic_roughness_sampler),uv,duv1,duv2).rgb;
         }
-        float metallic=clamp(pbr_options.x*orm.b,0.0,1.0),roughness=clamp(pbr_options.y*orm.g,.045,1.0);
+        float metallic=clamp(pbr_options.x*orm.b,0.0,1.0),roughness=clamp((pbr_options.y*orm.g)*surfaceRoughness,.045,1.0);
         vec3 eye=debug_options.w>.5 ? view_direction.xyz:eye_position.xyz-world_position;
         vec3 v=dot(eye,eye)>.0000001 ? normalize(eye):n;
         vec3 diffuse=albedo.rgb*(1.0-metallic);

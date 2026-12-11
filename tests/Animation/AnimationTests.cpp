@@ -9,6 +9,7 @@ using namespace test;
 using Json = nlohmann::json;
 void TestAdditive();
 void TestAnimationEvents();
+void TestTwoBoneIK();
 namespace {
 void MatrixNear(const lv::Mat4& a, const lv::Mat4& b, const char* label) {
     bool near = true; for (std::size_t i=0;i<16;++i) { near &= Near(a.Elements[i],b.Elements[i]); } Check(near,label);
@@ -360,7 +361,7 @@ void MorphPlayback() {
     Check(fbx->Meshes[0].MorphWeights.size() == 2 && Near(fbxPlayer.EvaluateMorphWeights(node)[0],.5f),"FBX progressive shapes become independent targets with normalized default weights");fbxPlayer.Play(0);fbxPlayer.Seek(.75);const auto weights=fbxPlayer.EvaluateMorphWeights(node);Check(Near(weights[0],.5f) && Near(weights[1],.5f),"FBX progressive animation bake interpolates between shape thresholds");
 }
 int main() {
-    try { TestAnimationEvents();TestAdditive();BlendTrees();TreePersistence();PoseBlendingCore();DataAndPlayer(); Blending(); BlendPersistence(); Persistence(); ImportValidation(); Reimport();MorphPlayback(); }
+    try { TestTwoBoneIK();TestAnimationEvents();TestAdditive();BlendTrees();TreePersistence();PoseBlendingCore();DataAndPlayer(); Blending(); BlendPersistence(); Persistence(); ImportValidation(); Reimport();MorphPlayback(); }
     catch (const std::exception& e) { Check(false,e.what()); }
     return Finish();
 }

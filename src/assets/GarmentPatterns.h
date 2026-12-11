@@ -17,6 +17,7 @@ struct GarmentFigure {
     explicit GarmentFigure(const ModelAsset& body);
     Vec3 Joint(std::string_view name) const;
     GarmentSection Section(float y, int side = 0) const;
+    std::vector<Vec3> SkirtRing(float y,unsigned sides,float gap) const;
     GarmentSection Arm(float x) const;
     Bounds Foot(int side) const;
 };
@@ -29,11 +30,18 @@ struct GarmentPattern {
     std::vector<std::uint32_t> ChestAnchors;
     std::vector<std::int8_t> TrouserLegs; // Positive/negative leg ownership, zero for the shared waist and crotch.
     std::vector<SleeveVertex> Sleeves; // Armhole is the shared seam vertex on this lengthwise row.
+    float PanelJoinY = 0; // Waist of a dress or neckline of a cloak.
 };
 
+inline float CloakCollarY(const GarmentFigure& figure) { return figure.Joint("Neck").Y+.008f*figure.Height; }
+float DressWaist(const MeshData& mesh,std::span<const Vec3> points,const Bounds& bounds);
+float DressSkirtRatio(const ModelAsset& source);
 GarmentPattern CutGarment(const GarmentFigure& figure, const GarmentSpec& spec);
+struct SkirtCut { float Length, Flare; };
+SkirtCut MeasureSkirt(const ModelAsset& source,float waistWidth,SkirtCut fallback);
 void FinishGarmentMesh(MeshData& mesh,bool smoothSeams = false);
+void FitCloseFabric(MeshData& mesh,const MeshData& body,float gap);
 MeshData FitAuthoredGarment(const GarmentSpec& spec,const GarmentFigure& figure,const ModelAsset& body,
-                            const GarmentPattern& pattern,GarmentSimulationMesh* simulation,float& heelLift);
+                            const GarmentPattern& pattern,GarmentSimulationMesh* simulation);
 
 } // namespace lv::detail

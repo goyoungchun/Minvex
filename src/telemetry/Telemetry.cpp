@@ -4,6 +4,7 @@
 #include "optimization/IndexPacking.h"
 #include "renderer/LightMath.h"
 #include "renderer/MaterialTextures.h"
+#include "renderer/WaterQuality.h"
 #include "assets/EnvironmentMap.h"
 #include <algorithm>
 #include <cmath>
@@ -17,13 +18,13 @@ Metric<double> Measured(double v, const char* source) {return {v,MetricStatus::M
 double Percentile(std::vector<double> values) {std::sort(values.begin(),values.end());return values[static_cast<std::size_t>(std::ceil(values.size()*.95))-1];}
 std::uint64_t Add(std::uint64_t a,std::uint64_t b) {if (b > UINT64_MAX-a) {throw std::invalid_argument("Resource estimate overflow.");}return a+b;}
 std::uint64_t Multiply(std::uint64_t a,std::uint64_t b) {if (a && b > UINT64_MAX/a) {throw std::invalid_argument("Resource estimate overflow.");}return a*b;}
-ResourceCost Cost(const Scene& scene,const QualityState& quality,std::uint64_t& signature) {
+ResourceCost Cost(const Scene& scene,const QualityState& quality,std::uint64_t& signature,int& skyReflectionWidth) {
     scene.ValidateLighting();
     signature=14695981039346656037ull;
     ResourceCost cost;const auto& settings=*quality.Effective;
     cost.RenderTargetBytes=RenderTargetBytes(settings,quality.RenderWidth,quality.RenderHeight);
     if(settings.Lighting==LightingMode::Advanced){if(settings.Pbr&&!scene.RectLights.empty()){cost.TextureBytes+=65536;}if(settings.Shadow!=ShadowMode::Off){cost.RenderTargetBytes+=detail::ShadowLayout(scene).Bytes();}}
-    std::unordered_set<const ModelAsset*> assets;
+    std::unordered_set<const ModelAsset*> assets,terrainNormalArrays;
     std::unordered_map<const ModelAsset*,std::unordered_set<std::size_t>> meshes,images;
     bool usesMeshFallback = false;
     const bool environment = detail::HasEnvironmentLighting(scene,settings);
@@ -43,15 +44,24 @@ ResourceCost Cost(const Scene& scene,const QualityState& quality,std::uint64_t& 
                 const auto& material = scene.GetMaterial(item.Object,primitive.MaterialIndex);
                 needsEnvironment |= environment && detail::UsesPbrMaterial(material);
                 const auto textures = detail::SelectMaterialTextures(material,settings,environment);
-                const auto countImage = [&](std::optional<std::size_t> texture, bool linear) {
+                const auto countImage = [&](std::optional<std::size_t> texture, bool linear, bool allowCompression=true) {
                     if (!texture) { return; }
                     const auto imageIndex=asset.Textures.at(*texture).ImageIndex;const auto key=imageIndex+(linear ? asset.Images.size():0);
                     if (!images[item.Model.get()].insert(key).second) { return; }
                     const auto& image=asset.Images.at(imageIndex);int w=image.Width,h=image.Height;
                     if (w<=0 || h<=0 || w>32768 || h>32768 || Multiply(Multiply(w,h),4)!=image.Rgba.size()) {throw std::invalid_argument("Invalid source image in resource estimate.");}
                     while (w>settings.MaxTextureSize || h>settings.MaxTextureSize) {w=std::max(1,w/2);h=std::max(1,h/2);}
-                    cost.TextureBytes=Add(cost.TextureBytes,TextureMipBytes(w,h,settings.Compression==TextureCompression::Bc3 && w>=4 && h>=4 && w%4==0 && h%4==0));
+                    cost.TextureBytes=Add(cost.TextureBytes,TextureMipBytes(w,h,allowCompression &&
+                        settings.Compression==TextureCompression::Bc3 && w>=4 && h>=4 && w%4==0 && h%4==0));
                 };
+                if (const auto* surface=detail::TerrainSurfaceFor(asset)) {
+                    countImage(detail::TerrainSplatTexture,true,false);
+                    for (std::size_t i=0;i<TerrainLayerCount;++i) { countImage(detail::FirstTerrainTileTexture+i,false); }
+                    if (terrainNormalArrays.insert(&asset).second) {
+                        const auto [w,h]=detail::TerrainNormalExtent(*surface,settings.MaxTextureSize);
+                        if (w) {cost.TextureBytes=Add(cost.TextureBytes,Multiply(TerrainLayerCount,TextureMipBytes(w,h,false)));}
+                    }
+                }
                 countImage(textures.Base,false);
                 countImage(textures.Normal,true);
                 countImage(textures.MetallicRoughness,true);
@@ -60,8 +70,12 @@ ResourceCost Cost(const Scene& scene,const QualityState& quality,std::uint64_t& 
             }
         }
     }
-    if (usesMeshFallback) {cost.TextureBytes=Add(cost.TextureBytes,4);}
-    if (needsEnvironment) {
+    if (usesMeshFallback) {cost.TextureBytes=Add(cost.TextureBytes,detail::MeshFallbackTextureBytes);}
+    if (needsEnvironment && detail::HasSkyReflections(scene,settings)) {
+        skyReflectionWidth=detail::SkyReflectionWidth(settings);
+        cost.RenderTargetBytes = Add(cost.RenderTargetBytes,detail::SkyReflectionBytes(skyReflectionWidth,
+            detail::SkyReflectionHdr(settings,quality.Capabilities)));
+    } else if (needsEnvironment) {
         const bool detailed = settings.Textures != TextureQuality::Low && settings.MaxTextureSize >= EnvironmentMap::DetailedWidth;
         const auto texels = EnvironmentMap::Texels + (detailed ? EnvironmentMap::DetailedBaseTexels : 0);
         cost.TextureBytes=Add(cost.TextureBytes,texels*8); // Conservative RGBA16F footprint.
@@ -69,7 +83,7 @@ ResourceCost Cost(const Scene& scene,const QualityState& quality,std::uint64_t& 
     }
     detail::HashMaterialResources(signature,items);
     detail::HashLightAllocations(signature,scene,settings.Lighting==LightingMode::Advanced,settings.Shadow!=ShadowMode::Off);
-    if (const auto& panorama = scene.GetEnvironmentPanorama().Image) {
+    if (const auto& panorama = scene.GetEnvironmentPanorama().Image; panorama && !scene.GetAtmosphereSky()) {
         detail::HashResourceIdentity(signature, panorama.get());
         int width = panorama->Width, height = panorama->Height;
         while (width > settings.MaxTextureSize || height > settings.MaxTextureSize) {
@@ -125,12 +139,20 @@ void FrameMonitor::Reset() noexcept {samples_.clear();gpuSamples_.clear();total_
 Result<QualityEstimate> EstimateQualityResources(const QualityProfile& p,const QualityCapabilities& caps,const Scene& scene,int w,int h,const QualityEstimate* current) {
     auto resolved=ResolveQuality(p,caps,w,h);if (!resolved) {return Result<QualityEstimate>::Failure(resolved.Error());}
     try {
-        QualityEstimate e;e.Quality=std::move(resolved).Value();e.Cost=Cost(scene,e.Quality,e.AssetSignature);
+        QualityEstimate e;e.Quality=std::move(resolved).Value();e.Cost=Cost(scene,e.Quality,e.AssetSignature,e.SkyReflectionWidth);
+        const auto waterDepth=[](const QualityCapabilities& device) {
+            return device.Backend==GraphicsBackend::D3D11 || device.Backend==GraphicsBackend::Metal;
+        };
+        if (scene.GetWaterSurface() && e.Quality.Effective->Lighting!=LightingMode::Unlit) {
+            e.WaterRenderTargetBytes=detail::WaterTargetBytes(*e.Quality.Effective,e.Quality.RenderWidth,e.Quality.RenderHeight,waterDepth(caps));
+            e.Cost.RenderTargetBytes=Add(e.Cost.RenderTargetBytes,e.WaterRenderTargetBytes);
+            e.Cost.TotalBytes=Add(e.Cost.TotalBytes,e.WaterRenderTargetBytes);
+        }
         const auto layout=e.Quality.Effective->Lighting==LightingMode::Advanced&&e.Quality.Effective->Shadow!=ShadowMode::Off ? detail::ShadowLayout(scene):detail::LocalShadowLayout{};
         e.LocalShadowFaces=layout.Faces;e.LocalShadowResolution=layout.Faces ? layout.Resolution:0;
         if(layout.Faces&&!caps.LocalShadowMapping){return Result<QualityEstimate>::Failure({ErrorCode::UnsupportedFeature,"Local shadow mapping is unavailable.","Disable Point/Spot shadows or use a compatible native device.",{}});}
         if(!scene.RectLights.empty()&&e.Quality.Effective->Pbr&&!caps.RectAreaLighting){return Result<QualityEstimate>::Failure({ErrorCode::UnsupportedFeature,"Rectangle lighting lookup sampling is unavailable.","Disable PBR or use a device with filterable RGBA16F textures.",{}});}
-        if(layout.Width()>caps.MaxRenderSize||layout.Height()>caps.MaxRenderSize||e.Cost.RenderTargetBytes>caps.RenderTargetBudgetBytes){return Result<QualityEstimate>::Failure({ErrorCode::InsufficientResource,"Local shadow atlas exceeds the device extent or attachment budget.","Reduce Scene.LocalShadowResolution or shadowed light count.",{}});}
+        if(layout.Width()>caps.MaxRenderSize||layout.Height()>caps.MaxRenderSize||e.Cost.RenderTargetBytes>caps.RenderTargetBudgetBytes){return Result<QualityEstimate>::Failure({ErrorCode::InsufficientResource,"Scene render targets exceed the device extent or attachment budget.","Reduce render resolution, shadow atlas size or sky reflections.",{}});}
         if (current && current->Quality.Effective) {
             const auto& old=*current->Quality.Effective;const auto& next=*e.Quality.Effective;
             const auto& cost = current->Cost;
@@ -138,14 +160,35 @@ Result<QualityEstimate> EstimateQualityResources(const QualityProfile& p,const Q
             if(current->LocalShadowFaces<0||current->LocalShadowFaces>24||(current->LocalShadowFaces&&(current->LocalShadowResolution!=128&&current->LocalShadowResolution!=256&&current->LocalShadowResolution!=512&&current->LocalShadowResolution!=1024))||(!current->LocalShadowFaces&&current->LocalShadowResolution)){throw std::invalid_argument("Invalid current local shadow layout.");}
             const int columns=std::min(6,current->LocalShadowFaces),rows=columns ? (current->LocalShadowFaces+columns-1)/columns:0;
             const auto oldLocal=std::uint64_t(columns)*rows*current->LocalShadowResolution*current->LocalShadowResolution*8;
-            const auto oldTargets = suspended ? 0 : RenderTargetBytes(old,current->Quality.RenderWidth,current->Quality.RenderHeight)+oldLocal;
+            if (current->SkyReflectionWidth && current->SkyReflectionWidth != detail::SkyReflectionWidth(old)) {
+                throw std::invalid_argument("Invalid current sky reflection layout.");
+            }
+            const bool oldSkyHdr=detail::SkyReflectionHdr(old,current->Quality.Capabilities);
+            const bool newSkyHdr=detail::SkyReflectionHdr(next,caps);
+            const auto oldSky=detail::SkyReflectionBytes(current->SkyReflectionWidth,oldSkyHdr);
+            const auto newSky=detail::SkyReflectionBytes(e.SkyReflectionWidth,newSkyHdr);
+            const auto oldWater=current->WaterRenderTargetBytes;
+            if (oldWater && (suspended || oldWater!=detail::WaterTargetBytes(old,current->Quality.RenderWidth,
+                current->Quality.RenderHeight,waterDepth(current->Quality.Capabilities)))) {
+                throw std::invalid_argument("Invalid current water attachment layout.");
+            }
+            const auto oldTargets = suspended ? 0 : RenderTargetBytes(old,current->Quality.RenderWidth,current->Quality.RenderHeight)+oldLocal+oldSky+oldWater;
             if (cost.RenderTargetBytes != oldTargets || cost.TotalBytes != Add(cost.RenderTargetBytes,Add(cost.TextureBytes,cost.BufferBytes))) {
                 throw std::invalid_argument("Current resource cost does not match its extent/settings or total.");
             }
             const auto shadowBytes=[](const RenderSettings& s) {return s.Shadow != ShadowMode::Off ? std::uint64_t(s.ShadowResolution)*s.ShadowResolution*8:0;};
             if (!suspended && old.Shadow != ShadowMode::Off && next.Shadow != ShadowMode::Off && old.ShadowResolution == next.ShadowResolution) {e.ReusedBytes=shadowBytes(next);}
             if(!suspended&&current->LocalShadowFaces==e.LocalShadowFaces&&current->LocalShadowResolution==e.LocalShadowResolution){e.ReusedBytes=Add(e.ReusedBytes,oldLocal);}
-            if (!suspended && old.MsaaSamples == next.MsaaSamples && old.PostProcessing == next.PostProcessing && current->Quality.RenderWidth == e.Quality.RenderWidth && current->Quality.RenderHeight == e.Quality.RenderHeight) {e.ReusedBytes=Add(e.ReusedBytes,std::min(e.Cost.RenderTargetBytes-shadowBytes(next)-layout.Bytes(),current->Cost.RenderTargetBytes-shadowBytes(old)-oldLocal));}
+            if (!suspended && oldSkyHdr == newSkyHdr && current->SkyReflectionWidth == e.SkyReflectionWidth &&
+                old.MsaaSamples == next.MsaaSamples && old.PostProcessing == next.PostProcessing) {
+                e.ReusedBytes=Add(e.ReusedBytes,oldSky);
+            }
+            const bool samePostTarget=(old.PostProcessing || old.Fxaa)==(next.PostProcessing || next.Fxaa);
+            if (!suspended && old.MsaaSamples == next.MsaaSamples && old.PostProcessing == next.PostProcessing && samePostTarget && current->Quality.RenderWidth == e.Quality.RenderWidth && current->Quality.RenderHeight == e.Quality.RenderHeight) {
+                e.ReusedBytes=Add(e.ReusedBytes,std::min(e.Cost.RenderTargetBytes-shadowBytes(next)-layout.Bytes()-newSky-e.WaterRenderTargetBytes,
+                    current->Cost.RenderTargetBytes-shadowBytes(old)-oldLocal-oldSky-oldWater));
+                if (old.Textures==next.Textures && oldWater==e.WaterRenderTargetBytes) {e.ReusedBytes=Add(e.ReusedBytes,oldWater);}
+            }
             if (current->AssetSignature == e.AssetSignature && old.MsaaSamples == next.MsaaSamples && old.MaxTextureSize == next.MaxTextureSize && old.Textures == next.Textures && old.Anisotropy == next.Anisotropy && old.PostProcessing == next.PostProcessing && old.Lod == next.Lod && old.Compression == next.Compression && old.Pbr == next.Pbr && (old.Shadow != ShadowMode::Off) == (next.Shadow != ShadowMode::Off) && (old.Lighting == LightingMode::Advanced) == (next.Lighting == LightingMode::Advanced)) {e.ReusedBytes=Add(e.ReusedBytes,std::min(e.Cost.TextureBytes,current->Cost.TextureBytes));e.ReusedBytes=Add(e.ReusedBytes,std::min(e.Cost.BufferBytes,current->Cost.BufferBytes));}
         }
         e.AdditionalBytes=e.Cost.TotalBytes-e.ReusedBytes;e.TemporaryPeakBytes=Add(current ? current->Cost.TotalBytes:0,e.AdditionalBytes);

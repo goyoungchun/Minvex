@@ -1,4 +1,5 @@
 #include <minvex/Quality.h>
+#include <minvex/EmbeddedRenderer.h>
 #include <minvex/Viewer.h>
 #include "TestHarness.h"
 #include <json.hpp>
@@ -21,6 +22,10 @@ void Policy() {
     Check(resolved && resolved.Value().RenderWidth == 1920 && resolved.Value().RenderHeight == 1080 && !resolved.Value().Applied,"CPU resolver computes extent but does not claim GPU application");
     medium.Overrides.ResolutionScale=.5f;resolved=lv::ResolveQuality(medium,caps,3840,2160);
     Check(resolved && resolved.Value().RenderWidth == 960 && resolved.Value().RenderHeight == 540,"resolution scale applies after preset height cap");
+    medium.Overrides.ResolutionScale=2;resolved=lv::ResolveQuality(medium,caps,1280,720);
+    Check(resolved && resolved.Value().RenderWidth == 1920 && resolved.Value().RenderHeight == 1080,"supersampling respects the render height cap");
+    medium.Overrides.MaxRenderHeight=1440;resolved=lv::ResolveQuality(medium,caps,1280,720);
+    Check(resolved && resolved.Value().RenderWidth == 2560 && resolved.Value().RenderHeight == 1440,"2x supersampling doubles both internal dimensions when permitted");
     medium.Overrides.Resolution=lv::ResolutionMode::Fixed;medium.Overrides.FixedWidth=333;medium.Overrides.FixedHeight=222;
     resolved=lv::ResolveQuality(medium,caps,100,80);Check(resolved && resolved.Value().RenderWidth == 333 && resolved.Value().RenderHeight == 222,"fixed extent is independent of output size");
     auto request=high;request.Overrides.MsaaSamples=8;caps.SampleCounts=caps.HdrSampleCounts=(1u<<1)|(1u<<4);
@@ -61,7 +66,30 @@ void Policy() {
     request={};request.Overrides.FixedWidth=0;invalid(request,"zero dimensions rejected");request={};request.Overrides.TargetFps=241;invalid(request,"invalid target FPS rejected");
     request={};request.Overrides.MsaaSamples=3;invalid(request,"non-power-of-two sample count rejected");request={};request.Overrides.Anisotropy=17;invalid(request,"anisotropy limit enforced");
     request={};request.Overrides.ShadowResolution=123;invalid(request,"invalid shadow resolution rejected");request={};request.Overrides.LodBias=std::numeric_limits<float>::infinity();invalid(request,"nonfinite LOD bias rejected");
-    lv::Viewer viewer;auto staged=viewer.GetQuality();Check(staged && !staged.Value().Effective && !staged.Value().Applied,"Viewer stages requested quality before Run");
+    const auto defaultProfile=lv::MakeDefaultQualityProfile();
+    lv::Viewer viewer;auto staged=viewer.GetQuality();
+    Check(staged && staged.Value().Requested==defaultProfile && lv::EmbeddedOptions{}.Quality==defaultProfile &&
+          !staged.Value().Effective && !staged.Value().Applied,"native entry points stage the same startup profile before rendering");
+    const auto startup=lv::ResolveQuality(defaultProfile,Caps(),1280,720).Value();
+    Check(startup.Effective->Pbr && startup.Effective->Shadow==lv::ShadowMode::Pcf && startup.Effective->MsaaSamples==2 && startup.Effective->Fxaa &&
+          startup.Effective->Anisotropy==4 && startup.Effective->Compression==lv::TextureCompression::None,
+          "startup profile enables PBR, filtered shadows, MSAA, FXAA and detail-preserving textures");
+    auto portable=Caps();portable.ShadowMapping=false;portable.SampleCounts=1u<<1;portable.MaxAnisotropy=1;
+    const auto fallbackStartup=lv::ResolveQuality(defaultProfile,portable,1280,720).Value();
+    Check(fallbackStartup.Effective->Pbr && fallbackStartup.Effective->Fxaa && fallbackStartup.Effective->Shadow==lv::ShadowMode::Off &&
+          fallbackStartup.Effective->MsaaSamples==1 && fallbackStartup.Adjustments.size()==3,
+          "startup profile keeps PBR and FXAA on a constrained device and reports the unavailable options");
+    auto ldr=lv::MakeQualityProfile(lv::QualityPreset::Low);
+    const auto baseline=lv::ExpandQuality(ldr).Value();
+    ldr.Overrides.Fxaa=true;
+    const auto filtered=lv::ExpandQuality(ldr).Value();
+    Check(filtered.Fxaa && !filtered.PostProcessing && lv::RenderTargetBytes(filtered,60,40)==
+          lv::RenderTargetBytes(baseline,60,40)+60*40*4,"LDR FXAA uses one conventional color target");
+    ldr.AllowFallback=true;
+    portable.RenderTargetBudgetBytes=60*40*8;
+    const auto constrained=lv::ResolveQuality(ldr,portable,60,40).Value();
+    Check(!constrained.Effective->Fxaa && constrained.RenderWidth==60 && constrained.RenderHeight==40,
+          "attachment pressure drops the optional FXAA target before reducing scene resolution");
     auto profile=lv::MakeQualityProfile(lv::QualityPreset::Low);Check(bool(viewer.SetQuality(profile)) && viewer.GetQuality().Value().Requested.Base == lv::QualityPreset::Low,"Viewer quality can be changed without graphics");
     profile.Overrides.MsaaSamples=3;Check(!viewer.SetQuality(profile) && viewer.GetQuality().Value().Requested.Base == lv::QualityPreset::Low,"failed staging preserves prior request");
     Check(!viewer.GetQualityCapabilities() && bool(viewer.RequestRedraw()),"capability query requires a context; pre-Run redraw is harmless");
@@ -76,11 +104,18 @@ void Persistence() {
     auto legacyBrand=json;legacyBrand["format"]="MinuvexQuality";Write(file,legacyBrand.dump());
     loaded=lv::LoadQuality(file);Check(loaded && loaded.Value() == p,"pre-rename quality profiles remain readable");
     const auto rejects=[&](Json bad,const char* label){Write(file,bad.dump());auto result=lv::LoadQuality(file);Check(!result && result.Error().Code == lv::ErrorCode::InvalidData,label);};
-    auto bad=json;bad["version"]=3;rejects(bad,"future quality schema rejected");bad=json;bad["version"]=1.0;rejects(bad,"fractional version rejected");bad=json;bad["baseProfile"]="custom";rejects(bad,"Custom is not a base preset");
+    auto bad=json;bad["version"]=4;rejects(bad,"future quality schema rejected");bad=json;bad["version"]=1.0;rejects(bad,"fractional version rejected");bad=json;bad["baseProfile"]="custom";rejects(bad,"Custom is not a base preset");
+    bad=json;bad["overrides"]["fxaa"]=false;rejects(bad,"Quality v2 cannot declare independent FXAA");
     bad=json;bad["overrides"]["typo"]=1;rejects(bad,"unknown overrides cannot silently change quality");bad=json;bad["overrides"]["targetFps"]=1.5;rejects(bad,"fractional integer option rejected");bad=json;bad["overrides"]["frustumCulling"]=1;rejects(bad,"nonboolean flag rejected");bad=json;bad["overrides"]["resolutionScale"]=nullptr;rejects(bad,"null override is not treated as missing");
     bad=json;bad.erase("format");bad["overrides"]["onDemandRendering"]=true;Write(file,bad.dump());loaded=lv::LoadQuality(file);Check(loaded && loaded.Value().Overrides.OnDemand == lv::OnDemandMode::On,"planning-document v1 boolean onDemand schema remains readable");
     Write(file,"{\"version\":1,\"version\":1}");Check(!lv::LoadQuality(file),"duplicate JSON keys rejected");Write(file,std::string(1024*1024+1,' '));Check(!lv::LoadQuality(file),"oversized quality JSON rejected");
     Write(file,bytes);p.Overrides.MsaaSamples=3;Check(!lv::SaveQuality(p,file) && Read(file) == bytes,"invalid profile save preserves destination");
+    auto antialiasing=lv::MakeQualityProfile(lv::QualityPreset::High);
+    antialiasing.Overrides.Fxaa=false;
+    antialiasing.Overrides.ResolutionScale=2;
+    Check(lv::SaveQuality(antialiasing,file) && Json::parse(Read(file))["version"]==3 &&
+          lv::LoadQuality(file).Value()==antialiasing && !lv::ExpandQuality(antialiasing).Value().Fxaa,
+          "Quality v3 round-trips explicit FXAA off and supersampling independently of HDR");
     Check(!lv::SaveQuality(lv::QualityProfile{},temp.File("missing")/"file.json"),"IO failure returns an Error");
     bool extra=false;for (const auto& entry:std::filesystem::directory_iterator(temp.Path)) {extra|=entry.path().filename().string().find(".tmp-") != std::string::npos;}Check(!extra,"failed profile write leaves no temporary file");
 }

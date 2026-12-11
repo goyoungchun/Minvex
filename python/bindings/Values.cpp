@@ -14,7 +14,7 @@ void BindValues(py::module_& m) {
     py::enum_<lv::CameraProjection>(m,"CameraProjection").value("Perspective",lv::CameraProjection::Perspective).value("Orthographic",lv::CameraProjection::Orthographic);
     py::enum_<lv::PlaybackState>(m,"PlaybackState").value("Stopped",lv::PlaybackState::Stopped).value("Playing",lv::PlaybackState::Playing).value("Paused",lv::PlaybackState::Paused);
     py::enum_<lv::BlendTreeKind>(m,"BlendTreeKind").value("Blend1D",lv::BlendTreeKind::Blend1D).value("Blend2D",lv::BlendTreeKind::Blend2D);
-    py::enum_<lv::DebugView>(m,"DebugView").value("Lit",lv::DebugView::Lit).value("Unlit",lv::DebugView::Unlit).value("Wireframe",lv::DebugView::Wireframe).value("Normal",lv::DebugView::Normal).value("UV",lv::DebugView::UV).value("Depth",lv::DebugView::Depth).value("ShadowMap",lv::DebugView::ShadowMap).value("BoneWeight",lv::DebugView::BoneWeight).value("Skeleton",lv::DebugView::Skeleton).value("BoundingBox",lv::DebugView::BoundingBox).value("ShadowBlockers",lv::DebugView::ShadowBlockers).value("ShadowBlockerDepth",lv::DebugView::ShadowBlockerDepth).value("ShadowPenumbra",lv::DebugView::ShadowPenumbra).value("ShadowVisibility",lv::DebugView::ShadowVisibility);
+    py::enum_<lv::DebugView>(m,"DebugView").value("Lit",lv::DebugView::Lit).value("Unlit",lv::DebugView::Unlit).value("Wireframe",lv::DebugView::Wireframe).value("Normal",lv::DebugView::Normal).value("UV",lv::DebugView::UV).value("Depth",lv::DebugView::Depth).value("ShadowMap",lv::DebugView::ShadowMap).value("BoneWeight",lv::DebugView::BoneWeight).value("Skeleton",lv::DebugView::Skeleton).value("BoundingBox",lv::DebugView::BoundingBox).value("ShadowBlockers",lv::DebugView::ShadowBlockers).value("ShadowBlockerDepth",lv::DebugView::ShadowBlockerDepth).value("ShadowPenumbra",lv::DebugView::ShadowPenumbra).value("ShadowVisibility",lv::DebugView::ShadowVisibility).value("ShadingNormal",lv::DebugView::ShadingNormal);
     py::class_<lv::Vec3>(m,"Vec3").def(py::init<float,float,float>(),py::arg("x")=0,py::arg("y")=0,py::arg("z")=0).def_readwrite("x",&lv::Vec3::X).def_readwrite("y",&lv::Vec3::Y).def_readwrite("z",&lv::Vec3::Z);
     py::class_<lv::Quaternion>(m,"Quaternion").def(py::init<float,float,float,float>(),py::arg("x")=0,py::arg("y")=0,py::arg("z")=0,py::arg("w")=1).def_readwrite("x",&lv::Quaternion::X).def_readwrite("y",&lv::Quaternion::Y).def_readwrite("z",&lv::Quaternion::Z).def_readwrite("w",&lv::Quaternion::W);
     py::class_<lv::Transform>(m,"Transform").def(py::init<lv::Vec3,lv::Quaternion,lv::Vec3>(),py::arg("position")=lv::Vec3{},py::arg("rotation")=lv::Quaternion{},py::arg("scale")=lv::Vec3{1,1,1}).def_readwrite("position",&lv::Transform::Position).def_readwrite("rotation",&lv::Transform::Rotation).def_readwrite("scale",&lv::Transform::Scale);
@@ -103,6 +103,7 @@ void BindValues(py::module_& m) {
         .def_readwrite("lod",&lv::QualityOverrides::Lod)
         .def_readwrite("lod_bias",&lv::QualityOverrides::LodBias)
         .def_readwrite("post_processing",&lv::QualityOverrides::PostProcessing)
+        .def_readwrite("fxaa",&lv::QualityOverrides::Fxaa)
         .def_readwrite("instancing",&lv::QualityOverrides::Instancing)
         .def_readwrite("compression",&lv::QualityOverrides::Compression)
         .def_readwrite("pbr",&lv::QualityOverrides::Pbr);
@@ -131,6 +132,7 @@ void BindValues(py::module_& m) {
         .def_readonly("lod",&lv::RenderSettings::Lod)
         .def_readonly("lod_bias",&lv::RenderSettings::LodBias)
         .def_readonly("post_processing",&lv::RenderSettings::PostProcessing)
+        .def_readonly("fxaa",&lv::RenderSettings::Fxaa)
         .def_readonly("instancing",&lv::RenderSettings::Instancing)
         .def_readonly("compression",&lv::RenderSettings::Compression)
         .def_readonly("pbr",&lv::RenderSettings::Pbr);

@@ -117,7 +117,27 @@ std::uint64_t SceneRenderSignature(const Scene& scene, const Camera& c, std::uin
     integer(reinterpret_cast<std::uintptr_t>(panorama.Image.get()));
     scalar(panorama.RotationRadians);
     scalar(panorama.Intensity);
+    const auto& sky = scene.GetAtmosphereSky();
+    integer(sky.has_value());
+    if (sky) {
+        integer(sky->SunVisible);integer(sky->MoonVisible);vector(sky->MoonDirection);
+        const auto& clouds = sky->Clouds;
+        integer(static_cast<unsigned>(clouds.Mode));
+        for (float value : {sky->GroundLevelMeters, sky->Haze, sky->Exposure, sky->MoonAngularDiameterDegrees,
+             sky->MoonPhase, sky->StarsIntensity, clouds.Coverage, clouds.Density, clouds.BaseHeightMeters,
+             clouds.ThicknessMeters, clouds.ScaleMeters, clouds.WindMetersPerSecond[0],
+             clouds.WindMetersPerSecond[1], clouds.TimeSeconds, clouds.ShadowStrength, sky->ReflectionIntensity}) {
+            scalar(value);
+        }
+    }
     const auto& environment = scene.GetEnvironmentLighting();
+    const auto& water=scene.GetWaterSurface();
+    integer(water.has_value());
+    if (water) {
+        vector(water->Center);vector(water->ShallowColor);vector(water->DeepColor);
+        for (const auto value : {water->HalfSizeMeters[0],water->HalfSizeMeters[1],water->ClarityMeters,
+                                 water->RippleStrength,water->TimeSeconds}) { scalar(value); }
+    }
     integer(reinterpret_cast<std::uintptr_t>(environment.Map.get()));
     integer(environment.Studio);
     scalar(environment.RotationRadians);

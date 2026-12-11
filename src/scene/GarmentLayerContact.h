@@ -36,6 +36,7 @@ public:
                  const WaistFrame& frame,double gap);
     bool Settling() const { return Frame.Seated>0; }
     Vec3 Project(Vec3 point,double hem,Vec3 guide) const;
+    Vec3 Outward(Vec3 point) const;
 
 private:
     static constexpr int Sectors=40, Rows=32;
@@ -44,7 +45,7 @@ private:
     using Section=std::array<double,Normals.size()>;
     using Ring=std::array<Section,Sectors>;
     std::vector<Ring> Sections=std::vector<Ring>(Rows);
-    double Base=0,Step=.015;
+    double Base=0,Top=0,Step=.015;
     Bounds Region;
     WaistFrame Frame;
     Vector Front;
@@ -62,7 +63,7 @@ private:
 
     void CoverPanel(LapPoint a,LapPoint b,LapPoint c);
 
-    void FitLap(const ClothSurface& inner,std::span<const std::uint32_t> indices);
+    void FitLap(std::span<const LapPoint> points,std::span<const std::uint32_t> indices);
 
     double Sector(Vector d) const;
 };

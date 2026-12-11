@@ -144,6 +144,8 @@ Result<void> EmbeddedRenderer::Update(Scene& scene,double delta) {
             throw std::invalid_argument("Particle delta must be finite and in [0,86400] seconds.");
         }
         scene.UpdateAnimations(delta);
+        scene.AdvanceAtmosphere(delta);
+        scene.AdvanceWater(delta);
         if (scene.HasGarmentDynamics()) { scene.UpdateCloth(delta); }
         if (scene.HasParticleEffects()) { scene.UpdateParticles(delta); }
         return Result<void>::Success();

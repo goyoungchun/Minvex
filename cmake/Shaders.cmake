@@ -3,6 +3,24 @@ function(minvex_compile_shader target source)
     set(output_directory "${CMAKE_CURRENT_BINARY_DIR}/generated/${target}")
     set(output "${output_directory}/${shader_name}.h")
     set(shader_input "${source}")
+    set(includes)
+    foreach(dependency IN LISTS ARGN)
+        if(CMAKE_HOST_WIN32 OR EMSCRIPTEN)
+            get_filename_component(include_name "${dependency}" NAME)
+            set(copied "${output_directory}/${include_name}")
+            get_property(copied_includes TARGET ${target} PROPERTY MINVEX_SHADER_INCLUDES)
+            if(NOT copied IN_LIST copied_includes)
+                add_custom_command(OUTPUT "${copied}"
+                    COMMAND "${CMAKE_COMMAND}" -E make_directory "${output_directory}"
+                    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${dependency}" "${copied}"
+                    DEPENDS "${dependency}" VERBATIM)
+                set_property(TARGET ${target} APPEND PROPERTY MINVEX_SHADER_INCLUDES "${copied}")
+            endif()
+            list(APPEND includes "${copied}")
+        else()
+            list(APPEND includes "${dependency}")
+        endif()
+    endforeach()
     set(slang hlsl5:metal_macos)
     # Windows embeds DXBC to avoid runtime D3DCompile stalls. Other backend
     # source remains available; no full-Xcode requirement is added on macOS.
@@ -40,7 +58,7 @@ function(minvex_compile_shader target source)
         ${prepare_input}
         COMMAND "${MINVEX_SOKOL_SHDC}" --input "${compile_input}" --output "${compile_output}"
             --slang "${slang}" --ifdef ${bytecode}
-        DEPENDS "${shader_input}" "${MINVEX_SOKOL_SHDC}"
+        DEPENDS "${shader_input}" "${MINVEX_SOKOL_SHDC}" ${includes}
         WORKING_DIRECTORY "${compile_directory}"
         COMMENT "Compiling ${shader_name} to ${slang}"
         VERBATIM

@@ -39,6 +39,39 @@ const MaterialAsset& RenderMaterial(const RenderItem& item, std::size_t index) {
     return item.Model->Materials.at(index);
 }
 
+PackedTexture PackTerrainNormal(const TerrainLayer& layer,int width,int height,int limit) {
+    ImageAsset tile{width,height,std::vector<std::uint8_t>(static_cast<std::size_t>(width)*height*4)};
+    if (layer.NormalStrength==0) {
+        for (std::size_t i=0;i<tile.Rgba.size();i+=4) {
+            tile.Rgba[i]=tile.Rgba[i+1]=128;
+            tile.Rgba[i+2]=tile.Rgba[i+3]=255;
+        }
+    } else {
+        const auto& original=TerrainLayerNormal(layer);
+        if (original.Width==width && original.Height==height) { return PackTexture(original,limit,false); }
+        const auto source=PackTexture(original,limit,false,false,false);
+        // All slices share a resolution. Resampling wraps each source tile across its own edge.
+        const auto offset=[&](int x,int y) {
+            const auto column=(x+source.Width)%source.Width,row=(y+source.Height)%source.Height;
+            return (static_cast<std::size_t>(row)*source.Width+column)*4;
+        };
+        for (int y=0;y<height;++y) {
+            for (int x=0;x<width;++x) {
+                const float sx=(x+.5f)*source.Width/width-.5f,sy=(y+.5f)*source.Height/height-.5f;
+                const auto cx=static_cast<int>(std::floor(sx)),cy=static_cast<int>(std::floor(sy));
+                const auto target=(static_cast<std::size_t>(y)*width+x)*4;
+                for (std::size_t channel=0;channel<3;++channel) {
+                    const auto top=std::lerp(float(source.Pixels[offset(cx,cy)+channel]),float(source.Pixels[offset(cx+1,cy)+channel]),sx-cx);
+                    const auto bottom=std::lerp(float(source.Pixels[offset(cx,cy+1)+channel]),float(source.Pixels[offset(cx+1,cy+1)+channel]),sx-cx);
+                    tile.Rgba[target+channel]=static_cast<std::uint8_t>(std::lround(std::lerp(top,bottom,sy-cy)));
+                }
+                tile.Rgba[target+3]=255;
+            }
+        }
+    }
+    return PackTexture(tile,limit,false);
+}
+
 } // namespace
 
 struct SceneRenderer::AreaLookup {
@@ -138,6 +171,7 @@ struct SceneRenderer::GpuModel {
     std::vector<std::vector<std::unique_ptr<MeshRenderer>>> Meshes;
     struct GpuImage { sg_image Image{}; sg_view View{}; int Size=0;std::uint64_t Bytes=0; };
     std::vector<GpuImage> Images;
+    GpuImage TerrainNormals;
     std::vector<sg_sampler> Samplers;
     std::vector<Bounds> MeshBounds;
     std::vector<std::vector<Vec3>> PrimitiveCenters;
@@ -149,6 +183,8 @@ struct SceneRenderer::GpuModel {
     ~GpuModel() {
         Meshes.clear();
         if (sg_isvalid()) {
+            if (TerrainNormals.View.id) { sg_destroy_view(TerrainNormals.View); }
+            if (TerrainNormals.Image.id) { sg_destroy_image(TerrainNormals.Image); }
             for (auto sampler : Samplers) { if (sampler.id) { sg_destroy_sampler(sampler); } }
             for (auto image : Images) {
                 if (image.View.id) { sg_destroy_view(image.View); }
@@ -207,11 +243,12 @@ auto& bounds=MorphBounds[part.MeshIndex];bounds.resize(primitive.MorphTargets.si
         NeededSamplers.assign(Samplers.size(),false);
         UsedDefaultMaterials = false;
     }
-    void UseTexture(std::optional<std::size_t> index,bool linear,const RenderSettings& settings) {
+    void UseTexture(std::optional<std::size_t> index,bool linear,const RenderSettings& settings,bool allowCompression=true) {
         if (!index) {return;}const auto& texture=Asset->Textures.at(*index);const auto imageIndex=texture.ImageIndex+(linear ? Asset->Images.size():0);
         NeededImages.at(imageIndex)=true;NeededSamplers.at(*index)=true;auto& gpu=Images.at(imageIndex);
         if (!gpu.Image.id) {
-            const auto packed=PackTexture(Asset->Images.at(texture.ImageIndex),std::min(settings.MaxTextureSize,sg_query_limits().max_image_size_2d),!linear,settings.Compression==TextureCompression::Bc3);
+            const auto packed=PackTexture(Asset->Images.at(texture.ImageIndex),std::min(settings.MaxTextureSize,sg_query_limits().max_image_size_2d),!linear,
+                                          allowCompression && settings.Compression==TextureCompression::Bc3);
             sg_image_desc d{};d.width=packed.Width;d.height=packed.Height;d.num_mipmaps=packed.Levels;
             d.pixel_format=packed.Compressed ? (linear ? SG_PIXELFORMAT_BC3_RGBA:SG_PIXELFORMAT_BC3_SRGBA):(linear ? SG_PIXELFORMAT_RGBA8:SG_PIXELFORMAT_SRGB8A8);
             d.data={packed.Pixels.data(),packed.Pixels.size()};d.label=linear ? "material-linear-data":"material-srgb-color";
@@ -228,8 +265,61 @@ auto& bounds=MorphBounds[part.MeshIndex];bounds.resize(primitive.MorphTargets.si
         sampler.max_anisotropy=static_cast<std::uint32_t>(settings.Anisotropy);if (settings.Anisotropy>1) {sampler.min_filter=sampler.mag_filter=sampler.mipmap_filter=SG_FILTER_LINEAR;}if (!texture.UseMipmaps) {sampler.max_lod=.00001f;}
         const auto candidate=sg_make_sampler(sampler);if (sg_query_sampler_state(candidate)!=SG_RESOURCESTATE_VALID) {if (candidate.id) {sg_destroy_sampler(candidate);}throw std::runtime_error("Cannot create material sampler.");}Samplers[*index]=candidate;
     }
+    void UseTerrainNormals(const TerrainSurface& surface,const RenderSettings& settings) {
+        if (TerrainNormals.Image.id) { return; }
+        const int limit=std::min(settings.MaxTextureSize,sg_query_limits().max_image_size_array);
+        const auto [width,height]=TerrainNormalExtent(surface,limit);
+        if (width==0) { return; }
+        std::array<PackedTexture,TerrainLayerCount> slices;
+        for (std::size_t layer=0;layer<slices.size();++layer) {
+            slices[layer]=PackTerrainNormal(surface.Layers[layer],width,height,limit);
+        }
+        std::vector<std::uint8_t> bytes;
+        bytes.reserve(slices.front().Pixels.size()*slices.size());
+        std::size_t offset=0;
+        int w=width,h=height;
+        for (int mip=0;mip<slices.front().Levels;++mip) {
+            const auto count=static_cast<std::size_t>(w)*h*4;
+            for (const auto& slice:slices) {
+                bytes.insert(bytes.end(),slice.Pixels.data()+offset,slice.Pixels.data()+offset+count);
+            }
+            offset+=count;
+            w=std::max(1,w/2);
+            h=std::max(1,h/2);
+        }
+        sg_image_desc desc{};
+        desc.type=SG_IMAGETYPE_ARRAY;
+        desc.num_slices=static_cast<int>(TerrainLayerCount);
+        desc.width=width;
+        desc.height=height;
+        desc.num_mipmaps=slices.front().Levels;
+        desc.pixel_format=SG_PIXELFORMAT_RGBA8;
+        desc.data={bytes.data(),bytes.size()};
+        desc.label="terrain layer normals";
+        GpuImage candidate;
+        try {
+            candidate.Image=sg_make_image(desc);
+            RequireGpuResource(sg_query_image_state(candidate.Image),candidate.Image.id,ImagePool,desc.label);
+            sg_view_desc view{};
+            view.texture.image=candidate.Image;
+            candidate.View=sg_make_view(view);
+            RequireGpuResource(sg_query_view_state(candidate.View),candidate.View.id,ViewPool,desc.label);
+        } catch (...) {
+            if (candidate.View.id) { sg_destroy_view(candidate.View); }
+            if (candidate.Image.id) { sg_destroy_image(candidate.Image); }
+            throw;
+        }
+        candidate.Size=std::max(width,height);
+        candidate.Bytes=bytes.size();
+        TerrainNormals=candidate;
+    }
     void UseMaterial(const MaterialAsset& material,const RenderSettings& settings,bool environment) {
         const auto textures = SelectMaterialTextures(material,settings,environment);
+        if (const auto* surface=TerrainSurfaceFor(*Asset)) {
+            UseTexture(TerrainSplatTexture,true,settings,false);
+            for (std::size_t i=0;i<TerrainLayerCount;++i) { UseTexture(FirstTerrainTileTexture+i,false,settings); }
+            UseTerrainNormals(*surface,settings);
+        }
         UseTexture(textures.Base,false,settings);
         UseTexture(textures.Normal,true,settings);
         UseTexture(textures.MetallicRoughness,true,settings);
@@ -237,7 +327,7 @@ auto& bounds=MorphBounds[part.MeshIndex];bounds.resize(primitive.MorphTargets.si
         if (textures.Occlusion != textures.MetallicRoughness) { UseTexture(textures.Occlusion,true,settings); }
     }
     void EndMaterials() {
-        TextureBytes=0;
+        TextureBytes=TerrainNormals.Bytes;
         for (std::size_t i=0;i<Images.size();++i) {auto& image=Images[i];if (!NeededImages[i]) {if (image.View.id) {sg_destroy_view(image.View);}if (image.Image.id) {sg_destroy_image(image.Image);}image={};}TextureBytes+=image.Bytes;}
         for (std::size_t i=0;i<Samplers.size();++i) {if (!NeededSamplers[i] && Samplers[i].id) {sg_destroy_sampler(Samplers[i]);Samplers[i]={};}}
     }
@@ -465,7 +555,8 @@ void SceneRenderer::Prepare(const Scene& scene, std::vector<RenderItem> items, c
             }
         }
     }
-    if (needsEnvironment) {
+    needsSkyReflection_ = needsEnvironment && HasSkyReflections(scene,settings_);
+    if (needsEnvironment && !needsSkyReflection_) {
         const auto& light = scene.GetEnvironmentLighting();
         const auto& map = light.Studio ? StudioEnvironmentMap() : light.Map;
         const bool detailed = settings_.Textures != TextureQuality::Low && settings_.MaxTextureSize >= EnvironmentMap::DetailedWidth;
@@ -489,12 +580,16 @@ void SceneRenderer::Prepare(const Scene& scene, std::vector<RenderItem> items, c
         stats_.LogicalTextureBytes+=model->TextureBytes;stats_.LogicalBufferBytes+=model->BufferBytes;
         for (const auto& mesh : model->Meshes) { stats_.ResidentPrimitives += mesh.size(); }
         for (const auto& image : model->Images) { if (image.Image.id) { ++stats_.ResidentImages;stats_.MaxResidentTextureSize=std::max(stats_.MaxResidentTextureSize,image.Size); } }
+        if (model->TerrainNormals.Image.id) {
+            ++stats_.ResidentImages;
+            stats_.MaxResidentTextureSize=std::max(stats_.MaxResidentTextureSize,model->TerrainNormals.Size);
+        }
     }
 #if defined(__EMSCRIPTEN__)
     std::vector<ObjectId> live;for (const auto& item:items_) {live.push_back(item.Object);}
     for (auto& [key,model]:models_) {(void)key;for (auto& mesh:model->Meshes) {for (auto& renderer:mesh) {renderer->PruneWebMorph(live);stats_.LogicalBufferBytes+=renderer->WebMorphBytes();}}}
 #endif
-    if (stats_.ResidentPrimitives) {stats_.LogicalTextureBytes+=4;}
+    if (stats_.ResidentPrimitives) {stats_.LogicalTextureBytes+=MeshFallbackTextureBytes;}
     if (area_) {stats_.LogicalTextureBytes+=65536;}
     if (environment_) {
         ++stats_.ResidentImages;
@@ -518,18 +613,27 @@ void SceneRenderer::Draw(const Scene& scene,float aspect,const ShadowSampling& s
     Draw(scene, scene.MainCamera, aspect, shadow);
 }
 
-void SceneRenderer::Draw(const Scene& scene,const Camera& camera,float aspect,const ShadowSampling& shadow) {
-    stats_.LastWireLines = 0;
-    DrawImpl(scene, camera, camera.ViewProjection(aspect), false, shadow);
-    if (particles_ && particles_->Count() && (debug_.View == DebugView::Lit || debug_.View == DebugView::Unlit)) {
+void SceneRenderer::Draw(const Scene& scene,const Camera& camera,float aspect,const ShadowSampling& shadow,
+                         const SkyReflectionSampling& sky,SceneColorPhase phase,float clipY) {
+    if (phase!=SceneColorPhase::Transparent) {
+        stats_.LastWireLines=0;
+        for (auto& [key,batch]:batches_) {if (!key.Shadow) {batch->Drawn=false;}}
+    }
+    const auto previousOptimization=stats_.Optimization;
+    DrawImpl(scene, camera, camera.ViewProjection(aspect), false, shadow,{},sky,phase,clipY);
+    if (phase==SceneColorPhase::Reflection) {stats_.Optimization=previousOptimization;}
+    if ((phase==SceneColorPhase::All || phase==SceneColorPhase::Transparent) && particles_ &&
+        particles_->Count() && (debug_.View == DebugView::Lit || debug_.View == DebugView::Unlit)) {
         stats_.LastDrawCalls += particles_->Draw(camera.ProjectionMatrix(aspect));
         stats_.LastTriangles += particles_->Triangles();
     }
 }
 void SceneRenderer::DrawShadow(const Scene& scene,const Mat4& matrix,ShaderVec4 radial,bool append) {if (!append) {stats_.LastShadowDrawCalls=stats_.LastShadowTriangles=0;}for (auto& [key,batch]:batches_) {if(key.Shadow){batch->Drawn=false;}}DrawImpl(scene,scene.MainCamera,matrix,true,{},radial);}
-void SceneRenderer::DrawImpl(const Scene& scene,const Camera& camera,const Mat4& viewProjection,bool shadowPass,const ShadowSampling& shadow,ShaderVec4 radial) {
+void SceneRenderer::DrawImpl(const Scene& scene,const Camera& camera,const Mat4& viewProjection,bool shadowPass,
+                             const ShadowSampling& shadow,ShaderVec4 radial,const SkyReflectionSampling& sky,
+                             SceneColorPhase phase,float clipY) {
     scene.ValidateLighting();
-    if (!shadowPass) {stats_.LastDrawCalls=0;stats_.LastCulledParts=0;stats_.LastTriangles=0;if (settings_.Shadow == ShadowMode::Off) {stats_.LastShadowDrawCalls=stats_.LastShadowTriangles=0;}}
+    if (!shadowPass && phase!=SceneColorPhase::Transparent) {stats_.LastDrawCalls=0;stats_.LastCulledParts=0;stats_.LastTriangles=0;if (settings_.Shadow == ShadowMode::Off) {stats_.LastShadowDrawCalls=stats_.LastShadowTriangles=0;}}
 
     struct TransparentDraw {
         const RenderItem* Item;
@@ -552,6 +656,7 @@ void SceneRenderer::DrawImpl(const Scene& scene,const Camera& camera,const Mat4&
     if (const auto& plane=scene.GetSectionPlane()) {
         frameLighting.Section={plane->Normal.X,plane->Normal.Y,plane->Normal.Z,plane->Offset};
     }
+    if (phase==SceneColorPhase::Reflection) {frameLighting.ReflectionClip={clipY,1,0,0};}
     // Clang can discard the generated typedef's alignment as a template argument.
     // WebGL reads these bytes from a Float32Array.
     struct alignas(16) MaterialUniforms { material_params_t Values; };
@@ -573,7 +678,24 @@ void SceneRenderer::DrawImpl(const Scene& scene,const Camera& camera,const Mat4&
         frameLighting.FarPlane = camera.FarPlane;
         frameLighting.Orthographic = camera.Projection == CameraProjection::Orthographic;
         frameLighting.Pbr = settings_.Pbr && frameLighting.Advanced;
-        if (environment_) {
+        const auto& atmosphere = scene.GetAtmosphereSky();
+        if (atmosphere && settings_.Lighting != LightingMode::Unlit) {
+            const auto& c = atmosphere->Clouds;
+            frameLighting.CloudLayer = {c.Coverage,c.Density,c.BaseHeightMeters*.001f,c.ThicknessMeters*.001f};
+            frameLighting.CloudField = {-c.WindMetersPerSecond[0]*c.TimeSeconds*.001f,
+                -c.WindMetersPerSecond[1]*c.TimeSeconds*.001f,c.ScaleMeters*.001f,c.ShadowStrength};
+            frameLighting.CloudOptions = {atmosphere->GroundLevelMeters*.001f,
+                UsesSkyboxClouds(c,settings_) ? 1.f : 0.f,0,0};
+        }
+        if (sky.View.id && atmosphere) {
+            frameLighting.EnvironmentTexture = sky.View;
+            frameLighting.EnvironmentSampler = sky.Sampler;
+            frameLighting.EnvironmentIntensity = atmosphere->ReflectionIntensity;
+            frameLighting.EnvironmentScale = sky.Encoded ? 16.f : 1.f;
+            frameLighting.EnvironmentLdr = !settings_.PostProcessing;
+            frameLighting.SkyReflectionMode = sky.Encoded ? 2.f : 1.f;
+            frameLighting.EnvironmentMaxLod = static_cast<float>(sky.MipLevels-1);
+        } else if (environment_) {
             const auto& light = scene.GetEnvironmentLighting();
             frameLighting.EnvironmentTexture = environment_->View;
             frameLighting.EnvironmentSampler = environment_->Sampler;
@@ -599,13 +721,34 @@ void SceneRenderer::DrawImpl(const Scene& scene,const Camera& camera,const Mat4&
             lighting.VertexOverride = clothStreams_.at(item.Object)->Buffer;
             lighting.Mirrored = item.Cloth->Mirrored;
         }
-        const auto textures = SelectMaterialTextures(material,settings_,environment_ != nullptr);
+        const auto textures = SelectMaterialTextures(material,settings_,frameLighting.EnvironmentTexture.id != 0);
         const auto bindMap = [&](std::optional<std::size_t> textureIndex, bool linear, sg_view& view, sg_sampler& mapSampler) {
             if (!textureIndex) { return; }
             const auto imageIndex = item.Model->Textures.at(*textureIndex).ImageIndex;
             view = model.Images.at(imageIndex + (linear ? item.Model->Images.size() : 0)).View;
             mapSampler = model.Samplers.at(*textureIndex);
         };
+        if (const auto* surface=TerrainSurfaceFor(*item.Model)) {
+            bindMap(TerrainSplatTexture,true,lighting.TerrainWeights,lighting.TerrainWeightSampler);
+            bindMap(FirstTerrainTileTexture,false,texture,sampler);
+            for (std::size_t tile=0;tile<lighting.TerrainTiles.size();++tile) {
+                const auto index=FirstTerrainTileTexture+tile+1;
+                lighting.TerrainTiles[tile]=model.Images.at(item.Model->Textures.at(index).ImageIndex).View;
+            }
+            const auto scales=[&](double length) {
+                const auto& layers=surface->Layers;
+                return ShaderVec4{float(length/layers[0].TileMeters),float(length/layers[1].TileMeters),
+                                  float(length/layers[2].TileMeters),float(length/layers[3].TileMeters)};
+            };
+            lighting.TerrainScaleX=scales(item.Model->Terrain->Width());
+            lighting.TerrainScaleZ=scales(item.Model->Terrain->Depth());
+            const auto& layers=surface->Layers;
+            lighting.TerrainRoughness={layers[0].Roughness,layers[1].Roughness,layers[2].Roughness,layers[3].Roughness};
+            lighting.TerrainProjection={1/layers[0].TileMeters,1/layers[1].TileMeters,1/layers[2].TileMeters,1/layers[3].TileMeters};
+            lighting.TerrainNormalStrength={layers[0].NormalStrength,layers[1].NormalStrength,layers[2].NormalStrength,layers[3].NormalStrength};
+            lighting.TerrainVariation={layers[0].Variation,layers[1].Variation,layers[2].Variation,layers[3].Variation};
+            lighting.TerrainNormals=model.TerrainNormals.View;
+        }
         bindMap(textures.Normal,true,lighting.NormalTexture,lighting.NormalSampler);
         if (lighting.Pbr || lighting.EnvironmentTexture.id) {
             bindMap(textures.MetallicRoughness,true,lighting.MetallicRoughnessTexture,lighting.MetallicRoughnessSampler);
@@ -668,6 +811,9 @@ void SceneRenderer::DrawImpl(const Scene& scene,const Camera& camera,const Mat4&
             const auto& mesh = item.Model->Meshes.at(part.MeshIndex);
             for (std::size_t i = 0; i < mesh.Primitives.size(); ++i) {
                 const auto& material = RenderMaterial(item,mesh.Primitives[i].MaterialIndex);
+                if (!shadowPass && ((phase==SceneColorPhase::Opaque && material.AlphaBlend) ||
+                    (phase==SceneColorPhase::Transparent && !material.AlphaBlend) ||
+                    (phase==SceneColorPhase::Reflection && material.AlphaBlend))) {continue;}
                 if (shadowPass && material.AlphaBlend) { continue; }
                 sg_view texture{};
                 sg_sampler sampler{};
@@ -794,6 +940,7 @@ void SceneRenderer::Inspect(std::vector<DebugResource>& resources) const {
             for (const auto& primitive : mesh) { primitive->Inspect(resources); }
         }
         for (const auto& image : model->Images) { InspectImage(resources, image.Image, "Asset texture (base/normal)"); }
+        InspectImage(resources,model->TerrainNormals.Image,"Terrain layer normals");
     }
     for (const auto& [key, batch] : batches_) {
         (void)key;

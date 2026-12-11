@@ -73,6 +73,9 @@ public:
     Result<void> SetLight(const DirectionalLight& light);
     Result<void> SetAmbientLight(const AmbientLight& light);
     Result<void> SetEnvironmentLighting(EnvironmentLighting lighting);
+    Result<void> SetAtmosphereSky(std::optional<AtmosphereSky> sky);
+    Result<void> SetAtmospherePreset(AtmospherePreset preset);
+    Result<void> SetWaterSurface(std::optional<WaterSurface> water);
     Result<void> SetLocalShadowResolution(int resolution);
     Result<void> SetLocalLights(std::vector<PointLight> points,std::vector<SpotLight> spots);
     Result<void> SetLocalLights(std::vector<PointLight> points,std::vector<SpotLight> spots,std::vector<RectLight> rects);

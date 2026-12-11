@@ -9,13 +9,17 @@
 #include "DebugRenderer.h"
 #include "DebugResources.h"
 #include "TextureData.h"
+#include "WaterQuality.h"
 #include "telemetry/ResourceSignature.h"
 #include "debug.glsl.h"
 #include "present.glsl.h"
+#include "atmosphere.glsl.h"
+#include "water.glsl.h"
 #include <algorithm>
 #include <chrono>
 #include <bit>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <numbers>
 #include <unordered_set>
@@ -25,12 +29,12 @@ namespace {void Require(bool value,const char* message) {if (!value) {throw std:
 struct RenderSurface::Targets {
     sg_image Color{},Msaa{},Depth{},PostColor{};
     sg_view Attachment{},Resolve{},DepthAttachment{},Texture{},PostAttachment{},PostTexture{};
-    Targets(int width,int height,int samples,bool post) {
+    Targets(int width,int height,int samples,bool hdr,bool post) {
         try {
             const auto defaults=sg_query_desc().environment.defaults;
-            sg_image_desc color{};color.width=width;color.height=height;color.pixel_format=post ? SG_PIXELFORMAT_RGBA16F:defaults.color_format;color.sample_count=1;
-            color.usage.color_attachment=samples == 1;color.usage.resolve_attachment=samples > 1;color.label="quality-resolved-color";Color=sg_make_image(color);
-            if (samples > 1) {color.sample_count=samples;color.usage.resolve_attachment=false;color.usage.color_attachment=true;color.label="quality-msaa-color";Msaa=sg_make_image(color);}
+            sg_image_desc color{};color.width=width;color.height=height;color.pixel_format=hdr ? SG_PIXELFORMAT_RGBA16F:defaults.color_format;color.sample_count=1;
+            color.usage.color_attachment=samples == 1;color.usage.resolve_attachment=samples > 1;color.usage.copy_src=true;color.label="quality-resolved-color";Color=sg_make_image(color);
+            if (samples > 1) {color.sample_count=samples;color.usage={};color.usage.color_attachment=true;color.label="quality-msaa-color";Msaa=sg_make_image(color);}
             sg_image_desc depth{};depth.width=width;depth.height=height;depth.pixel_format=defaults.depth_format;depth.sample_count=samples;
             depth.usage.depth_stencil_attachment=true;depth.label="quality-depth";Depth=sg_make_image(depth);
             Require(sg_query_image_state(Color) == SG_RESOURCESTATE_VALID && sg_query_image_state(Depth) == SG_RESOURCESTATE_VALID && (samples == 1 || sg_query_image_state(Msaa) == SG_RESOURCESTATE_VALID),"Cannot create quality render target images.");
@@ -74,7 +78,7 @@ struct RenderSurface::Presenter {
             pipeline.depth.pixel_format=SG_PIXELFORMAT_NONE;pipeline.label="quality-present-color-only";ColorOnlyPipeline=sg_make_pipeline(pipeline);
             sg_sampler_desc sampler{};sampler.min_filter=sampler.mag_filter=SG_FILTER_LINEAR;sampler.wrap_u=sampler.wrap_v=SG_WRAP_CLAMP_TO_EDGE;Sampler=sg_make_sampler(sampler);
             PostShader=sg_make_shader(post_shader_desc(sg_query_backend()));pipeline.shader=PostShader;pipeline.depth.pixel_format=SG_PIXELFORMAT_NONE;PostPipeline=sg_make_pipeline(pipeline);
-            Require(sg_query_shader_state(PostShader) == SG_RESOURCESTATE_VALID && sg_query_pipeline_state(PostPipeline) == SG_RESOURCESTATE_VALID,"Cannot create HDR post-processing pipeline.");
+            Require(sg_query_shader_state(PostShader) == SG_RESOURCESTATE_VALID && sg_query_pipeline_state(PostPipeline) == SG_RESOURCESTATE_VALID,"Cannot create post-processing pipeline.");
             Require(sg_query_pipeline_state(Pipeline) == SG_RESOURCESTATE_VALID && sg_query_pipeline_state(ColorOnlyPipeline) == SG_RESOURCESTATE_VALID && sg_query_sampler_state(Sampler) == SG_RESOURCESTATE_VALID,"Cannot create quality presentation resources.");
         } catch (...) {Destroy();throw;}
     }
@@ -158,6 +162,185 @@ struct RenderSurface::Panorama {
         sg_draw(0, 3, 1);
     }
 };
+struct RenderSurface::Atmosphere {
+    int Samples;
+    bool Hdr;
+    sg_shader Shader{};
+    sg_pipeline Pipeline{};
+
+    explicit Atmosphere(const RenderSettings& settings) : Samples(settings.MsaaSamples), Hdr(settings.PostProcessing) {
+        try {
+            Shader = sg_make_shader(atmosphere_shader_desc(sg_query_backend()));
+            RequireGpuResource(sg_query_shader_state(Shader), Shader.id, ShaderPool, "atmosphere shader");
+            sg_pipeline_desc pipeline{};
+            pipeline.shader = Shader;
+            pipeline.sample_count = Samples;
+            pipeline.colors[0].pixel_format = Hdr ? SG_PIXELFORMAT_RGBA16F : sg_query_desc().environment.defaults.color_format;
+            pipeline.depth.compare = SG_COMPAREFUNC_ALWAYS;
+            pipeline.label = "atmosphere-sky";
+            Pipeline = sg_make_pipeline(pipeline);
+            RequireGpuResource(sg_query_pipeline_state(Pipeline), Pipeline.id, PipelinePool, "atmosphere pipeline");
+        } catch (...) { Destroy(); throw; }
+    }
+    ~Atmosphere() { Destroy(); }
+    void Destroy() noexcept {
+        if (Pipeline.id) { sg_destroy_pipeline(Pipeline); }
+        if (Shader.id) { sg_destroy_shader(Shader); }
+    }
+    bool Matches(const RenderSettings& settings) const noexcept {
+        return Samples == settings.MsaaSamples && Hdr == settings.PostProcessing;
+    }
+    atmosphere_params_t Parameters(const AtmosphereSky& sky, Vec3 sunlight, const Camera& camera,
+                                   float aspect, int height, const RenderSettings& settings, bool reflection) const {
+        const float y = std::tan(camera.VerticalFovRadians*.5f), x = y*aspect;
+        const auto direction = [](Vec3 d, float sign, float w) -> ShaderVec4 {
+            const double length = std::hypot(double(d.X),double(d.Y),double(d.Z));
+            if (!std::isfinite(length) || length == 0) { throw std::invalid_argument("Invalid sky light direction."); }
+            return {float(d.X*sign/length),float(d.Y*sign/length),float(d.Z*sign/length),w};
+        };
+        const auto& c = sky.Clouds;
+        const float levels[]{20, 36, 56};
+        atmosphere_params_t params{};
+        if (!reflection) {
+            const auto view = Mat4::LookAt(camera.Position, camera.Target, camera.Up).Elements;
+            params.camera_right = {view[0]*x, view[4]*x, view[8]*x, 0};
+            params.camera_up = {view[1]*y, view[5]*y, view[9]*y, 0};
+            params.camera_forward = {-view[2], -view[6], -view[10], 0};
+        }
+        params.sun_direction = direction(sunlight, -1, sky.SunVisible ? 1.f : 0.f);
+        params.moon_direction = direction(sky.MoonDirection, 1, sky.MoonAngularDiameterDegrees*std::numbers::pi_v<float>/360);
+        params.sky_options = {std::clamp((camera.Position.Y-sky.GroundLevelMeters)*.001f, .001f, 79.9f),
+            sky.Haze, sky.Exposure, Hdr ? 1.f : 0.f};
+        params.celestials = {sky.MoonVisible ? 1.f : 0.f, sky.MoonPhase, sky.StarsIntensity,
+            (reflection ? std::numbers::pi_v<float> : 2*y)/std::max(1,height)};
+        params.cloud_layer = {c.Coverage,c.Density,c.BaseHeightMeters*.001f,c.ThicknessMeters*.001f};
+        params.cloud_field = {(camera.Position.X-c.WindMetersPerSecond[0]*c.TimeSeconds)*.001f,
+            (camera.Position.Z-c.WindMetersPerSecond[1]*c.TimeSeconds)*.001f, c.ScaleMeters*.001f,
+            reflection ? 24.f : levels[static_cast<int>(settings.Textures)]};
+        params.sky_pass.X = UsesSkyboxClouds(c,settings) ? 1.f : 0.f;
+        return params;
+    }
+    static void Draw(sg_pipeline pipeline, const atmosphere_params_t& params) {
+        sg_apply_pipeline(pipeline);
+        sg_apply_uniforms(UB_atmosphere_params, SG_RANGE(params));
+        sg_draw(0, 3, 1);
+    }
+};
+struct RenderSurface::SkyReflection {
+    int Width, Levels;
+    bool Hdr;
+    sg_image Image{}, Scratch{};
+    sg_view Texture{};
+    std::vector<sg_view> Attachments;
+    sg_sampler Sampler{};
+    sg_shader FilterShader{};
+    sg_pipeline Pipeline{}, Filter{};
+    std::optional<atmosphere_params_t> Previous;
+
+    SkyReflection(const Atmosphere& atmosphere, int width, bool hdr)
+        : Width(width), Levels(std::bit_width(static_cast<unsigned>(width))-1), Hdr(hdr), Attachments(Levels) {
+        try {
+            const auto format = Hdr ? SG_PIXELFORMAT_RGBA16F : SG_PIXELFORMAT_RGBA8;
+            sg_image_desc image{};
+            image.width = Width;
+            image.height = Width/2;
+            image.pixel_format = format;
+            image.num_mipmaps = Levels;
+            image.usage.copy_dst = true;
+            image.label = "live-sky-radiance";
+            Image = sg_make_image(image);
+            RequireGpuResource(sg_query_image_state(Image),Image.id,ImagePool,"live sky texture");
+            sg_view_desc view{};
+            view.texture.image = Image;
+            Texture = sg_make_view(view);
+            RequireGpuResource(sg_query_view_state(Texture),Texture.id,ViewPool,"live sky texture view");
+            image.usage = {};
+            image.usage.color_attachment = true;
+            image.usage.copy_src = true;
+            image.label = "live-sky-filter-targets";
+            Scratch = sg_make_image(image);
+            RequireGpuResource(sg_query_image_state(Scratch),Scratch.id,ImagePool,"sky filter scratch texture");
+            for (int mip=0; mip<Levels; ++mip) {
+                view = {};
+                view.color_attachment.image = Scratch;
+                view.color_attachment.mip_level = mip;
+                auto& attachment = Attachments[mip];
+                attachment = sg_make_view(view);
+                RequireGpuResource(sg_query_view_state(attachment),attachment.id,ViewPool,"sky filter attachment");
+            }
+            sg_sampler_desc sampler{};
+            sampler.min_filter = sampler.mag_filter = SG_FILTER_LINEAR;
+            sampler.mipmap_filter = SG_FILTER_LINEAR;
+            sampler.wrap_u = SG_WRAP_REPEAT;
+            sampler.wrap_v = SG_WRAP_CLAMP_TO_EDGE;
+            Sampler = sg_make_sampler(sampler);
+            RequireGpuResource(sg_query_sampler_state(Sampler),Sampler.id,SamplerPool,"live sky sampler");
+            sg_pipeline_desc pipeline{};
+            pipeline.shader = atmosphere.Shader;
+            pipeline.colors[0].pixel_format = format;
+            pipeline.depth.pixel_format = SG_PIXELFORMAT_NONE;
+            pipeline.sample_count = 1;
+            pipeline.label = "live-sky-reflection";
+            Pipeline = sg_make_pipeline(pipeline);
+            RequireGpuResource(sg_query_pipeline_state(Pipeline),Pipeline.id,PipelinePool,"live sky pipeline");
+            if (Levels>1) {
+                FilterShader = sg_make_shader(sky_filter_shader_desc(sg_query_backend()));
+                RequireGpuResource(sg_query_shader_state(FilterShader),FilterShader.id,ShaderPool,"sky filter shader");
+                pipeline.shader = FilterShader;
+                pipeline.label = "live-sky-filter";
+                Filter = sg_make_pipeline(pipeline);
+                RequireGpuResource(sg_query_pipeline_state(Filter),Filter.id,PipelinePool,"sky filter pipeline");
+            }
+        } catch (...) { Destroy(); throw; }
+    }
+    ~SkyReflection() { Destroy(); }
+    void Destroy() noexcept {
+        if (Pipeline.id) { sg_destroy_pipeline(Pipeline); }
+        if (Filter.id) { sg_destroy_pipeline(Filter); }
+        if (FilterShader.id) { sg_destroy_shader(FilterShader); }
+        if (Sampler.id) { sg_destroy_sampler(Sampler); }
+        if (Texture.id) { sg_destroy_view(Texture); }
+        for (auto attachment:Attachments) { if (attachment.id) { sg_destroy_view(attachment); } }
+        if (Scratch.id) { sg_destroy_image(Scratch); }
+        if (Image.id) { sg_destroy_image(Image); }
+    }
+    bool Refresh(atmosphere_params_t params) {
+        params.sky_pass.Y = Hdr ? 0.f : 1.f/16;
+        params.sky_pass.Z = sg_query_backend() == SG_BACKEND_GLES3 ? -1.f : 1.f;
+        params.sky_pass.W = 1;
+        if (Previous && std::memcmp(&*Previous,&params,sizeof(params)) == 0) { return false; }
+        sg_bindings bindings{};
+        bindings.views[VIEW_sky_radiance] = Texture;
+        bindings.samplers[SMP_sky_radiance_sampler] = Sampler;
+        for (int mip=0; mip<Levels; ++mip) {
+            sg_pass pass{};
+            pass.attachments.colors[0] = Attachments[mip];
+            pass.action.colors[0].load_action = SG_LOADACTION_DONTCARE;
+            sg_begin_pass(pass);
+            if (mip == 0) {
+                Atmosphere::Draw(Pipeline,params);
+            } else {
+                sky_filter_params_t filter{};
+                filter.filter_options = {static_cast<float>(mip-1),params.sky_pass.Z,Hdr ? 0.f : 1.f,0};
+                sg_apply_pipeline(Filter);
+                sg_apply_bindings(bindings);
+                sg_apply_uniforms(UB_sky_filter_params,SG_RANGE(filter));
+                sg_draw(0,3,1);
+            }
+            sg_end_pass();
+            sg_copy_image_to_image_desc copy{};
+            copy.src.image = Scratch;
+            copy.src.mip_level = mip;
+            copy.dst.image = Image;
+            copy.dst.mip_level = mip;
+            sg_copy_image_to_image(&copy);
+        }
+        Previous = params;
+        return true;
+    }
+    std::uint64_t Bytes() const noexcept { return SkyReflectionBytes(Width,Hdr); }
+    SkyReflectionSampling Sampling() const noexcept { return {Texture,Sampler,!Hdr,Levels}; }
+};
 struct RenderSurface::DebugPreview {
     sg_shader Shader{};sg_pipeline Pipeline{};
     explicit DebugPreview(const RenderSettings& settings) {
@@ -165,6 +348,112 @@ struct RenderSurface::DebugPreview {
         if (sg_query_shader_state(Shader) != SG_RESOURCESTATE_VALID || sg_query_pipeline_state(Pipeline) != SG_RESOURCESTATE_VALID) {if (Pipeline.id) {sg_destroy_pipeline(Pipeline);}if (Shader.id) {sg_destroy_shader(Shader);}throw std::runtime_error("Cannot create shadow preview.");}
     }
     ~DebugPreview() {if (Pipeline.id) {sg_destroy_pipeline(Pipeline);}if (Shader.id) {sg_destroy_shader(Shader);}}
+};
+struct RenderSurface::WaterRenderer {
+    int Width,Height,ReflectionWidth,ReflectionHeight;
+    Targets Reflection;
+    sg_image SourceDepth, Opaque{};
+    sg_view OpaqueView{};
+    sg_shader Shader{};
+    sg_pipeline Pipeline{};
+    sg_sampler Nearest{};
+    std::unique_ptr<SceneDepthResolve> Depth;
+    std::uint64_t Bytes;
+
+    WaterRenderer(int w,int h,const RenderSettings& s,sg_image depth)
+        : Width(w),Height(h),ReflectionWidth(WaterReflectionSize(w,h,s.Textures)[0]),
+          ReflectionHeight(WaterReflectionSize(w,h,s.Textures)[1]),
+          Reflection(ReflectionWidth,ReflectionHeight,s.MsaaSamples,s.PostProcessing,false),
+          SourceDepth(depth),Bytes(WaterTargetBytes(s,w,h,CanReduceSceneDepth(s.MsaaSamples))) {
+        try {
+            const auto defaults=sg_query_desc().environment.defaults;
+            const auto format=s.PostProcessing ? SG_PIXELFORMAT_RGBA16F : defaults.color_format;
+            sg_image_desc copy{};
+            copy.width=w;copy.height=h;copy.pixel_format=format;copy.usage.copy_dst=true;copy.label="water-opaque-color";
+            Opaque=sg_make_image(copy);
+            RequireGpuResource(sg_query_image_state(Opaque),Opaque.id,ImagePool,"water opaque color");
+            sg_view_desc view{};
+            view.texture.image=Opaque;
+            OpaqueView=sg_make_view(view);
+            RequireGpuResource(sg_query_view_state(OpaqueView),OpaqueView.id,ViewPool,"water opaque color view");
+            sg_sampler_desc nearest{};
+            nearest.min_filter=nearest.mag_filter=SG_FILTER_NEAREST;
+            nearest.wrap_u=nearest.wrap_v=SG_WRAP_CLAMP_TO_EDGE;
+            Nearest=sg_make_sampler(nearest);
+            RequireGpuResource(sg_query_sampler_state(Nearest),Nearest.id,SamplerPool,"water depth sampler");
+            if (CanReduceSceneDepth(s.MsaaSamples)) {Depth=std::make_unique<SceneDepthResolve>(w,h,depth);}
+            auto shader=*water_shader_desc(sg_query_backend());
+            shader.views[VIEW_opaque_depth].texture.sample_type=SG_IMAGESAMPLETYPE_UNFILTERABLE_FLOAT;
+            shader.samplers[SMP_water_nearest].sampler_type=SG_SAMPLERTYPE_NONFILTERING;
+            Shader=sg_make_shader(shader);
+            RequireGpuResource(sg_query_shader_state(Shader),Shader.id,ShaderPool,"water shader");
+            sg_pipeline_desc pipe{};
+            pipe.shader=Shader;pipe.colors[0].pixel_format=format;pipe.sample_count=s.MsaaSamples;
+            pipe.depth.write_enabled=true;pipe.depth.compare=SG_COMPAREFUNC_LESS_EQUAL;
+            pipe.label="lake-water";
+            Pipeline=sg_make_pipeline(pipe);
+            RequireGpuResource(sg_query_pipeline_state(Pipeline),Pipeline.id,PipelinePool,"water pipeline");
+        } catch (...) {Destroy();throw;}
+    }
+
+    ~WaterRenderer() {Destroy();}
+    void Destroy() noexcept {
+        if (Pipeline.id) {sg_destroy_pipeline(Pipeline);}
+        if (Shader.id) {sg_destroy_shader(Shader);}
+        if (Nearest.id) {sg_destroy_sampler(Nearest);}
+        if (OpaqueView.id) {sg_destroy_view(OpaqueView);}
+        if (Opaque.id) {sg_destroy_image(Opaque);}
+    }
+    bool Matches(int width,int height,const RenderSettings& settings,sg_image sourceDepth) const noexcept {
+        return Width==width && Height==height && SourceDepth.id==sourceDepth.id &&
+            WaterReflectionSize(width,height,settings.Textures)==std::array{ReflectionWidth,ReflectionHeight};
+    }
+    static Camera Mirror(Camera camera,float height) noexcept {
+        camera.Position.Y=2*height-camera.Position.Y;
+        camera.Target.Y=2*height-camera.Target.Y;
+        camera.Up.Y=-camera.Up.Y;
+        return camera;
+    }
+    void CaptureOpaque(sg_image source) const {
+        sg_copy_image_to_image_desc copy{};
+        copy.src.image=source;copy.dst.image=Opaque;
+        sg_copy_image_to_image(&copy);
+        if (Depth) {Depth->Draw();}
+    }
+    void Draw(const WaterSurface& water,const Camera& camera,const Camera& mirrored,float aspect,
+              const DirectionalLight& sun,sg_sampler linear,TextureQuality quality) const {
+        const auto m=Mat4::LookAt(camera.Position,camera.Target,camera.Up).Elements;
+        const auto sunLength=std::hypot(double(sun.Direction.X),double(sun.Direction.Y),double(sun.Direction.Z));
+        water_vertex_t vertex{};
+        vertex.view_projection=camera.ViewProjection(aspect);
+        vertex.center={water.Center.X,water.Center.Y,water.Center.Z,0};
+        vertex.half_size={water.HalfSizeMeters[0],water.HalfSizeMeters[1],0,0};
+        water_fragment_t fragment{};
+        fragment.view_projection_main=vertex.view_projection;
+        fragment.view_projection_reflection=mirrored.ViewProjection(aspect);
+        fragment.eye={camera.Position.X,camera.Position.Y,camera.Position.Z,0};
+        fragment.camera_direction={-m[2],-m[6],-m[10],camera.Projection==CameraProjection::Orthographic ? 1.f : 0.f};
+        fragment.depth_options={camera.NearPlane,camera.FarPlane,Depth ? 1.f : 0.f,
+            sg_query_backend()==SG_BACKEND_GLES3 ? -1.f : 1.f};
+        fragment.optical={water.ClarityMeters,water.RippleStrength,water.TimeSeconds*
+            (2*std::numbers::pi_v<float>/1024),quality==TextureQuality::Low ? 1.f : 0.f};
+        fragment.shallow={water.ShallowColor.X,water.ShallowColor.Y,water.ShallowColor.Z,0};
+        fragment.deep={water.DeepColor.X,water.DeepColor.Y,water.DeepColor.Z,0};
+        fragment.sun_dir={float(-sun.Direction.X/sunLength),float(-sun.Direction.Y/sunLength),
+            float(-sun.Direction.Z/sunLength),sun.Intensity};
+        fragment.sunlight={sun.Color.X,sun.Color.Y,sun.Color.Z,0};
+        sg_bindings bindings{};
+        bindings.views[VIEW_opaque_color]=OpaqueView;
+        bindings.views[VIEW_opaque_depth]=Depth ? Depth->Texture() : OpaqueView;
+        bindings.views[VIEW_reflection_color]=Reflection.Texture;
+        bindings.samplers[SMP_water_linear]=linear;
+        bindings.samplers[SMP_water_nearest]=Depth ? Depth->Sampler() : Nearest;
+        sg_apply_pipeline(Pipeline);
+        sg_apply_bindings(bindings);
+        sg_apply_uniforms(UB_water_vertex,SG_RANGE(vertex));
+        sg_apply_uniforms(UB_water_fragment,SG_RANGE(fragment));
+        sg_draw(0,6,1);
+    }
 };
 double RenderClockSeconds() noexcept {
     const auto now=std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -176,7 +465,10 @@ double RenderClockSeconds() noexcept {
     return now;
 #endif
 }
-RenderSurface::RenderSurface()=default;
+RenderSurface::RenderSurface() {
+    state_.Requested=MakeDefaultQualityProfile();
+    state_.RequestedSettings=ExpandQuality(state_.Requested).Value();
+}
 RenderSurface::~RenderSurface()=default;
 sg_view RenderSurface::SceneTexture() const noexcept {
     if (cinematicPost_ && cinematicPost_->Texture().id) {return cinematicPost_->Texture();}
@@ -215,20 +507,23 @@ Result<void> RenderSurface::ApplyQuality(const QualityProfile& profile,const Sce
         if (atlas.Width() > caps.MaxRenderSize || atlas.Height() > caps.MaxRenderSize) {return Fail({ErrorCode::InsufficientResource,"Local shadow atlas exceeds the device extent.","Reduce Scene.LocalShadowResolution or shadowed light count.",{}});}
         const bool dof = debug_.View == DebugView::Lit && UsesDepthOfField(scene.MainCamera, settings.MsaaSamples);
         const bool cinematic = dof || (debug_.View == DebugView::Lit && UsesCinematicPost(scene.MainCamera));
+        const bool post=settings.PostProcessing || settings.Fxaa;
         const auto extra = cinematic ?
-            CinematicTargetBytes(next.RenderWidth, next.RenderHeight, settings.PostProcessing, dof) : 0;
-        if (width > 0 && height > 0 && RenderTargetBytes(settings,next.RenderWidth,next.RenderHeight)+atlas.Bytes()+extra > caps.RenderTargetBudgetBytes) {
+            CinematicTargetBytes(next.RenderWidth, next.RenderHeight, post, dof) : 0;
+        const auto waterBytes=scene.GetWaterSurface() && settings.Lighting!=LightingMode::Unlit ?
+            WaterTargetBytes(settings,next.RenderWidth,next.RenderHeight,CanReduceSceneDepth(settings.MsaaSamples)) : 0;
+        if (width > 0 && height > 0 && RenderTargetBytes(settings,next.RenderWidth,next.RenderHeight)+atlas.Bytes()+extra+waterBytes > caps.RenderTargetBudgetBytes) {
             return Fail({ErrorCode::InsufficientResource,"Render targets exceed the attachment budget.","Reduce the resolution, MSAA, shadow atlas size or cinematic effects.",{}});
         }
         const bool rebuild=!renderer_ || !state_.Effective || settings.MsaaSamples != state_.Effective->MsaaSamples || settings.MaxTextureSize != state_.Effective->MaxTextureSize || settings.Anisotropy != state_.Effective->Anisotropy || settings.PostProcessing != state_.Effective->PostProcessing || settings.Lod != state_.Effective->Lod || settings.Compression != state_.Effective->Compression || settings.Pbr != state_.Effective->Pbr || (settings.Shadow != ShadowMode::Off) != (state_.Effective->Shadow != ShadowMode::Off) || (settings.Lighting == LightingMode::Advanced) != (state_.Effective->Lighting == LightingMode::Advanced);
         const bool maskChanged=state_.Effective&&(settings.MaxTextureSize!=state_.Effective->MaxTextureSize||settings.Anisotropy!=state_.Effective->Anisotropy||settings.Compression!=state_.Effective->Compression);
         std::unique_ptr<Targets> targets;
         std::unique_ptr<CinematicPost> cinematicPost;
-        const bool resize=!targets_ || next.RenderWidth != state_.RenderWidth || next.RenderHeight != state_.RenderHeight || !state_.Effective || settings.MsaaSamples != state_.Effective->MsaaSamples || settings.PostProcessing != state_.Effective->PostProcessing;
+        const bool resize=!targets_ || next.RenderWidth != state_.RenderWidth || next.RenderHeight != state_.RenderHeight || !state_.Effective || settings.MsaaSamples != state_.Effective->MsaaSamples || settings.PostProcessing != state_.Effective->PostProcessing || post != bool(targets_->PostColor.id);
         if (resize && width > 0 && height > 0) {
-            targets=std::make_unique<Targets>(next.RenderWidth,next.RenderHeight,settings.MsaaSamples,settings.PostProcessing);
+            targets=std::make_unique<Targets>(next.RenderWidth,next.RenderHeight,settings.MsaaSamples,settings.PostProcessing,post);
             if (cinematic) {
-                cinematicPost = std::make_unique<CinematicPost>(next.RenderWidth,next.RenderHeight,settings.PostProcessing,
+                cinematicPost = std::make_unique<CinematicPost>(next.RenderWidth,next.RenderHeight,settings.PostProcessing,post,
                                                                 dof ? targets->Depth : sg_image{});
             }
         }
@@ -241,16 +536,23 @@ Result<void> RenderSurface::ApplyQuality(const QualityProfile& profile,const Sce
             renderer->Prepare(scene);
         }
         const auto& environment = scene.GetEnvironmentPanorama();
+        const bool useSky = scene.GetAtmosphereSky().has_value();
+        const bool usePanorama = !useSky && environment.Image;
+        std::unique_ptr<Atmosphere> atmosphere;
+        if (useSky && (!atmosphere_ || !atmosphere_->Matches(settings))) {
+            atmosphere = std::make_unique<Atmosphere>(settings);
+        }
         std::unique_ptr<Panorama> panorama;
-        if (environment.Image && (!panorama_ || !panorama_->Matches(environment, settings))) {
+        if (usePanorama && (!panorama_ || !panorama_->Matches(environment, settings))) {
             panorama = std::make_unique<Panorama>(environment, settings);
         }
         std::unique_ptr<Presenter> presenter;if (!presenter_) {presenter=std::make_unique<Presenter>();}
         std::unique_ptr<GraphicsTelemetry> telemetry;if (!telemetry_) {telemetry=std::make_unique<GraphicsTelemetry>();}
         const bool changed=state_.Effective && (state_.Requested != next.Requested || *state_.Effective != settings || next.RenderWidth != state_.RenderWidth || next.RenderHeight != state_.RenderHeight);
         if (changed && frameMonitor_.Snapshot(RenderClockSeconds()).SampleCount) {previousFrames_=frameMonitor_.Snapshot(RenderClockSeconds());previousFrames_->DebugRendering=debug_ != DebugOptions{} || !debugDraw_.Lines().empty();if (telemetry_) {previousFrames_->GpuFrameMs=telemetry_->GpuTime();}previousName_=state_.Requested.Name;}
-        if (resize) {cinematicPost_.swap(cinematicPost);targets_.swap(targets);}if (rebuild) {renderer_.swap(renderer);}if (presenter) {presenter_.swap(presenter);}
-        if (panorama || !environment.Image) { panorama_.swap(panorama); }
+        if (resize) {water_.reset();cinematicPost_.swap(cinematicPost);targets_.swap(targets);}if (rebuild) {renderer_.swap(renderer);}if (presenter) {presenter_.swap(presenter);}
+        if (atmosphere || !useSky) { skyReflection_.reset(); atmosphere_.swap(atmosphere); }
+        if (panorama || !usePanorama) { panorama_.swap(panorama); }
         if (rebuild || resize) {debugRenderer_.reset();debugPreview_.reset();}
         if (replaceShadow) {shadow_.swap(shadow);}
         if(maskChanged){if(shadow_){shadow_->Valid=false;}if(localShadow_){localShadow_->Invalidate();}}
@@ -267,7 +569,7 @@ Result<void> RenderSurface::ApplyQuality(const QualityProfile& profile,const Sce
     }
 }
 Result<void> RenderSurface::Resize(const Scene& scene,int width,int height) {
-    if (width <= 0 || height <= 0) {uiRenderer_.reset();cinematicPost_.reset();targets_.reset();shadow_.reset();localShadow_.reset();state_.RenderWidth=state_.RenderHeight=0;state_.Applied=false;outputWidth_=width;outputHeight_=height;scheduler_.Invalidate();return Result<void>::Success();}
+    if (width <= 0 || height <= 0) {uiRenderer_.reset();cinematicPost_.reset();water_.reset();targets_.reset();shadow_.reset();localShadow_.reset();skyReflection_.reset();state_.RenderWidth=state_.RenderHeight=0;state_.Applied=false;outputWidth_=width;outputHeight_=height;scheduler_.Invalidate();return Result<void>::Success();}
     if (targets_ && width == outputWidth_ && height == outputHeight_) {return Result<void>::Success();}
     if (width == failedWidth_ && height == failedHeight_ && state_.LastError) {return Result<void>::Failure(*state_.LastError);}
     auto result=ApplyQuality(state_.Requested,scene,width,height);if (!result) {failedWidth_=width;failedHeight_=height;outputWidth_=width;outputHeight_=height;scheduler_.Invalidate();}return result;
@@ -301,14 +603,27 @@ bool RenderSurface::Render(const Scene& scene,double now,bool force,const std::a
     const bool dof = lit && UsesDepthOfField(camera, state_.Effective->MsaaSamples);
     const bool cinematic = dof || (lit && UsesCinematicPost(camera));
     const bool hdr = state_.Effective->PostProcessing;
-    const auto extra = cinematic ? CinematicTargetBytes(Width(), Height(), hdr, dof) : 0;
+    const bool post=targets_->PostAttachment.id!=0;
+    const bool fxaa=lit && state_.Effective->Fxaa;
+    const auto extra = cinematic ? CinematicTargetBytes(Width(), Height(), post, dof) : 0;
+    const auto aspect=static_cast<float>(std::max(1,outputWidth_))/std::max(1,outputHeight_);
+    const auto& water=scene.GetWaterSurface();
+    const auto& settings=*state_.Effective;
+    bool drawWater=false;
+    if (lit && water && settings.Lighting!=LightingMode::Unlit && camera.Position.Y>water->Center.Y) {
+        const auto& p=water->Center;
+        const auto& half=water->HalfSizeMeters;
+        const Bounds bounds{{p.X-half[0],p.Y-.01f,p.Z-half[1]},{p.X+half[0],p.Y+.01f,p.Z+half[1]}};
+        drawWater=IntersectsFrustum(bounds,Mat4::Identity(),camera.ViewProjection(aspect));
+    }
+    const auto waterBytes=drawWater ? WaterTargetBytes(settings,Width(),Height(),CanReduceSceneDepth(settings.MsaaSamples)) : 0;
     if ((cinematic || layout.Faces) &&
-        RenderTargetBytes(*state_.Effective,Width(),Height()) + layout.Bytes() + extra > state_.Capabilities.RenderTargetBudgetBytes) {
+        RenderTargetBytes(settings,Width(),Height()) + layout.Bytes() + extra + waterBytes > state_.Capabilities.RenderTargetBudgetBytes) {
         throw std::length_error("Local shadows or cinematic effects exceed the attachment budget; reduce render or shadow resolution.");
     }
     if (!cinematic) { cinematicPost_.reset(); }
     else if (!cinematicPost_ || cinematicPost_->HasDepthOfField() != dof) {
-        cinematicPost_ = std::make_unique<CinematicPost>(Width(), Height(), hdr, dof ? targets_->Depth : sg_image{});
+        cinematicPost_ = std::make_unique<CinematicPost>(Width(), Height(), hdr, post, dof ? targets_->Depth : sg_image{});
     }
     const bool overlay=debug_.View != DebugView::ShadowMap && (debug_.ShowSkeleton || debug_.ShowBounds || debug_.ShowReferencePose || debug_.View == DebugView::Skeleton || debug_.View == DebugView::BoundingBox || !debugDraw_.Lines().empty());
     if (overlay && !debugRenderer_) {debugRenderer_=std::make_unique<DebugRenderer>(*state_.Effective);}
@@ -319,10 +634,32 @@ bool RenderSurface::Render(const Scene& scene,double now,bool force,const std::a
     renderer_->SetDebugOptions(debug_);renderer_->SetViewport(static_cast<float>(std::max(1,outputWidth_))/std::max(1,outputHeight_),state_.RenderHeight);
     {ProfileScope profilePrepare(FramePhase::Prepare);renderer_->Prepare(scene,std::move(items),camera);}
     const auto& environment = scene.GetEnvironmentPanorama();
-    if (environment.Image && (!panorama_ || !panorama_->Matches(environment, *state_.Effective))) {
+    const auto& sky = scene.GetAtmosphereSky();
+    if (sky && (!atmosphere_ || !atmosphere_->Matches(*state_.Effective))) {
+        skyReflection_.reset();
+        atmosphere_ = std::make_unique<Atmosphere>(*state_.Effective);
+    } else if (!sky) { skyReflection_.reset(); atmosphere_.reset(); }
+    if (!sky && environment.Image && (!panorama_ || !panorama_->Matches(environment, *state_.Effective))) {
         panorama_ = std::make_unique<Panorama>(environment, *state_.Effective);
-    } else if (!environment.Image) { panorama_.reset(); }
-    const bool drawPanorama = panorama_ && (debug_.View == DebugView::Lit || debug_.View == DebugView::Unlit);
+    } else if (sky || !environment.Image) { panorama_.reset(); }
+    const bool showBackground = debug_.View == DebugView::Lit || debug_.View == DebugView::Unlit;
+    const bool drawAtmosphere = atmosphere_ && showBackground;
+    const bool drawPanorama = panorama_ && showBackground;
+    bool skyReflectionUpdated = false;
+    if (lit && sky && renderer_->NeedsSkyReflection()) {
+        const int width = SkyReflectionWidth(settings);
+        const bool probeHdr = SkyReflectionHdr(settings,state_.Capabilities);
+        const auto bytes = SkyReflectionBytes(width,probeHdr);
+        if (RenderTargetBytes(settings,Width(),Height()) + layout.Bytes() + extra + bytes + waterBytes > state_.Capabilities.RenderTargetBudgetBytes) {
+            throw std::length_error("The live sky reflection exceeds the attachment budget; reduce quality or sky reflections.");
+        }
+        if (!skyReflection_ || skyReflection_->Width != width || skyReflection_->Hdr != probeHdr) {
+            skyReflection_ = std::make_unique<SkyReflection>(*atmosphere_,width,probeHdr);
+        }
+        skyReflectionUpdated = skyReflection_->Refresh(atmosphere_->Parameters(*sky,scene.Sun.Direction,camera,1,width/2,settings,true));
+    } else {
+        skyReflection_.reset();
+    }
     auto assets=renderer_->GetStats().ResidentAssetSignature;
     if (panorama_) { HashResourceIdentity(assets, panorama_->Source.get()); }
     if (monitoredAssets_ && *monitoredAssets_ != assets) {frameMonitor_.Reset();telemetry_->ResetGpu();}
@@ -353,25 +690,90 @@ bool RenderSurface::Render(const Scene& scene,double now,bool force,const std::a
         const auto before=renderer_->GetStats();shadow.Local=&localShadow_->Update(scene,*renderer_,geometry);const auto after=renderer_->GetStats();renderer_->SetLocalShadowStatistics(after.LastShadowDrawCalls-before.LastShadowDrawCalls,after.LastShadowTriangles-before.LastShadowTriangles);
     }else {localShadow_.reset();}
 
+    const auto skySample=skyReflection_ ? skyReflection_->Sampling() : SkyReflectionSampling{};
+    const auto drawBackground=[&](const Camera& view,int height) {
+        if (drawAtmosphere) {
+            Atmosphere::Draw(atmosphere_->Pipeline,atmosphere_->Parameters(*sky,scene.Sun.Direction,view,aspect,height,settings,false));
+        } else if (drawPanorama) {
+            panorama_->Draw(environment,view,aspect);
+        }
+    };
+    std::optional<Camera> mirrored;
+    lastWaterReflectionDraws_=lastWaterReflectionTriangles_=0;
+    if (drawWater) {
+        if (RenderTargetBytes(settings,Width(),Height())+layout.Bytes()+extra+waterBytes+
+            (skyReflection_ ? skyReflection_->Bytes() : 0)>state_.Capabilities.RenderTargetBudgetBytes) {
+            throw std::length_error("Water exceeds the attachment budget; reduce render resolution or quality.");
+        }
+        if (!water_ || !water_->Matches(Width(),Height(),settings,targets_->Depth)) {
+            water_=std::make_unique<WaterRenderer>(Width(),Height(),settings,targets_->Depth);
+        }
+        mirrored=WaterRenderer::Mirror(camera,water->Center.Y);
+        const auto& reflection=water_->Reflection;
+        sg_pass pass{};
+        pass.attachments.colors[0]=reflection.Attachment;
+        pass.attachments.resolves[0]=reflection.Resolve;
+        pass.attachments.depth_stencil=reflection.DepthAttachment;
+        pass.action.colors[0].clear_value={clear[0],clear[1],clear[2],clear[3]};
+        pass.action.depth.clear_value=1;
+        if (reflection.Resolve.id) {pass.action.colors[0].store_action=SG_STOREACTION_DONTCARE;}
+        sg_begin_pass(pass);
+        try {
+            drawBackground(*mirrored,water_->ReflectionHeight);
+            // Keep a narrow shore margin in the capture so filtering across its
+            // clipped edge doesn't pull bright sky into the waterline.
+            renderer_->Draw(scene,*mirrored,aspect,shadow,skySample,SceneColorPhase::Reflection,water->Center.Y-.09f);
+        } catch (...) {sg_end_pass();throw;}
+        sg_end_pass();
+        const auto reflected=renderer_->GetStats();
+        lastWaterReflectionDraws_=reflected.LastDrawCalls+(drawAtmosphere || drawPanorama ? 1 : 0);
+        lastWaterReflectionTriangles_=reflected.LastTriangles+(drawAtmosphere || drawPanorama ? 1 : 0);
+    } else {water_.reset();}
+
     sg_pass pass{};pass.attachments.colors[0]=targets_->Attachment;pass.attachments.resolves[0]=targets_->Resolve;pass.attachments.depth_stencil=targets_->DepthAttachment;
     pass.action.colors[0].load_action=SG_LOADACTION_CLEAR;pass.action.colors[0].clear_value={clear[0],clear[1],clear[2],clear[3]};pass.action.depth.load_action=SG_LOADACTION_CLEAR;pass.action.depth.clear_value=1;
     // Post, UI and presentation only read the resolved single-sample image.
-    if (targets_->Resolve.id) { pass.action.colors[0].store_action=SG_STOREACTION_DONTCARE; }
-    if (dof) { pass.action.depth.store_action=SG_STOREACTION_STORE; }
-    const auto aspect=static_cast<float>(std::max(1,outputWidth_))/static_cast<float>(std::max(1,outputHeight_));
+    if (drawWater) {pass.action.colors[0].store_action=SG_STOREACTION_STORE;}
+    else if (targets_->Resolve.id) {pass.action.colors[0].store_action=SG_STOREACTION_DONTCARE;}
+    if (dof || drawWater) { pass.action.depth.store_action=SG_STOREACTION_STORE; }
     sg_begin_pass(pass);try {
         if (debug_.View == DebugView::ShadowMap) {sg_bindings b{};b.views[VIEW_debug_texture]=shadow_->Texture;b.samplers[SMP_debug_sampler]=shadow_->Sampler;sg_apply_pipeline(debugPreview_->Pipeline);sg_apply_bindings(b);sg_draw(0,3,1);}
         else {
-            if (drawPanorama) {
-                (void)camera.ProjectionMatrix(aspect);
-                panorama_->Draw(environment, camera, aspect);
-            }
-            renderer_->Draw(scene,camera,aspect,shadow);
-            if (debugRenderer_) {debugRenderer_->Draw(camera.ViewProjection(aspect),debug_.DepthTest);}
+            drawBackground(camera,state_.RenderHeight);
+            renderer_->Draw(scene,camera,aspect,shadow,skySample,drawWater ? SceneColorPhase::Opaque : SceneColorPhase::All);
+            if (!drawWater && debugRenderer_) {debugRenderer_->Draw(camera.ViewProjection(aspect),debug_.DepthTest);}
         }
     }catch (...) {sg_end_pass();throw;}sg_end_pass();
-    if (cinematicPost_) {cinematicPost_->Draw(camera,aspect,targets_->Texture,presenter_->Sampler,targets_->PostAttachment);}
-    else if (targets_->PostAttachment.id) {sg_pass p{};p.attachments.colors[0]=targets_->PostAttachment;p.action.colors[0].load_action=SG_LOADACTION_DONTCARE;sg_begin_pass(p);sg_bindings bindings{};bindings.views[VIEW_rendered_texture]=targets_->Texture;bindings.samplers[SMP_rendered_sampler]=presenter_->Sampler;post_params_t post{};post.post_options={1.0f/state_.RenderWidth,1.0f/state_.RenderHeight,debug_.View == DebugView::Lit ? 0.0f:1.0f,0};sg_apply_pipeline(presenter_->PostPipeline);sg_apply_bindings(bindings);sg_apply_uniforms(UB_post_params,SG_RANGE(post));sg_draw(0,3,1);sg_end_pass();}
+    if (drawWater) {
+        water_->CaptureOpaque(targets_->Color);
+        pass.action.colors[0].load_action=SG_LOADACTION_LOAD;
+        if (targets_->Resolve.id) {pass.action.colors[0].store_action=SG_STOREACTION_DONTCARE;}
+        pass.action.depth.load_action=SG_LOADACTION_LOAD;
+        sg_begin_pass(pass);
+        try {
+            water_->Draw(*water,camera,*mirrored,aspect,scene.Sun,presenter_->Sampler,settings.Textures);
+            renderer_->Draw(scene,camera,aspect,shadow,skySample,SceneColorPhase::Transparent);
+            if (debugRenderer_) {debugRenderer_->Draw(camera.ViewProjection(aspect),debug_.DepthTest);}
+        } catch (...) {sg_end_pass();throw;}
+        sg_end_pass();
+    }
+    if (cinematicPost_) {cinematicPost_->Draw(camera,aspect,targets_->Texture,presenter_->Sampler,targets_->PostAttachment,fxaa);}
+    else if (post) {
+        sg_pass output{};
+        output.attachments.colors[0]=targets_->PostAttachment;
+        output.action.colors[0].load_action=SG_LOADACTION_DONTCARE;
+        sg_bindings bindings{};
+        bindings.views[VIEW_rendered_texture]=targets_->Texture;
+        bindings.samplers[SMP_rendered_sampler]=presenter_->Sampler;
+        post_params_t params{};
+        params.post_options={1.f/Width(),1.f/Height(),lit && hdr ? 1.f:0.f,fxaa ? 1.f:0.f};
+        sg_begin_pass(output);
+        sg_apply_pipeline(presenter_->PostPipeline);
+        sg_apply_bindings(bindings);
+        sg_apply_uniforms(UB_post_params,SG_RANGE(params));
+        sg_draw(0,3,1);
+        sg_end_pass();
+    }
     UiFrameDebugInfo uiDiagnostics;
     if (ui_ && !ui_->Empty()) {
         if (!uiRenderer_) {uiRenderer_=std::make_unique<UiRenderer>();}
@@ -379,13 +781,21 @@ bool RenderSurface::Render(const Scene& scene,double now,bool force,const std::a
             outputWidth_,outputHeight_,uiScale_);
     } else { uiRenderer_.reset(); }
     const auto cpuEnd=RenderClockSeconds();const auto stats=renderer_->GetStats();
-    const auto extraDraws = (drawPanorama ? 1u : 0u) + (hdr || cinematic ? 1u : 0u) + (dof ? 1u : 0u) + (uiRenderer_ ? 1u : 0u);
-    frameMonitor_.Record(cpuEnd,(cpuEnd-cpuStart)*1000,(debug_.View == DebugView::ShadowMap ? 1:stats.LastDrawCalls+debugCalls_)+stats.LastShadowDrawCalls+extraDraws,(debug_.View == DebugView::ShadowMap ? 1:stats.LastTriangles)+stats.LastShadowTriangles+extraDraws);
+    const auto extraDraws = (drawAtmosphere || drawPanorama ? 1u : 0u) +
+        (skyReflectionUpdated ? static_cast<unsigned>(skyReflection_->Levels) : 0u) +
+        (post || cinematic ? 1u : 0u) + (dof ? 1u : 0u) + (uiRenderer_ ? 1u : 0u) + (drawWater && water_->Depth ? 1u : 0u);
+    frameMonitor_.Record(cpuEnd,(cpuEnd-cpuStart)*1000,(debug_.View == DebugView::ShadowMap ? 1:stats.LastDrawCalls+debugCalls_)+
+        stats.LastShadowDrawCalls+extraDraws+lastWaterReflectionDraws_+(drawWater ? 1 : 0),
+        (debug_.View == DebugView::ShadowMap ? 1:stats.LastTriangles)+stats.LastShadowTriangles+
+        extraDraws+lastWaterReflectionTriangles_+(drawWater ? 2 : 0));
     const auto particleDiagnostics = renderer_->ParticleDiagnostics();
     lastParticleDiagnostics_.assign(particleDiagnostics.begin(), particleDiagnostics.end());
     lastInstancingDiagnostics_ = renderer_->InstancingDiagnostics();
     lastUiDiagnostics_ = uiDiagnostics;
     lastPanoramaDrawn_ = drawPanorama;
+    lastAtmosphereDrawn_ = drawAtmosphere;
+    lastSkyboxDrawn_ = drawAtmosphere && UsesSkyboxClouds(sky->Clouds,*state_.Effective);
+    lastSkyReflectionUpdated_ = skyReflectionUpdated;
     scheduler_.Submitted(now,signature);dirty_=false;++frames_;return true;
 }
 void RenderSurface::Present(bool hasDepth) const {
@@ -405,13 +815,15 @@ TelemetrySnapshot RenderSurface::Telemetry(double now) {
         HashResourceIdentity(result.ResidentAssetSignature, panorama_->Source.get());
     }
     if (targets_ && state_.Effective) {result.Resident.RenderTargetBytes=RenderTargetBytes(*state_.Effective,state_.RenderWidth,state_.RenderHeight);}
-    if (cinematicPost_) {result.Resident.RenderTargetBytes+=CinematicTargetBytes(Width(),Height(),state_.Effective->PostProcessing,cinematicPost_->HasDepthOfField());}
+    if (skyReflection_) {result.Resident.RenderTargetBytes+=skyReflection_->Bytes();}
+    if (water_) {result.Resident.RenderTargetBytes+=water_->Bytes;}
+    if (cinematicPost_) {result.Resident.RenderTargetBytes+=CinematicTargetBytes(Width(),Height(),targets_->PostColor.id!=0,cinematicPost_->HasDepthOfField());}
     if (uiRenderer_) {result.Resident.RenderTargetBytes+=uiRenderer_->PixelBytes();result.Resident.TextureBytes+=uiRenderer_->PixelBytes();result.Resident.BufferBytes+=uiRenderer_->UploadBytes();}
     if(localShadow_) {result.Resident.RenderTargetBytes+=localShadow_->Bytes();}
     result.Resident.TotalBytes=result.Resident.TextureBytes+result.Resident.BufferBytes+result.Resident.RenderTargetBytes;
     result.PreviousQualityFrames=previousFrames_;result.PreviousQualityName=previousName_;return result;
 }
-void RenderSurface::Clear() noexcept {uiRenderer_.reset();ui_=nullptr;uiRevision_=0;lastUiDiagnostics_={};lastParticleDiagnostics_.clear();lastInstancingDiagnostics_.clear();lastPanoramaDrawn_=false;panorama_.reset();debugRenderer_.reset();debugPreview_.reset();debugDraw_.Clear();debug_={};debugLines_=debugCalls_=0;cinematicPost_.reset();targets_.reset();shadow_.reset();localShadow_.reset();renderer_.reset();meshResources_.reset();presenter_.reset();telemetry_.reset();frameMonitor_.Reset();monitoredAssets_.reset();previousFrames_.reset();previousName_.clear();state_.Effective.reset();state_.Applied=false;state_.RenderWidth=state_.RenderHeight=0;scheduler_.Invalidate();}
+void RenderSurface::Clear() noexcept {uiRenderer_.reset();ui_=nullptr;uiRevision_=0;lastUiDiagnostics_={};lastParticleDiagnostics_.clear();lastInstancingDiagnostics_.clear();lastPanoramaDrawn_=false;lastAtmosphereDrawn_=lastSkyboxDrawn_=lastSkyReflectionUpdated_=false;panorama_.reset();skyReflection_.reset();atmosphere_.reset();debugRenderer_.reset();debugPreview_.reset();debugDraw_.Clear();debug_={};debugLines_=debugCalls_=0;cinematicPost_.reset();water_.reset();lastWaterReflectionDraws_=lastWaterReflectionTriangles_=0;targets_.reset();shadow_.reset();localShadow_.reset();renderer_.reset();meshResources_.reset();presenter_.reset();telemetry_.reset();frameMonitor_.Reset();monitoredAssets_.reset();previousFrames_.reset();previousName_.clear();state_.Effective.reset();state_.Applied=false;state_.RenderWidth=state_.RenderHeight=0;scheduler_.Invalidate();}
 
 Result<void> RenderSurface::SetDebugOptions(const DebugOptions& options) {
     if (!sg_isvalid() || sg_query_pass_state() != SG_PASSSTATE_NONE) {return Result<void>::Failure({ErrorCode::InvalidState,"Change debug options outside passes on the graphics thread.","Use OnFrame or between renders.",{}});}
@@ -432,11 +844,32 @@ RenderDebugInfo RenderSurface::Inspect() const {
     r.Ui = lastUiDiagnostics_;
     r.Instancing = lastInstancingDiagnostics_;
     r.GpuPools = QueryGpuPools();
+    if (atmosphere_) {
+        if (lastAtmosphereDrawn_) { r.Passes.push_back({"Environment", "atmosphere",
+            lastSkyboxDrawn_ ? "Spherical atmosphere and skybox clouds" : "Spherical atmosphere and volumetric clouds", 1, 1}); }
+        InspectShader(r.Resources, atmosphere_->Shader, "atmosphere");
+        InspectPipeline(r.Resources, atmosphere_->Pipeline, "Spherical atmosphere");
+    }
+    if (skyReflection_) {
+        const auto draws = lastSkyReflectionUpdated_ ? static_cast<unsigned>(skyReflection_->Levels) : 0u;
+        r.Passes.push_back({"Sky reflection", "atmosphere / sky_filter", "Live equirectangular sky radiance",draws,draws});
+        InspectImage(r.Resources,skyReflection_->Image,"Live sky radiance");
+        InspectImage(r.Resources,skyReflection_->Scratch,"Sky reflection filter targets",true);
+        InspectPipeline(r.Resources,skyReflection_->Pipeline,"Live sky reflection");
+    }
     if (panorama_) {
         if (lastPanoramaDrawn_) { r.Passes.push_back({"Environment", "panorama", "Equirectangular panorama", 1, 1}); }
         InspectImage(r.Resources, panorama_->Image, "Environment panorama");
         InspectShader(r.Resources, panorama_->Shader, "panorama");
         InspectPipeline(r.Resources, panorama_->Pipeline, "Environment panorama");
+    }
+    if (water_) {
+        r.Passes.push_back({"Water reflection","mesh","Mirrored scene above the water plane",
+            lastWaterReflectionDraws_,lastWaterReflectionTriangles_});
+        r.Passes.push_back({"Water surface","water","Planar reflection, refraction and absorption",1,2});
+        InspectImage(r.Resources,water_->Reflection.Color,"Water reflection color",true);
+        InspectImage(r.Resources,water_->Opaque,"Water opaque color copy",true);
+        if (water_->Depth) {InspectImage(r.Resources,water_->Depth->Image(),"Water opaque depth",true);}
     }
     if (shadow_) {r.Passes.push_back({"Sun shadow","shadow_mesh / shadow_skin","R32F + depth, masked triangles",stats.LastShadowDrawCalls-stats.LastLocalShadowDrawCalls,stats.LastShadowTriangles-stats.LastLocalShadowTriangles});InspectImage(r.Resources,shadow_->Color,"Shadow depth color",true);InspectImage(r.Resources,shadow_->Depth,"Shadow depth attachment",true);}
     if (targets_) {r.Passes.push_back({"Scene",debug_.View == DebugView::ShadowMap ? "debug_preview":"mesh / skin",DebugViewName(debug_.View),debug_.View == DebugView::ShadowMap ? 1:stats.LastDrawCalls,debug_.View == DebugView::ShadowMap ? 1:stats.LastTriangles});InspectImage(r.Resources,targets_->Color,"Resolved scene color",true);InspectImage(r.Resources,targets_->Msaa,"MSAA scene color",true);InspectImage(r.Resources,targets_->Depth,"Scene depth attachment",true);InspectImage(r.Resources,targets_->PostColor,"Final post output",true);}
@@ -448,7 +881,11 @@ RenderDebugInfo RenderSurface::Inspect() const {
         }
         r.Passes.push_back({"Cinematic post",cinematicPost_->HasDepthOfField() ? "cinematic_dof" : "cinematic","Camera effects",1,1});
         InspectImage(r.Resources,cinematicPost_->Image(),"Cinematic post output",true);
-    } else if (targets_ && targets_->PostColor.id) {r.Passes.push_back({"Post", "post",debug_.View == DebugView::Lit ? "FXAA + Reinhard":"Diagnostic color copy",1,1});}
+    } else if (targets_ && targets_->PostColor.id) {
+        const auto& quality=*state_.Effective;
+        const char* effect=quality.PostProcessing ? (quality.Fxaa ? "FXAA + Reinhard" : "Reinhard") : "FXAA";
+        r.Passes.push_back({"Post","post",debug_.View == DebugView::Lit ? effect : "Diagnostic color copy",1,1});
+    }
     if (uiRenderer_) {r.Passes.push_back({"UI overlay","ui","Full-resolution text and controls",1,1});InspectImage(r.Resources,uiRenderer_->Image(),"UI composite output",true);InspectImage(r.Resources,uiRenderer_->OverlayImage(),"UI bitmap",false);InspectBuffer(r.Resources,uiRenderer_->UploadBuffer(),"UI upload staging");}
     if (localShadow_) {r.Passes.push_back({"Local shadows","shadow_mesh / shadow_skin","Cached radial atlas with per-face culling",stats.LastLocalShadowDrawCalls,stats.LastLocalShadowTriangles});localShadow_->Inspect(r.Resources);}
     if (renderer_) {renderer_->Inspect(r.Resources);}if (debugRenderer_) {debugRenderer_->Inspect(r.Resources);}if (debugPreview_) {InspectShader(r.Resources,debugPreview_->Shader,"Shadow preview");InspectPipeline(r.Resources,debugPreview_->Pipeline,"Shadow preview");}

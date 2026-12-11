@@ -166,6 +166,9 @@ private:
     double terrainSampleHeight_ = 0;
     TerrainLayout terrainLayout_;
     MountainPreset mountain_;
+    TerrainSplatRules terrainSplatRules_;
+    int terrainSurfacePreset_ = 0, terrainPaintLayer_ = 0;
+    float terrainPaintOpacity_ = .55f;
     double terrainInterval_ = 2, brushRadius_ = 4, brushStrength_ = 1;
     ObjectId terrainMeasured_ = NoObject, terrainStrokeObject_ = NoObject;
     std::vector<std::array<double,2>> terrainPoints_;
@@ -183,7 +186,7 @@ private:
     lv::ObjectId garmentDraftObject_ = lv::NoObject;
     std::weak_ptr<const lv::ModelAsset> garmentDraftSource_;
     lv::GarmentSpec garmentDraft_;
-    lv::GarmentSpec customGarmentDraft_;
+    lv::GarmentSpec customGarmentDraft_{lv::GarmentStyle::Custom};
     std::filesystem::path garmentSourceDirectory_;
     lv::AssetRegistry garmentSources_;
     bool showGarmentAlignment_ = false;
@@ -198,6 +201,9 @@ private:
     void BuildGarmentAlignment(const GarmentSpec& spec);
     void DrawGarmentOverlay(float x, float y, ViewportSize size);
     void ImportTerrain(bool png);
+    enum class TerrainTextureKind { Weights, Color, Normal };
+    void ImportTerrainTexture(ObjectId id,const TerrainGrid& grid,TerrainTextureKind kind);
+    void TerrainSurfaceControls(ObjectId id,const TerrainGrid& grid);
     void FinishTerrainStroke(bool cancel);
     bool TerrainInput(float x,float y,ViewportSize size,bool hovered,bool cancel);
     void UpdateTerrainContours();
@@ -211,7 +217,7 @@ private:
     bool backgroundImport_=true,hotReload_=false;
     AssetHotReload watcher_;
     struct PendingReload {AssetLoadId Job;ModelHandle Before;bool Again=false;};std::vector<PendingReload> reloads_;
-    QualityProfile qualityDraft_;
+    QualityProfile qualityDraft_=MakeDefaultQualityProfile();
     std::optional<QualityProfile> pendingQuality_;
     QualityProfile analyzedProfile_;
     std::optional<QualityEstimate> selectedEstimate_;

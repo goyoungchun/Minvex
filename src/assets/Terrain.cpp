@@ -1,5 +1,7 @@
 #include <minvex/Terrain.h>
 
+#include "TerrainSurface.h"
+
 #include <algorithm>
 #include <cmath>
 #include <numeric>
@@ -171,7 +173,7 @@ MeshData TerrainGrid::MakeMesh() const {
             const float shade = *minHeight < *maxHeight ? static_cast<float>((height-*minHeight)/(*maxHeight-*minHeight)) : 0;
             mesh.Vertices.push_back({{static_cast<float>(col*layout_.SpacingX),static_cast<float>(height),static_cast<float>(row*layout_.SpacingZ)},
                 {static_cast<float>(-dx/length),static_cast<float>(1/length),static_cast<float>(-dz/length)},
-                {0.24f+0.58f*shade,0.48f+0.31f*shade,0.29f+0.44f*shade,1},
+                surface_ ? std::array{1.f,1.f,1.f,1.f} : std::array{0.24f+0.58f*shade,0.48f+0.31f*shade,0.29f+0.44f*shade,1.f},
                 {static_cast<float>(double(col)/(columns-1)),static_cast<float>(double(row)/(rows-1))}});
         }
     }
@@ -234,8 +236,9 @@ ModelHandle MakeTerrainModel(const TerrainGrid& grid) {
     material.Name = "Terrain";
     material.Shading = ShadingModel::Pbr;
     material.MetallicFactor = 0;
-    material.RoughnessFactor = 0.9f;
+    material.RoughnessFactor = grid.Surface() ? 1.f : .9f;
     model->Materials.push_back(std::move(material));
+    if (grid.Surface()) { detail::AddTerrainSurfaceTextures(*model,*grid.Surface()); }
     const auto heights = grid.Heights();
     const auto [low,high] = std::minmax_element(heights.begin(),heights.end());
     model->ModelBounds = {{0,static_cast<float>(*low),0},

@@ -21,7 +21,7 @@ struct HostRenderTarget {
     int Width = 0, Height = 0; // Both zero suspends and detaches; otherwise 1..8192.
 };
 struct EmbeddedOptions {
-    QualityProfile Quality;
+    QualityProfile Quality=MakeDefaultQualityProfile();
 };
 struct EmbeddedViewport {
     int X = 0, Y = 0, Width = 0, Height = 0; // Top-left framebuffer pixels; all zero = full target.

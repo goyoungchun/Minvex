@@ -31,12 +31,16 @@ void ApplyMeshPipeline(sg_pipeline pipeline, sg_pipeline& active) {
 struct MeshFallback {
     sg_image Image{};
     sg_view View{};
+    sg_image NormalArray{};
+    sg_view NormalArrayView{};
     sg_sampler Linear{}, Nearest{};
 
     ~MeshFallback() {
         if (!sg_isvalid()) { return; }
         if (Nearest.id) { sg_destroy_sampler(Nearest); }
         if (Linear.id) { sg_destroy_sampler(Linear); }
+        if (NormalArrayView.id) { sg_destroy_view(NormalArrayView); }
+        if (NormalArray.id) { sg_destroy_image(NormalArray); }
         if (View.id) { sg_destroy_view(View); }
         if (Image.id) { sg_destroy_image(Image); }
     }
@@ -101,6 +105,16 @@ public:
         view.texture.image = fallback->Image;
         fallback->View = sg_make_view(view);
         RequireGpuResource(sg_query_view_state(fallback->View), fallback->View.id, ViewPool, "mesh fallback view");
+        constexpr std::array<std::uint8_t,4> flat{128,128,255,255};
+        image.type = SG_IMAGETYPE_ARRAY;
+        image.num_slices = 1;
+        image.pixel_format = SG_PIXELFORMAT_RGBA8;
+        image.data = SG_RANGE(flat);
+        fallback->NormalArray = sg_make_image(image);
+        RequireGpuResource(sg_query_image_state(fallback->NormalArray), fallback->NormalArray.id, ImagePool, "flat normal array");
+        view.texture.image = fallback->NormalArray;
+        fallback->NormalArrayView = sg_make_view(view);
+        RequireGpuResource(sg_query_view_state(fallback->NormalArrayView), fallback->NormalArrayView.id, ViewPool, "flat normal array view");
         sg_sampler_desc sampler{};
         sampler.min_filter = sampler.mag_filter = SG_FILTER_LINEAR;
         fallback->Linear = sg_make_sampler(sampler);
@@ -299,6 +313,10 @@ material_params_t PrepareMaterialUniforms(const DirectionalLight& light,const Me
     fragment.section_plane={lighting.Section.X,lighting.Section.Y,lighting.Section.Z,lighting.Section.W};
     fragment.light_direction = {static_cast<float>(-light.Direction.X/length), static_cast<float>(-light.Direction.Y/length), static_cast<float>(-light.Direction.Z/length), light.Intensity};
     fragment.light_color = {light.Color.X, light.Color.Y, light.Color.Z, light.Ambient};
+    fragment.cloud_shadow_layer=lighting.CloudLayer;
+    fragment.cloud_shadow_field=lighting.CloudField;
+    fragment.cloud_shadow_options=lighting.CloudOptions;
+    fragment.reflection_clip=lighting.ReflectionClip;
     fragment.ambient_color={light.Ambient+lighting.Ambient.Color.X*lighting.Ambient.Intensity,light.Ambient+lighting.Ambient.Color.Y*lighting.Ambient.Intensity,light.Ambient+lighting.Ambient.Color.Z*lighting.Ambient.Intensity,0};
     if (lighting.EnvironmentTexture.id) {
         const float rotation = -lighting.EnvironmentRotation;
@@ -309,6 +327,7 @@ material_params_t PrepareMaterialUniforms(const DirectionalLight& light,const Me
             fragment.environment_diffuse[i] = {color.X,color.Y,color.Z,0};
         }
         fragment.environment_diffuse[0].W = lighting.EnvironmentMaxLod;
+        fragment.environment_diffuse[1].W = lighting.SkyReflectionMode;
     }
     fragment.options.W = lighting.Advanced ? 1.0f : 0.0f;
     fragment.eye_position={lighting.Eye.X,lighting.Eye.Y,lighting.Eye.Z,0};fragment.view_direction={lighting.ViewDirection.X,lighting.ViewDirection.Y,lighting.ViewDirection.Z,0};
@@ -366,12 +385,27 @@ void MeshRenderer::DrawPrepared(const Mat4& model,const Mat4& viewProjection,mat
     } else {
         fragment.pbr_options.Z=0;
     }
-    fragment.normal_options={material.NormalScale,lighting.Advanced && lighting.NormalTexture.id ? 1.0f:0.0f,blended ? 1.0f:0.0f,0};
+    fragment.normal_options={material.NormalScale,lighting.Advanced && lighting.NormalTexture.id ? 1.0f:0.0f,
+                             blended ? 1.0f:0.0f,lighting.TerrainWeights.id ? 1.0f:0.0f};
+    fragment.terrain_scale_x=lighting.TerrainScaleX;
+    fragment.terrain_scale_z=lighting.TerrainScaleZ;
+    fragment.terrain_roughness=lighting.TerrainRoughness;
+    fragment.terrain_projection=lighting.TerrainProjection;
+    fragment.terrain_normal_strength=lighting.TerrainNormalStrength;
+    fragment.terrain_variation=lighting.TerrainVariation;
     sg_bindings bindings{};
     bindings.vertex_buffers[0] = lighting.VertexOverride.id ? lighting.VertexOverride : vertices_;
     bindings.index_buffer = lighting.Lod && lighting.Lod<=lodBuffers_.size() ? lodBuffers_[lighting.Lod-1]:indices_;
     bindings.views[VIEW_base_texture] = texture.id ? texture : fallback_->View;
     bindings.samplers[SMP_base_sampler] = sampler.id ? sampler : fallback_->Linear;
+    const auto terrainView=[&](sg_view view) { return view.id ? view : fallback_->View; };
+    bindings.views[VIEW_terrain_weights]=terrainView(lighting.TerrainWeights);
+    bindings.views[VIEW_terrain_green]=terrainView(lighting.TerrainTiles[0]);
+    bindings.views[VIEW_terrain_blue]=terrainView(lighting.TerrainTiles[1]);
+    bindings.views[VIEW_terrain_alpha]=terrainView(lighting.TerrainTiles[2]);
+    bindings.views[VIEW_terrain_normals]=lighting.TerrainNormals.id ? lighting.TerrainNormals : fallback_->NormalArrayView;
+    bindings.samplers[SMP_terrain_weight_sampler]=lighting.TerrainWeightSampler.id ?
+        lighting.TerrainWeightSampler : fallback_->Linear;
     bindings.views[VIEW_normal_texture]=lighting.NormalTexture.id ? lighting.NormalTexture:fallback_->View;bindings.samplers[SMP_normal_sampler]=lighting.NormalSampler.id ? lighting.NormalSampler:fallback_->Linear;
     bindings.views[VIEW_shadow_texture]=lighting.Shadow && lighting.Shadow->Texture.id ? lighting.Shadow->Texture:fallback_->View;bindings.samplers[SMP_shadow_sampler]=lighting.Shadow && lighting.Shadow->Sampler.id ? lighting.Shadow->Sampler:fallback_->Nearest;
     if (pbr_) {
@@ -519,7 +553,8 @@ void MeshRenderer::PrepareWireframe(const MeshData& mesh) {
 }
 void MeshRenderer::Inspect(std::vector<DebugResource>& r) const {
     InspectBuffer(r,morphBuffer_,"Morph deltas");
-    InspectBuffer(r,vertices_,"Mesh vertices");InspectBuffer(r,indices_,"Mesh triangle indices");InspectBuffer(r,edges_,"Wireframe edge indices");if (fallback_) {InspectImage(r,fallback_->Image,"Fallback white");}
+    InspectBuffer(r,vertices_,"Mesh vertices");InspectBuffer(r,indices_,"Mesh triangle indices");InspectBuffer(r,edges_,"Wireframe edge indices");
+    if (fallback_) {InspectImage(r,fallback_->Image,"Fallback white");InspectImage(r,fallback_->NormalArray,"Fallback flat normal");}
     for (auto b:lodBuffers_) {InspectBuffer(r,b,"LOD indices");}InspectShader(r,instanceShader_,"mesh_instances");for (auto p:instancePipelines_) {InspectPipeline(r,p,"Static instancing");}
     InspectShader(r,shadowInstanceShader_,"shadow_instances");for (auto p:shadowInstancePipelines_) {InspectPipeline(r,p,"Shadow instancing");}
     InspectShader(r,shader_,skinned_ ? "skin":"mesh");InspectShader(r,shadowShader_,skinned_ ? "shadow_skin":"shadow_mesh");

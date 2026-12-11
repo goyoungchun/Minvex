@@ -334,6 +334,7 @@ struct Simulation::Impl {
         case InvalidStart: agent.Status(AgentStatus::InvalidStart, AgentReason::InvalidStart); break;
         case InvalidGoal: agent.Status(AgentStatus::InvalidGoal, AgentReason::InvalidGoal); break;
         }
+        if (!agent.Snapshot.Blockage) { agent.Snapshot.Blockage = path.Blockage; }
         const bool nextCandidate = agent.State().Action == AgentAction::Wander && path.Status != InvalidStart &&
                                    agent.Attempts < agent.State().WanderAttempts;
         agent.Delay = nextCandidate ? 0 : agent.Motion.RetrySeconds;

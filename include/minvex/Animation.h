@@ -100,6 +100,42 @@ struct PoseBuffer {
     std::vector<PoseChannels> Channels; // Per-node authored TRS bits; missing channels use reference values.
 };
 struct EvaluatedPose { std::vector<Mat4> Local, Global; };
+// Direct parent chain. Target and optional bend guide are points in model space.
+struct TwoBoneIKTarget {
+    JointId Root = NoJoint, Middle = NoJoint, Tip = NoJoint;
+    Vec3 Target{};
+    std::optional<Vec3> Pole;
+    float Weight = 1;
+    bool PreserveTipRotation = true;
+};
+// Solve in declaration order, clamping unreachable targets without stretching bones.
+PoseBuffer SolveTwoBoneIK(const SkeletonAsset& skeleton, const PoseBuffer& pose,
+                          std::span<const TwoBoneIKTarget> targets);
+
+// A collision capsule between two joints, or a sphere if both are the same.
+// Rotations may propagate from Start up to ChainRoot (inclusive).
+struct IKBodySegment {
+    JointId Start=NoJoint, End=NoJoint, ChainRoot=NoJoint;
+    float Radius=0, Mobility=1;
+    std::uint32_t Group=1, Mask=~0u;
+};
+struct IKObstacle { Vec3 Start{},End{}; float Radius=0; };
+struct FullBodyIK {
+    std::vector<IKBodySegment> Segments;
+    std::vector<IKObstacle> Obstacles; // Model-space capsules, including spheres.
+    std::vector<Bounds> Boxes; // Model-space axis-aligned boxes.
+    unsigned Iterations=6;
+    float Clearance=.001f;
+    bool SelfCollision=true;
+};
+struct FullBodyIKResult {
+    PoseBuffer Pose;
+    float InitialDepth=0, RemainingDepth=0; // Largest overlap including clearance.
+    unsigned Iterations=0;
+};
+// Default body proxies for the Minvex joint names. Other rigs can supply their own segments.
+FullBodyIK MakeHumanoidIK(const SkeletonAsset& skeleton);
+FullBodyIKResult SolveFullBodyIK(const SkeletonAsset& skeleton,const PoseBuffer& pose,const FullBodyIK& rig);
 struct AdditivePose {
     std::uint64_t SkeletonSignature = 0;
     std::vector<Transform> LocalDeltas; // Position difference, local rotation delta, positive Scale ratio.
@@ -228,7 +264,16 @@ public:
     PoseAsset CapturePose(std::string name = {}) const;
     PoseBuffer EvaluateBasePose() const { return EvaluateBase(); } // Before additive/manual layers.
     AdditivePose EvaluateAdditive() const;
-    PoseBuffer EvaluatePose() const; // Current blended local TRS plus manual overrides; Morph stays separate.
+    // Runtime-only goals apply after additive and manual layers. Bind and ResetPose clear them.
+    void SetIKTargets(std::span<const TwoBoneIKTarget> targets);
+    std::span<const TwoBoneIKTarget> IKTargets() const noexcept { return ikTargets_; }
+    void ClearIKTargets() noexcept { ikTargets_.clear(); }
+    // Optional automatic collision pass after explicit targets. Bind and ResetPose clear both layers.
+    void SetFullBodyIK(const FullBodyIK& rig);
+    const FullBodyIK* GetFullBodyIK() const noexcept { return fullBodyIK_.get(); }
+    void ClearFullBodyIK() noexcept { fullBodyIK_.reset(); }
+    PoseBuffer EvaluatePoseBeforeIK() const;
+    PoseBuffer EvaluatePose() const; // Final local TRS including IK. Morph stays separate.
     EvaluatedPose Evaluate() const;
     Bounds GetBounds() const; // Current deformed geometry bounds, for camera fitting.
     Bounds GetBounds(const EvaluatedPose& pose) const; // Explicit model-node pose; retains this player's morph weights.
@@ -260,6 +305,8 @@ private:
     std::vector<MorphPose> morphOverrides_;
     std::vector<AnimationEventTrack> eventOverrides_;
     std::vector<AnimationEventOccurrence> eventQueue_;
+    std::vector<TwoBoneIKTarget> ikTargets_;
+    std::shared_ptr<const FullBodyIK> fullBodyIK_;
     void CollectEvents(std::size_t clip, double oldTime, double newTime, bool loop, std::vector<AnimationEventOccurrence>* output, bool normalized = false) const;
     void CollectUpdateEvents(double deltaSeconds, std::vector<AnimationEventOccurrence>* output) const;
     void QueueEvents(std::vector<AnimationEventOccurrence> events);

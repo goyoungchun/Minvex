@@ -45,6 +45,9 @@ private:
     struct Targets;
     struct Presenter;
     struct Panorama;
+    struct Atmosphere;
+    struct SkyReflection;
+    struct WaterRenderer;
     struct ShadowTargets;
     struct DebugPreview;
     std::unique_ptr<Targets> targets_;
@@ -55,12 +58,18 @@ private:
     float uiScale_=1;
     std::unique_ptr<Presenter> presenter_;
     std::unique_ptr<Panorama> panorama_;
+    std::unique_ptr<Atmosphere> atmosphere_;
+    std::unique_ptr<SkyReflection> skyReflection_;
+    std::unique_ptr<WaterRenderer> water_;
+    std::uint64_t lastWaterReflectionDraws_=0,lastWaterReflectionTriangles_=0;
     std::shared_ptr<MeshResourceCache> meshResources_;
     std::unique_ptr<SceneRenderer> renderer_;
     std::vector<ParticleEmitterDebugInfo> lastParticleDiagnostics_;
     std::vector<ObjectInstancingDebugInfo> lastInstancingDiagnostics_;
     UiFrameDebugInfo lastUiDiagnostics_;
     bool lastPanoramaDrawn_ = false;
+    bool lastAtmosphereDrawn_ = false;
+    bool lastSkyboxDrawn_ = false, lastSkyReflectionUpdated_ = false;
     char applyingPoolError_[128]{};
     std::unique_ptr<ShadowTargets> shadow_;
     std::unique_ptr<LocalShadowAtlas> localShadow_;

@@ -152,16 +152,16 @@ void AnimationPlayer::Bind(ModelHandle model) {
         }
     }
     if (model) {ValidateMorphModel(*model);}
-    morphOverrides_.clear();eventOverrides_.clear();eventQueue_.clear();
+    morphOverrides_.clear();eventOverrides_.clear();eventQueue_.clear();ClearIKTargets();ClearFullBodyIK();
     model_ = std::move(model); clip_.reset(); time_ = 0; speed_ = 1; loop_ = true; state_ = PlaybackState::Stopped;
     blend_.reset();tree_.reset();additive_.reset();overrides_ = {}; if (model_) { overrides_.SkeletonSignature = SkeletonSignature(model_->Skeleton); }
 }
-bool AnimationPlayer::NeedsEvaluation() const noexcept { return model_ && (clip_.has_value() || tree_.has_value() || additive_.has_value() || !overrides_.Joints.empty() || !model_->Skins.empty() || std::any_of(model_->Meshes.begin(),model_->Meshes.end(),[](const auto& mesh){return !mesh.MorphWeights.empty();})); }
+bool AnimationPlayer::NeedsEvaluation() const noexcept { return model_ && (clip_.has_value() || tree_.has_value() || additive_.has_value() || !overrides_.Joints.empty() || fullBodyIK_ || !ikTargets_.empty() || !model_->Skins.empty() || std::any_of(model_->Meshes.begin(),model_->Meshes.end(),[](const auto& mesh){return !mesh.MorphWeights.empty();})); }
 void AnimationPlayer::Rebind(ModelHandle model) {
     Require(bool(model),"Rebind requires a nonempty replacement model.");
     AnimationPlayer next; next.Bind(std::move(model));
     next.speed_ = speed_; next.loop_ = loop_;
-    if (clip_ || tree_ || additive_ || !overrides_.Joints.empty()) {
+    if (clip_ || tree_ || additive_ || !overrides_.Joints.empty() || fullBodyIK_ || !ikTargets_.empty()) {
         Require(model_ && SkeletonSignature(model_->Skeleton) == SkeletonSignature(next.model_->Skeleton),
             "Reimport changed a skeleton/reference hierarchy used by animation or pose overrides.");
     }
@@ -183,6 +183,8 @@ void AnimationPlayer::Rebind(ModelHandle model) {
     }
     if (additive_) {const auto clip=additive_->Clip;Require(clip<next.model_->Animations.size() && next.model_->Animations[clip].Name==model_->Animations[clip].Name,"Reimport changed the additive clip identity.");next.RestoreAdditiveAnimation(*additive_);}
     for (const auto& track:eventOverrides_) {Require(track.Clip<next.model_->Animations.size() && next.model_->Animations[track.Clip].Name==model_->Animations[track.Clip].Name,"Reimport changed an event overlay clip identity.");next.SetAnimationEvents(track.Clip,track.Events);}next.eventQueue_=eventQueue_;
+    next.ikTargets_=ikTargets_;
+    next.fullBodyIK_=fullBodyIK_;
     (void)next.Evaluate();
     *this = std::move(next);
 }
@@ -271,7 +273,7 @@ void AnimationPlayer::ClearJointOverride(JointId joint) {
     std::erase_if(overrides_.Joints,[&](const auto& p) { return p.Joint == joint; });
 }
 void AnimationPlayer::ClearOverrides() noexcept { overrides_.Joints.clear(); }
-void AnimationPlayer::ResetPose() noexcept { clip_.reset();tree_.reset();additive_.reset(); time_ = 0; state_ = PlaybackState::Stopped;blend_.reset();ClearOverrides();ClearMorphOverrides(); }
+void AnimationPlayer::ResetPose() noexcept { clip_.reset();tree_.reset();additive_.reset(); time_ = 0; state_ = PlaybackState::Stopped;blend_.reset();ClearOverrides();ClearMorphOverrides();ClearIKTargets();ClearFullBodyIK(); }
 PoseBuffer AnimationPlayer::EvaluateClip(std::optional<std::size_t> clip,double time) const {
     Require(bool(model_),"Bind a model before evaluating its pose.");
     return detail::SampleAnimation(model_->Skeleton,clip ? &model_->Animations[*clip]:nullptr,time);
@@ -282,8 +284,20 @@ PoseBuffer AnimationPlayer::EvaluateBase() const {
     auto source=EvaluateClip(blend_->SourceClip,blend_->SourceTime);if (!blend_->SourceClip) {source=ApplyPoseOverrides(model_->Skeleton,source,blend_->SourcePose);}
     return BlendPoses(model_->Skeleton,source,local,BlendWeight());
 }
-PoseBuffer AnimationPlayer::EvaluatePose() const {
+PoseBuffer AnimationPlayer::EvaluatePoseBeforeIK() const {
     auto base=EvaluateBase();if (additive_ && additive_->Weight>0) {base=ApplyAdditivePose(model_->Skeleton,base,EvaluateAdditive(),additive_->Weight,additive_->JointMask);}return overrides_.Joints.empty() ? base:ApplyPoseOverrides(model_->Skeleton,base,overrides_);
+}
+PoseBuffer AnimationPlayer::EvaluatePose() const {
+    auto pose=EvaluatePoseBeforeIK();
+    if (!ikTargets_.empty()) { pose=SolveTwoBoneIK(model_->Skeleton,pose,ikTargets_); }
+    if (fullBodyIK_) { return SolveFullBodyIK(model_->Skeleton,pose,*fullBodyIK_).Pose; }
+    return pose;
+}
+void AnimationPlayer::SetIKTargets(std::span<const TwoBoneIKTarget> targets) {
+    if (targets.empty()) { ClearIKTargets(); return; }
+    Require(bool(model_),"Bind a model before setting IK targets.");
+    (void)SolveTwoBoneIK(model_->Skeleton,EvaluatePoseBeforeIK(),targets);
+    ikTargets_=std::vector<TwoBoneIKTarget>(targets.begin(),targets.end());
 }
 PoseAsset AnimationPlayer::CapturePose(std::string name) const {
     const auto local = EvaluatePose(); PoseAsset pose; pose.Name = std::move(name); pose.SkeletonSignature = local.SkeletonSignature;

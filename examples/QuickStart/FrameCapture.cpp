@@ -1,8 +1,8 @@
 #include "NativeReadback.h"
+#include "DisplayCapture.h"
 #include "SkinningScene.h"
 
 #include <cstdio>
-#include <fstream>
 
 namespace {
 constexpr int Width = 640, Height = 360;
@@ -11,16 +11,6 @@ template<class T>
 T Require(lv::Result<T> result) {
     if (!result) { throw std::runtime_error(result.Error().Message + "\n" + result.Error().Hint); }
     return std::move(result).Value();
-}
-
-void SavePpm(const char* path, const std::vector<std::uint8_t>& rgba) {
-    std::ofstream file(path, std::ios::binary);
-    file << "P6\n" << Width << ' ' << Height << "\n255\n";
-    for (std::size_t i = 0; i < rgba.size(); i += 4) {
-        file.write(reinterpret_cast<const char*>(rgba.data() + i), 3);
-    }
-    file.close();
-    if (!file) { throw std::runtime_error(std::string("Cannot write ") + path); }
 }
 
 int CaptureArm() {
@@ -58,8 +48,8 @@ int CaptureArm() {
         throw std::runtime_error("Expected visible arm geometry and a change in silhouette.");
     }
     Require(renderer.Shutdown());
-    SavePpm("straight.ppm", straight);
-    SavePpm("bent.ppm", bent);
+    capture::SavePpm("straight.ppm", Width, Height, straight);
+    capture::SavePpm("bent.ppm", Width, Height, bent);
     std::printf("Saved straight.ppm and bent.ppm (%zu pixels changed in the silhouette).\n", changedPixels);
     return 0;
 }

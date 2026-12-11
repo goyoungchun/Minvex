@@ -6,6 +6,7 @@
 
 namespace lv::editor {
 namespace {
+constexpr int PaintSurface = 5;
 ModelHandle SelectedTerrain(const EditorDocument& document) {
     const auto id = document.Selection();
     if (!id) { return {}; }
@@ -28,6 +29,102 @@ void EditorUI::ImportTerrain(bool png) {
     } catch (const std::exception& e) {
         ShowError({ErrorCode::InvalidData,e.what(),"Check the terrain input format, spacing and sample count.",path});
     }
+}
+
+void EditorUI::ImportTerrainTexture(ObjectId id,const TerrainGrid& grid,TerrainTextureKind kind) {
+    const bool weights=kind==TerrainTextureKind::Weights;
+    const bool normal=kind==TerrainTextureKind::Normal;
+    const FilePickerRequest request{FilePickerMode::Open,FilePickerFilter::Png,directory_,{},
+        weights ? "Open terrain RGBA weights" : normal ? "Open terrain normal PNG" : "Open terrain tile PNG"};
+    const auto selected = picker_ ? picker_(request) : nativeFiles_.Choose(request);
+    controls_.Reset();
+    if (!Report(selected) || !selected.Value() || selected.Value()->empty()) { return; }
+    const auto& path = selected.Value()->front();
+    try {
+        auto edited = grid;
+        if (weights) {
+            edited.SetSplatMap(LoadTerrainSplatMap(path));
+        } else {
+            auto layer = grid.Surface()->Layers[terrainPaintLayer_];
+            if (normal) {
+                layer.NormalImage=LoadTerrainTile(path);
+                if (layer.NormalStrength==0) { layer.NormalStrength=1; }
+            } else { layer.Image=LoadTerrainTile(path); }
+            edited.SetSurfaceLayer(terrainPaintLayer_,std::move(layer));
+        }
+        Report(Document.SetTerrain(id,edited),id);
+    } catch (const std::exception& e) {
+        ShowError({ErrorCode::InvalidData,e.what(),"Use a PNG no larger than 256 x 256. A weight map needs RGBA channels.",path},id);
+    }
+}
+
+void EditorUI::TerrainSurfaceControls(ObjectId id,const TerrainGrid& grid) {
+    if (!ImGui::CollapsingHeader("Surface layers")) { return; }
+    ImGui::BeginDisabled(Document.IsEditing());
+    const auto& surface = grid.Surface();
+    try {
+        if (ImGui::Button(surface ? "Replace with selected surface preset" : "Apply selected surface preset")) {
+            auto edited = grid;
+            edited.SetSurface(MakeTerrainSurface(static_cast<TerrainSurfacePreset>(terrainSurfacePreset_)));
+            edited.GenerateSplatMap(terrainSplatRules_);
+            Report(Document.SetTerrain(id,edited),id);
+        }
+        if (surface) {
+            if (ImGui::Button("Clear surface")) {
+                auto edited = grid;
+                edited.ClearSurface();
+                if (Report(Document.SetTerrain(id,edited),id) && terrainTool_ == PaintSurface) { terrainTool_ = 0; }
+            }
+            if (ImGui::TreeNode("Automatic weights")) {
+                ImGui::InputDouble("Cliff angle (degrees)",&terrainSplatRules_.RockSlopeDegrees);
+                ImGui::InputDouble("High elevation fraction",&terrainSplatRules_.HighElevation);
+                ImGui::InputDouble("Patch size (m)",&terrainSplatRules_.PatchMeters);
+                ImGui::InputDouble("Patch variation",&terrainSplatRules_.Noise);
+                ImGui::InputScalar("Patch seed",ImGuiDataType_U32,&terrainSplatRules_.Seed);
+                if (ImGui::Button("Generate weights")) {
+                    auto edited = grid;
+                    edited.GenerateSplatMap(terrainSplatRules_);
+                    Report(Document.SetTerrain(id,edited),id);
+                }
+                ImGui::TreePop();
+            }
+            if (ImGui::Button("Import RGBA weights")) { ImportTerrainTexture(id,grid,TerrainTextureKind::Weights); }
+            ImGui::Text("Weight map %d x %d",surface->Splat.Width,surface->Splat.Height);
+            ImGui::Combo("Layer channel",&terrainPaintLayer_,"R - Base\0G - Patches\0B - Slopes\0A - High ground\0");
+            auto layer = surface->Layers[terrainPaintLayer_];
+            bool changed = false;
+            if (layer.Image) {
+                ImGui::Text("Image tile %d x %d",layer.Image->Width,layer.Image->Height);
+                if (ImGui::Button("Use procedural tile")) { layer.Image.reset(); changed = true; }
+            } else {
+                int pattern = static_cast<int>(layer.Pattern);
+                if (ImGui::Combo("Procedural tile",&pattern,"Grass\0Soil\0Gravel\0Rock\0Sand\0Snow\0")) {
+                    layer.Pattern = static_cast<TerrainTile>(pattern);
+                    changed = true;
+                }
+            }
+            if (ImGui::Button("Import tile PNG")) { ImportTerrainTexture(id,grid,TerrainTextureKind::Color); }
+            changed |= ImGui::DragFloat3("Tint RGB",layer.Tint.data(),.01f,0,2,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            changed |= ImGui::DragFloat("Tile size (m)",&layer.TileMeters,.05f,.02f,10000.f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            changed |= ImGui::SliderFloat("Roughness",&layer.Roughness,.045f,1,"%.3f",ImGuiSliderFlags_AlwaysClamp);
+            changed |= ImGui::SliderFloat("Anti-tiling",&layer.Variation,0,1,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            changed |= ImGui::SliderFloat("Normal strength",&layer.NormalStrength,0,2,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            if (ImGui::Button("Import normal PNG")) { ImportTerrainTexture(id,grid,TerrainTextureKind::Normal); }
+            if (layer.NormalImage) {
+                ImGui::SameLine();
+                if (ImGui::Button("Use procedural normal")) { layer.NormalImage.reset(); changed=true; }
+            }
+            if (changed) {
+                auto edited = grid;
+                edited.SetSurfaceLayer(terrainPaintLayer_,std::move(layer));
+                Report(Document.SetTerrain(id,edited),id);
+            }
+            if (ImGui::Button("Paint selected layer")) { terrainTool_ = PaintSurface; surfacePick_ = false; }
+        }
+    } catch (const std::exception& e) {
+        ShowError({ErrorCode::InvalidArgument,e.what(),"Check the layer and automatic weight settings.",{}},id);
+    }
+    ImGui::EndDisabled();
 }
 
 void EditorUI::TerrainPanel() {
@@ -58,10 +155,22 @@ void EditorUI::TerrainPanel() {
             ImGui::TreePop();
         }
         ImGui::InputDouble("Maximum height / PNG range (m)",&mountain_.MaximumHeight);
-        const auto model = SelectedTerrain(Document);
-        ImGui::BeginDisabled(!model);
         ImGui::InputDouble("Ruggedness",&mountain_.Ruggedness,0.05,0,"%.2f");
         ImGui::InputScalar("Seed",ImGuiDataType_U32,&mountain_.Seed);
+        ImGui::Combo("Surface preset",&terrainSurfacePreset_,"Woodland\0Desert\0Alpine\0");
+        if (ImGui::Button("Create textured draft")) {
+            try {
+                auto layout = terrainLayout_;
+                layout.Columns = static_cast<std::size_t>(terrainColumns_);
+                layout.Rows = static_cast<std::size_t>(terrainRows_);
+                const auto draft = MakeTerrainDraft(layout,static_cast<TerrainSurfacePreset>(terrainSurfacePreset_),mountain_);
+                if (Report(Document.CreateTerrain(draft))) { FrameScene(); }
+            } catch (const std::exception& e) {
+                ShowError({ErrorCode::InvalidArgument,e.what(),"Use at least 3 x 3 samples and a valid relief.",{}});
+            }
+        }
+        const auto model = SelectedTerrain(Document);
+        ImGui::BeginDisabled(!model);
         if (ImGui::Button("Apply mountain preset")) {
             try {
                 auto grid = *model->Terrain;
@@ -76,6 +185,7 @@ void EditorUI::TerrainPanel() {
         if (model) {
             const auto& grid = *model->Terrain;
             ImGui::Text("%zu x %zu samples | %.3f x %.3f m",grid.Layout().Columns,grid.Layout().Rows,grid.Width(),grid.Depth());
+            TerrainSurfaceControls(Document.Selection(),grid);
             if (ImGui::TreeNode("Edit grid sample")) {
                 ImGui::BeginDisabled(Document.IsEditing());
                 ImGui::InputInt("Column (X)",&terrainSampleColumn_);
@@ -102,10 +212,17 @@ void EditorUI::TerrainPanel() {
                 ImGui::TreePop();
             }
             ImGui::BeginDisabled(terrainStroke_);
-            if (ImGui::Combo("Viewport tool",&terrainTool_,"Select / Transform\0Measure\0Raise\0Lower\0Smooth\0") && terrainTool_) { surfacePick_ = false; }
+            const auto* tools = grid.Surface() ? "Select / Transform\0Measure\0Raise\0Lower\0Smooth\0Paint surface\0"
+                                               : "Select / Transform\0Measure\0Raise\0Lower\0Smooth\0";
+            if (terrainTool_ == PaintSurface && !grid.Surface()) { terrainTool_ = 0; }
+            if (ImGui::Combo("Viewport tool",&terrainTool_,tools) && terrainTool_) { surfacePick_ = false; }
             if (terrainTool_ >= 2) {
                 ImGui::InputDouble("Brush radius (m)",&brushRadius_);
-                ImGui::InputDouble(terrainTool_ == 4 ? "Smooth strength [0, 1]" : "Brush height (m)",&brushStrength_);
+                if (terrainTool_ == PaintSurface) {
+                    ImGui::SliderFloat("Paint opacity",&terrainPaintOpacity_,0,1);
+                } else {
+                    ImGui::InputDouble(terrainTool_ == 4 ? "Smooth strength [0, 1]" : "Brush height (m)",&brushStrength_);
+                }
             }
             ImGui::Checkbox("Contours",&terrainContours_);
             if (terrainContours_) { ImGui::InputDouble("Contour interval (m)",&terrainInterval_,0,0,"%.3f",ImGuiInputTextFlags_EnterReturnsTrue); }
@@ -160,11 +277,27 @@ bool EditorUI::TerrainInput(float x,float y,ViewportSize size,bool hovered,bool 
             terrainPoints_.push_back(point);
             return true;
         }
-        const double minStep = std::min(grid.Layout().SpacingX,grid.Layout().SpacingZ)*0.25;
-        if (terrainStroke_ && std::hypot(lastBrush_[0]-point[0],lastBrush_[1]-point[1]) < minStep) { return true; }
+        const bool painting = terrainTool_ == PaintSurface;
+        if (painting && !grid.Surface()) { FinishTerrainStroke(true); return false; }
+        const double step = painting ? std::min(grid.Width()/grid.Surface()->Splat.Width,grid.Depth()/grid.Surface()->Splat.Height)
+                                     : std::min(grid.Layout().SpacingX,grid.Layout().SpacingZ);
+        const double minStep = .25*step;
+        const double traveled = terrainStroke_ ? std::hypot(lastBrush_[0]-point[0],lastBrush_[1]-point[1]) : 0;
+        if (terrainStroke_ && traveled < minStep) { return true; }
         auto edited = grid;
-        const auto mode = static_cast<TerrainBrushMode>(terrainTool_-2);
-        const bool changed = edited.ApplyBrush({mode,point[0],point[1],brushRadius_,brushStrength_});
+        bool changed = false;
+        if (painting) {
+            const auto gaps = traveled/std::max(minStep,.5*brushRadius_);
+            const int dabs = static_cast<int>(std::clamp(std::ceil(gaps),1.,32.));
+            const auto layer = static_cast<std::size_t>(terrainPaintLayer_);
+            for (int i=1;i<=dabs;++i) {
+                const double progress = double(i)/dabs;
+                changed |= edited.ApplyPaint({layer,std::lerp(lastBrush_[0],point[0],progress),
+                    std::lerp(lastBrush_[1],point[1],progress),brushRadius_,terrainPaintOpacity_});
+            }
+        } else {
+            changed = edited.ApplyBrush({static_cast<TerrainBrushMode>(terrainTool_-2),point[0],point[1],brushRadius_,brushStrength_});
+        }
         if (clicked && Report(Document.BeginEdit(),id)) { terrainStroke_ = true; terrainStrokeObject_ = id; }
         if (changed && terrainStroke_ && !Report(Document.SetTerrain(id,edited),id)) { FinishTerrainStroke(true); }
         lastBrush_ = point;

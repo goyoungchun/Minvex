@@ -19,20 +19,23 @@ public:
     NavigationPath TakePath() { return std::move(path_); }
 
 private:
-    struct Node { int Cost = -1, Parent = -1; };
+    struct Node { double Cost = -1; int Parent = -1; };
     struct Candidate {
-        int Index, Cost, Remaining;
+        int Index;
+        double Cost, Remaining;
         bool operator<(const Candidate& other) const noexcept;
     };
 
     void Finish(const NavigationLayout& layout);
-    int Heuristic(int index) const;
+    Vec3 Position(const NavigationLayout& layout, int index) const;
+    void Connect(const NavigationLayout& layout, int next, int parent, double cost);
 
-    int width_, startIndex_ = 0, goalIndex_ = 0;
+    int width_, depth_, goalIndex_;
     Vec3 start_, goal_;
     float radius_;
     bool done_ = true;
     NavigationPath path_;
+    std::vector<int> goalLinks_;
     std::vector<Node> nodes_;
     std::priority_queue<Candidate> open_;
 };

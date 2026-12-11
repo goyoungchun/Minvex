@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cstddef>
 #include <cstdio>
 #include <cmath>
 #include <limits>
@@ -28,6 +29,15 @@ constexpr std::uint64_t CinematicCameraSceneVersion = 20;
 constexpr std::uint64_t HumanSceneVersion = 21;
 constexpr std::uint64_t GarmentSceneVersion = 22;
 constexpr std::uint64_t StudioSceneVersion = 23;
+constexpr std::uint64_t GarmentPoseSceneVersion = 24;
+constexpr std::uint64_t TerrainSurfaceSceneVersion = 25;
+constexpr std::uint64_t TerrainDetailSceneVersion = 26;
+constexpr std::uint64_t AtmosphereSceneVersion = 27;
+constexpr std::uint64_t DynamicSkySceneVersion = 28;
+constexpr std::uint64_t WaterSceneVersion = 29;
+constexpr std::uint64_t LargeTerrainTileSceneVersion = 29;
+constexpr std::uint64_t GarmentFabricSceneVersion = 30;
+constexpr std::uint64_t ExtendedGarmentSceneVersion = 31;
 void Require(bool valid, const char* message) { if (!valid) { throw std::invalid_argument(message); } }
 std::string Utf8(const std::filesystem::path& path) {
     const auto text = path.generic_u8string(); return {text.begin(),text.end()};
@@ -82,13 +92,105 @@ CinematicCameraSettings ReadCinematicCamera(const Json& entry) {
     camera.Validate();
     return camera;
 }
+std::string TextureHex(std::span<const std::byte> bytes) {
+    constexpr std::string_view digits="0123456789abcdef";
+    std::string result;
+    result.reserve(bytes.size()*2);
+    for (const auto byte:bytes) {
+        const auto value=std::to_integer<unsigned>(byte);
+        result.push_back(digits[value>>4]);
+        result.push_back(digits[value&15]);
+    }
+    return result;
+}
+ImageAsset ReadTerrainImage(const Json& image,int limit) {
+    const auto width=static_cast<int>(UInt(image.at("width"),limit));
+    const auto height=static_cast<int>(UInt(image.at("height"),limit));
+    const auto& data=image.at("rgba").get_ref<const std::string&>();
+    Require(width>=2 && height>=2 && data.size()==static_cast<std::size_t>(width)*height*8,
+            "Invalid terrain image dimensions or RGBA size.");
+    const auto digit=[](char c) {
+        if (c>='0' && c<='9') { return c-'0'; }
+        if (c>='a' && c<='f') { return c-'a'+10; }
+        throw std::invalid_argument("Invalid hex digit in terrain RGBA image.");
+    };
+    ImageAsset result{width,height,std::vector<std::uint8_t>(data.size()/2)};
+    for (std::size_t i=0;i<result.Rgba.size();++i) {
+        result.Rgba[i]=static_cast<std::uint8_t>(16*digit(data[i*2])+digit(data[i*2+1]));
+    }
+    return result;
+}
+bool HasTerrainDetail(const TerrainLayer& layer) {
+    return layer.NormalImage || layer.NormalStrength!=0 || layer.Variation!=0;
+}
+bool HasLargeTerrainTile(const TerrainLayer& layer) {
+    const auto large=[](const auto& image) {
+        return image && std::max(image->Width,image->Height)>MaxTerrainPaintDimension;
+    };
+    return large(layer.Image) || large(layer.NormalImage);
+}
+Json TerrainImage(const ImageAsset& image) {
+    return {{"width",image.Width},{"height",image.Height},
+            {"rgba",TextureHex(std::as_bytes(std::span(image.Rgba)))}};
+}
+Json WriteTerrainSurface(const TerrainSurface& surface) {
+    const auto& map=surface.Splat;
+    Json layers=Json::array();
+    for (const auto& layer:surface.Layers) {
+        auto entry=Json{{"pattern",static_cast<unsigned>(layer.Pattern)},{"tint",layer.Tint},
+                        {"tileMeters",layer.TileMeters},{"roughness",layer.Roughness}};
+        if (layer.Image) { entry["image"]=TerrainImage(*layer.Image); }
+        if (HasTerrainDetail(layer)) {
+            entry["normalStrength"]=layer.NormalStrength;
+            entry["variation"]=layer.Variation;
+            if (layer.NormalImage) { entry["normalImage"]=TerrainImage(*layer.NormalImage); }
+        }
+        layers.push_back(std::move(entry));
+    }
+    return {{"layers",std::move(layers)},{"splat",{{"width",map.Width},{"height",map.Height},
+        {"rgba",TextureHex(std::as_bytes(std::span(map.Weights)))}}}};
+}
+TerrainSurface ReadTerrainSurface(const Json& value,std::uint64_t version) {
+    TerrainSurface surface;
+    const auto map=ReadTerrainImage(value.at("splat"),MaxTerrainPaintDimension);
+    const int limit=version>=LargeTerrainTileSceneVersion ? MaxTerrainTileDimension : MaxTerrainPaintDimension;
+    surface.Splat={map.Width,map.Height,{}};
+    surface.Splat.Weights.reserve(map.Rgba.size()/4);
+    for (std::size_t i=0;i<map.Rgba.size();i+=4) {
+        surface.Splat.Weights.push_back({map.Rgba[i],map.Rgba[i+1],map.Rgba[i+2],map.Rgba[i+3]});
+    }
+    const auto& layers=value.at("layers");
+    Require(layers.is_array() && layers.size()==TerrainLayerCount,"A terrain surface requires four layers.");
+    for (std::size_t i=0;i<TerrainLayerCount;++i) {
+        const auto& entry=layers[i];
+        auto& layer=surface.Layers[i];
+        const auto& tint=entry.at("tint");
+        Require(tint.is_array() && tint.size()==3,"A terrain layer tint must be RGB.");
+        layer.Pattern=static_cast<TerrainTile>(UInt(entry.at("pattern"),static_cast<unsigned>(TerrainTile::Snow)));
+        layer.Tint={Float(tint[0]),Float(tint[1]),Float(tint[2])};
+        layer.TileMeters=Float(entry.at("tileMeters"));
+        layer.Roughness=Float(entry.at("roughness"));
+        if (entry.contains("image")) { layer.Image=std::make_shared<const ImageAsset>(ReadTerrainImage(entry.at("image"),limit)); }
+        if (entry.contains("normalStrength") || entry.contains("variation") || entry.contains("normalImage")) {
+            Require(version>=TerrainDetailSceneVersion,"Terrain normal maps and variation require Scene v26.");
+            layer.NormalStrength=Float(entry.at("normalStrength"));
+            layer.Variation=Float(entry.at("variation"));
+            if (entry.contains("normalImage")) {
+                layer.NormalImage=std::make_shared<const ImageAsset>(ReadTerrainImage(entry.at("normalImage"),limit));
+            }
+        }
+    }
+    return surface;
+}
 Json Terrain(const TerrainGrid& grid) {
     const auto& layout = grid.Layout();
-    return {{"columns",layout.Columns},{"rows",layout.Rows},{"spacingX",layout.SpacingX},{"spacingZ",layout.SpacingZ},
+    Json result={{"columns",layout.Columns},{"rows",layout.Rows},{"spacingX",layout.SpacingX},{"spacingZ",layout.SpacingZ},
             {"origin",Json::array({layout.Origin.Easting,layout.Origin.Northing,layout.Origin.Elevation})},
             {"heights",std::vector<double>(grid.Heights().begin(),grid.Heights().end())}};
+    if (grid.Surface()) { result["surface"]=WriteTerrainSurface(*grid.Surface()); }
+    return result;
 }
-TerrainGrid Terrain(const Json& json) {
+TerrainGrid Terrain(const Json& json, std::uint64_t version) {
     const auto& origin = json.at("origin");
     const auto& heights = json.at("heights");
     const auto columns = static_cast<std::size_t>(UInt(json.at("columns"),MaxTerrainSamples));
@@ -98,8 +200,13 @@ TerrainGrid Terrain(const Json& json) {
     std::vector<double> samples;
     samples.reserve(heights.size());
     for (const auto& height : heights) { samples.push_back(Number(height)); }
-    return TerrainGrid({columns,rows,Number(json.at("spacingX")),Number(json.at("spacingZ")),
-                        {Number(origin[0]),Number(origin[1]),Number(origin[2])}},samples);
+    TerrainGrid grid({columns,rows,Number(json.at("spacingX")),Number(json.at("spacingZ")),
+                      {Number(origin[0]),Number(origin[1]),Number(origin[2])}},samples);
+    if (json.contains("surface")) {
+        Require(version>=TerrainSurfaceSceneVersion,"Explicit terrain surfaces require Scene v25.");
+        grid.SetSurface(ReadTerrainSurface(json.at("surface"),version));
+    }
+    return grid;
 }
 Json Human(const HumanBody& body) {
     Json measurements = Json::object();
@@ -325,6 +432,50 @@ Json Vector(Vec3 value) {
     Require(std::isfinite(value.X) && std::isfinite(value.Y) && std::isfinite(value.Z),"Cannot serialize a nonfinite vector.");
     return Json::array({value.X,value.Y,value.Z});
 }
+Json WriteAtmosphere(const AtmosphereSky& sky) {
+    sky.Validate();
+    const auto& c = sky.Clouds;
+    const auto mode = c.Mode == CloudRenderMode::Auto ? "auto" : c.Mode == CloudRenderMode::Skybox ? "skybox" : "volumetric";
+    return {{"groundLevel",sky.GroundLevelMeters},{"haze",sky.Haze},{"exposure",sky.Exposure},
+        {"reflectionIntensity",sky.ReflectionIntensity},
+        {"sunVisible",sky.SunVisible},{"moonVisible",sky.MoonVisible},{"moonDirection",Vector(sky.MoonDirection)},
+        {"moonDiameter",sky.MoonAngularDiameterDegrees},{"moonPhase",sky.MoonPhase},{"stars",sky.StarsIntensity},
+        {"clouds",{{"coverage",c.Coverage},{"density",c.Density},{"baseHeight",c.BaseHeightMeters},
+            {"thickness",c.ThicknessMeters},{"scale",c.ScaleMeters},
+            {"wind",Json::array({c.WindMetersPerSecond[0],c.WindMetersPerSecond[1]})},{"time",c.TimeSeconds},
+            {"mode",mode},{"animate",c.Animate},{"shadowStrength",c.ShadowStrength}}}};
+}
+AtmosphereSky ReadAtmosphere(const Json& j, std::uint64_t version) {
+    AtmosphereSky sky;
+    sky.GroundLevelMeters = Float(j.at("groundLevel"));
+    sky.Haze = Float(j.at("haze"));
+    sky.Exposure = Float(j.at("exposure"));
+    sky.SunVisible = j.at("sunVisible").get<bool>();
+    sky.MoonVisible = j.at("moonVisible").get<bool>();
+    sky.MoonDirection = Vector(j.at("moonDirection"));
+    sky.MoonAngularDiameterDegrees = Float(j.at("moonDiameter"));
+    sky.MoonPhase = Float(j.at("moonPhase"));
+    sky.StarsIntensity = Float(j.at("stars"));
+    const auto& c = j.at("clouds");
+    const auto& wind = c.at("wind");
+    Require(wind.is_array() && wind.size() == 2, "Atmosphere wind requires two components.");
+    sky.Clouds = {Float(c.at("coverage")), Float(c.at("density")), Float(c.at("baseHeight")),
+        Float(c.at("thickness")), Float(c.at("scale")), {Float(wind[0]), Float(wind[1])}, Float(c.at("time"))};
+    if (version >= DynamicSkySceneVersion) {
+        const auto mode = c.at("mode").get<std::string>();
+        Require(mode == "auto" || mode == "skybox" || mode == "volumetric","Unknown cloud render mode.");
+        sky.Clouds.Mode = mode == "auto" ? CloudRenderMode::Auto : mode == "skybox" ? CloudRenderMode::Skybox : CloudRenderMode::Volumetric;
+        sky.Clouds.Animate = c.at("animate").get<bool>();
+        sky.Clouds.ShadowStrength = Float(c.at("shadowStrength"));
+        sky.ReflectionIntensity = Float(j.at("reflectionIntensity"));
+    } else {
+        sky.Clouds.Mode = CloudRenderMode::Volumetric;
+        sky.Clouds.Animate = false;
+        sky.Clouds.ShadowStrength = 0;
+        sky.ReflectionIntensity = 0;
+    }
+    return sky;
+}
 Json Settings(const ImportSettings& s) {
     return {{"generateMissingNormals",s.GenerateMissingNormals},{"maxFileBytes",s.MaxFileBytes},
         {"maxResourceBytes",s.MaxResourceBytes},{"maxVertices",s.MaxVertices},{"maxIndices",s.MaxIndices},
@@ -356,6 +507,8 @@ Json SaveGarment(const GarmentData& garment,std::size_t body,std::size_t source)
     Json result{{"style",static_cast<unsigned>(spec.Style)},{"body",body},
         {"size",fit.Size},{"shoeLengthMm",fit.ShoeLengthMm},{"widthPercent",fit.WidthPercent},
         {"lengthPercent",fit.LengthPercent},{"followBody",fit.FollowBody},{"simulateCloth",fit.SimulateCloth}};
+    if (fit.FollowPose.has_value()) { result["followPose"] = *fit.FollowPose; }
+    if (fit.Fabric!=GarmentFabric::Standard) { result["garmentFabric"]=static_cast<unsigned>(fit.Fabric); }
     if (source) {
         const auto& m = spec.CustomFabric;
         result["custom"] = {{"asset",source},{"reference",static_cast<unsigned>(spec.ReferenceBody)},
@@ -367,13 +520,22 @@ Json SaveGarment(const GarmentData& garment,std::size_t body,std::size_t source)
     }
     return result;
 }
-ModelHandle ReadGarment(const Json& recipe,const std::unordered_map<std::uint64_t,ModelHandle>& models) {
+ModelHandle ReadGarment(const Json& recipe,const std::unordered_map<std::uint64_t,ModelHandle>& models,std::uint64_t version) {
     const auto body = UInt(recipe.at("body"));
     Require(models.contains(body) && CanFitGarments(*models.at(body)),"Invalid garment body reference.");
     GarmentSpec spec;
-    spec.Style = static_cast<GarmentStyle>(UInt(recipe.at("style"),static_cast<unsigned>(GarmentStyle::Custom)));
+    const auto lastStyle=version>=ExtendedGarmentSceneVersion ? GarmentStyle::HoodedCloak : GarmentStyle::Custom;
+    spec.Style = static_cast<GarmentStyle>(UInt(recipe.at("style"),static_cast<unsigned>(lastStyle)));
     spec.Fit = {Float(recipe.at("size")),Float(recipe.at("shoeLengthMm")),Float(recipe.at("widthPercent")),
-        Float(recipe.at("lengthPercent")),recipe.at("followBody").get<bool>(),recipe.at("simulateCloth").get<bool>()};
+        Float(recipe.at("lengthPercent")),recipe.at("followBody").get<bool>(),recipe.at("simulateCloth").get<bool>(),{}};
+    if (recipe.contains("followPose")) {
+        Require(version >= GarmentPoseSceneVersion,"Explicit garment pose following requires Scene v24.");
+        spec.Fit.FollowPose = recipe.at("followPose").get<bool>();
+    }
+    if (recipe.contains("garmentFabric")) {
+        Require(version>=GarmentFabricSceneVersion,"Garment fabric presets require Scene v30.");
+        spec.Fit.Fabric=static_cast<GarmentFabric>(UInt(recipe.at("garmentFabric"),static_cast<unsigned>(GarmentFabric::BodyHugging)));
+    }
     Require(spec.Style != GarmentStyle::Custom || recipe.contains("custom"),"Invalid custom garment recipe.");
     if (recipe.contains("custom")) {
         const auto& custom = recipe.at("custom");
@@ -685,6 +847,11 @@ Result<void> SaveScene(const Scene& scene, const std::filesystem::path& path, st
             const auto id = assetIds.size()+1;
             if (const auto& garment = model->Garment) {
                 version = std::max(version,GarmentSceneVersion);
+                if (garment->Spec.Fit.FollowPose.has_value()) { version = std::max(version,GarmentPoseSceneVersion); }
+                if (garment->Spec.Fit.Fabric!=GarmentFabric::Standard) { version=std::max(version,GarmentFabricSceneVersion); }
+                if (garment->Spec.Style==GarmentStyle::Dress || garment->Spec.Style==GarmentStyle::HoodedCloak) {
+                    version=std::max(version,ExtendedGarmentSceneVersion);
+                }
                 const auto source = garment->Spec.Source ? assetIds.at(garment->Spec.Source.get()) : 0;
                 root["assets"].push_back({{"id",id},{"garment",SaveGarment(*garment,assetIds.at(garment->Body.get()),source)}});
                 assetIds.emplace(model.get(),id);
@@ -692,6 +859,13 @@ Result<void> SaveScene(const Scene& scene, const std::filesystem::path& path, st
             }
             if (model->Terrain) {
                 version = std::max(version, TerrainSceneVersion);
+                if (const auto& surface=model->Terrain->Surface()) {
+                    version=std::max(version,std::ranges::any_of(surface->Layers,HasTerrainDetail) ?
+                        TerrainDetailSceneVersion:TerrainSurfaceSceneVersion);
+                    if (std::ranges::any_of(surface->Layers,HasLargeTerrainTile)) {
+                        version=std::max(version,LargeTerrainTileSceneVersion);
+                    }
+                }
                 root["assets"].push_back({{"id",id},{"terrain",Terrain(*model->Terrain)}});
                 assetIds.emplace(model.get(),id);
                 return;
@@ -778,6 +952,18 @@ Result<void> SaveScene(const Scene& scene, const std::filesystem::path& path, st
             version = std::max(version,StudioSceneVersion);
             root["studioLighting"] = {{"rotation",environment.RotationRadians},{"intensity",environment.Intensity}};
         }
+        if (const auto& sky = scene.GetAtmosphereSky()) {
+            version = std::max(version,DynamicSkySceneVersion);
+            root["atmosphere"] = WriteAtmosphere(*sky);
+        }
+        if (const auto& water=scene.GetWaterSurface()) {
+            version=std::max(version,WaterSceneVersion);
+            root["water"]={{"center",Vector(water->Center)},
+                {"halfSize",Json::array({water->HalfSizeMeters[0],water->HalfSizeMeters[1]})},
+                {"shallow",Vector(water->ShallowColor)},{"deep",Vector(water->DeepColor)},
+                {"clarity",water->ClarityMeters},{"ripples",water->RippleStrength},
+                {"time",water->TimeSeconds},{"animate",water->Animate}};
+        }
         root["version"] = version;
         if (version >= ParticleSceneVersion && !hasParticles) { root["particleEffects"] = Json::array(); }
         root["camera"] = {{"position",Vector(c.Position)},{"target",Vector(c.Target)},{"up",Vector(c.Up)},
@@ -798,7 +984,7 @@ Result<void> SaveScene(const Scene& scene, const std::filesystem::path& path, st
 Result<SceneArchive> LoadScene(const std::filesystem::path& path, AssetRegistry& registry) {
     try {
         const auto root = ReadJson(path); const auto version = UInt(root.at("version"));
-        Require(detail::MatchesDocumentFormat(root.at("format"), "MinvexScene") && (version >= 1 && version <= StudioSceneVersion),"Unsupported scene format/version.");
+        Require(detail::MatchesDocumentFormat(root.at("format"), "MinvexScene") && (version >= 1 && version <= ExtendedGarmentSceneVersion),"Unsupported scene format/version.");
         const auto& assets = root.at("assets"); const auto& objects = root.at("objects");
         Require(assets.is_array() && assets.size() <= MaxAssets,"Invalid scene asset list.");
         Require(objects.is_array() && objects.size() <= MaxObjects,"Invalid scene object list.");
@@ -866,11 +1052,27 @@ Result<SceneArchive> LoadScene(const std::filesystem::path& path, AssetRegistry&
         }
         const auto& l = root.at("light");
         scene.Sun = {Vector(l.at("direction")),Vector(l.at("color")),Float(l.at("intensity")),Float(l.at("ambient"))};
-        Require(root.contains("studioLighting") == (version >= StudioSceneVersion), "Studio lighting requires Scene v23.");
-        if (version >= StudioSceneVersion) {
+        const bool hasStudio = root.contains("studioLighting");
+        Require((!hasStudio || version >= StudioSceneVersion) && (version != StudioSceneVersion || hasStudio),
+            "Studio lighting requires Scene v23 or later.");
+        if (hasStudio) {
             const auto& studio = root.at("studioLighting");
             scene.SetEnvironmentLighting({.RotationRadians=Float(studio.at("rotation")),
                 .Intensity=Float(studio.at("intensity")),.Studio=true});
+        }
+        const bool hasAtmosphere = root.contains("atmosphere");
+        Require((!hasAtmosphere || version >= AtmosphereSceneVersion) &&
+                ((version != AtmosphereSceneVersion && version != DynamicSkySceneVersion) || hasAtmosphere),
+                "Atmosphere requires Scene v27 or later.");
+        if (hasAtmosphere) { scene.SetAtmosphereSky(ReadAtmosphere(root.at("atmosphere"),version)); }
+        Require(!root.contains("water") || version >= WaterSceneVersion,"Water requires Scene v29.");
+        if (root.contains("water")) {
+            const auto& water=root.at("water");
+            const auto& size=water.at("halfSize");
+            Require(size.is_array() && size.size()==2,"Water half-size requires two components.");
+            scene.SetWaterSurface(WaterSurface{Vector(water.at("center")),{Float(size[0]),Float(size[1])},
+                Vector(water.at("shallow")),Vector(water.at("deep")),Float(water.at("clarity")),
+                Float(water.at("ripples")),Float(water.at("time")),water.at("animate").get<bool>()});
         }
         if (version >= 3) {
             const auto& points=root.at("pointLights");const auto& spots=root.at("spotLights");Require(points.is_array() && spots.is_array() && points.size()+spots.size() <= MaxLocalLights,"Invalid local light arrays.");
@@ -889,7 +1091,7 @@ Result<SceneArchive> LoadScene(const std::filesystem::path& path, AssetRegistry&
         for (const auto& asset : assets) {
             if (asset.contains("garment")) { continue; }
             if (asset.contains("terrain") || asset.contains("human")) {
-                auto model = asset.contains("human") ? Human(asset.at("human")) : MakeTerrainModel(Terrain(asset.at("terrain")));
+                auto model = asset.contains("human") ? Human(asset.at("human")) : MakeTerrainModel(Terrain(asset.at("terrain"),version));
                 models.emplace(UInt(asset.at("id")),model);
                 archive.Assets.push_back(std::move(model));
                 continue;
@@ -903,7 +1105,7 @@ Result<SceneArchive> LoadScene(const std::filesystem::path& path, AssetRegistry&
         }
         for (const auto& asset : assets) {
             if (!asset.contains("garment")) { continue; }
-            auto model = ReadGarment(asset.at("garment"),models);
+            auto model = ReadGarment(asset.at("garment"),models,version);
             models.emplace(UInt(asset.at("id")),model);
             archive.Assets.push_back(std::move(model));
         }

@@ -1,4 +1,11 @@
 {
+  "libwebp": {
+    "source": "https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.6.0.tar.gz",
+    "version": "1.6.0",
+    "archiveSha256": "e4ab7009bf0629fd11982d4c2aa83964cf244cffba7347ecd39019a9e38c4564",
+    "license": "BSD-3-Clause (libwebp/COPYING), additional grant in libwebp/PATENTS",
+    "build": "Scalar static decoder sources in minvex_asset_codecs"
+  },
   "imguizmo": {
     "source": "https://github.com/CedricGuillemet/ImGuizmo",
     "revision": "105e4fde45e4e74aae8973d98750820ef7aca7e2",

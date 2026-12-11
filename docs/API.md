@@ -1,6 +1,6 @@
 # Minvex API
 
-**C++20 Graphics SDK · Version 1.4.0 · Namespace `lv`**
+**C++20 Graphics SDK · Version 1.4.1 · Namespace `lv`**
 
 모듈별 주요 타입과 API를 정리한 사용 안내임. 전체 선언은 연결된 공개 헤더에서 확인할 수 있음.
 
@@ -29,6 +29,60 @@ target_link_libraries(my_viewer PRIVATE minvex::viewer)
 
 공개 헤더 경로는 `<minvex/...>`, CMake 옵션 접두사는 `MINVEX_`, SDK 데이터 경로는 `share/minvex`임. 이전 이름의 패키지·타깃·헤더 별칭은 제공하지 않으므로 SDK 소비자는 참조를 갱신하고 다시 빌드해야 함. 문서 형식은 새 저장 시 Minvex 식별자를 쓰며 이름 변경 이전의 Scene·Pose·Quality·Editor 설정 식별자는 읽기 호환을 유지함. C++ 네임스페이스는 기존 `lv`를 사용함.
 
+## 기능을 조합하는 방법
+
+먼저 결과를 어디서 사용할지 정하면 필요한 모듈과 갱신 시점을 좁힐 수 있습니다. 동일한 `lv::Scene`을 파일로 저장하거나 서로 다른 호스트에서 그릴 수 있습니다.
+
+| 만들려는 결과 | 구현 흐름 | 따라갈 코드 |
+|---|---|---|
+| 모델 파일 일괄 처리 | `AssetRegistry::LoadModel`로 입력을 읽고 불변 모델을 검사합니다. 버전 비교에는 `CompareModelVersions`를 연결합니다. 이 조합의 CMake 컴포넌트는 `assets model_comparison`입니다. | [Asset 로딩](#asset-로딩과-scene-구성) · [비교 API](#모델-버전-비교) |
+| 여러 모델을 담은 편집용 장면 | 모델마다 객체를 만들고 바운드로 배치한 뒤 `SetUserKey`, `FrameScene`, `SaveScene`을 호출합니다. 다시 열면 저장한 키로 새 객체 ID를 찾습니다. | [CPU 장면 생성 예제](../examples/SdkConsumer/ComposeScene.cpp) · [사용자 키](#scene-사용자-키와-메타데이터) |
+| 입력에 반응하는 움직임·효과 | 입력 콜백이 동작을 선택하고 프레임 콜백은 경과 시간으로 장면을 갱신합니다. 애니메이션·천·파티클을 직접 진행하는 항목은 해당 `ViewerRunOptions::Advance*`를 끕니다. | [입력과 갱신](../examples/QuickStart/Procedural.cpp) · [스키닝](../examples/QuickStart/Skinning.cpp) · [파티클](../examples/Particles/Main.cpp) |
+| 전신의 충돌 줄이기 | `MakeHumanoidIK()` 또는 직접 만든 `FullBodyIK`에 장애물을 추가하고 `SetFullBodyIK()`로 등록합니다. | [전신 충돌 회피 IK](#전신-충돌-회피-ik) · [의자 예제](../examples/QuickStart/SeatedAgent.cpp) |
+| 재생 중 손·발을 목표에 맞추기 | 애니메이션 갱신 후 `EvaluatePoseBeforeIK()`에서 목표를 정하고 `SetIKTargets()`를 호출합니다. 이어서 천을 갱신하면 옷과 몸이 같은 자세를 사용합니다. | [두 뼈 IK](#런타임-두-뼈-ik) · [손과 허벅지 접촉 예제](../examples/QuickStart/WardrobeScene.h) |
+| 경로 탐색 결과를 3D로 재생 | `lv::Simulation`에서 이동 명령과 고정 틱을 처리합니다. 에이전트의 위치를 Scene 객체에 반영하면 배치 실행과 대화형 재생에서 이동 로직을 공유할 수 있습니다. | [시뮬레이션 API](#시뮬레이션-에이전트와-경로-탐색) · [공장 예제](../examples/QuickStart/Factory.cpp) |
+| 기존 앱의 뷰포트 또는 오프스크린 이미지 | 호스트가 장치와 렌더 타깃을 소유합니다. 정지 화면은 로드 후 `Render`를 호출하고, 재생은 호스트 시간에 맞춰 `Update` 후 `Render`를 호출합니다. | [장면 캡처](../examples/QuickStart/SceneHandoff.cpp) · [Embedded 수명 계약](#embedded-runtime) |
+| 브라우저와 네이티브 앱이 공유하는 장면 | 장면 초기화와 업데이트를 `Scene&`을 받는 C++ 코드에 두고 창의 입력이나 브라우저 메시지를 호스트에서 연결합니다. | [공유 장면](../examples/QuickStart/ProceduralScene.h) · [브라우저 진입점](../examples/QuickStart/WebScene.cpp) · [WebAssembly](#webassembly-binding) |
+
+### 모델에서 장면을 만들고 다시 열기
+
+`minvex_compose_scene`은 CPU 전용 SDK에서도 실행됩니다. 출력 경로 다음에 모델 경로를 한 개 이상 넘기면 원본 크기를 유지해 나란히 놓고 `item.1`, `item.2` 순서로 키를 붙입니다. 같은 원본 파일도 여러 객체로 배치할 수 있습니다. 16:9 정사영 카메라는 배치 전체의 바운드에 맞춥니다. 부모 출력 디렉터리는 미리 준비하세요. 편집한 장면을 옮길 때는 외부 모델과 텍스처의 상대 경로를 유지합니다.
+
+```sh
+cmake -S "<sdk>/share/minvex/examples/SdkConsumer" -B compose-build -G Ninja "-DCMAKE_PREFIX_PATH=<sdk>" -DCMAKE_BUILD_TYPE=Release -DCMAKE_TRY_COMPILE_CONFIGURATION=Release
+cmake --build compose-build --target minvex_compose_scene
+./compose-build/minvex_compose_scene parts.mvxscene.json "<sdk>/share/minvex/examples/assets/MaintenanceGearbox.glb" "<sdk>/share/minvex/examples/assets/MaintenanceGearboxAlt.glb"
+```
+
+Windows에서는 SDK와 같은 MSVC x64 Developer PowerShell에서 실행하고 실행 파일 이름에 `.exe`를 붙입니다. 네이티브 Quick Start의 `minvex_scene_handoff view parts.mvxscene.json 3`은 저장된 카메라로 세 프레임을 표시합니다. `capture parts.mvxscene.json parts.ppm`은 같은 장면을 640×360으로 그립니다. 파일을 입력하면 장면 자체를 열고, `create`가 만든 디렉터리를 입력하면 해당 예제의 UI와 이벤트도 연결합니다. [기어박스 배치 씬](../examples/assets/GearboxVariants.mvxscene.json) · [렌더 결과](../examples/QuickStart/reference/gearbox-variants.png)
+
+## 작업별 예제 찾기
+
+Editor에서 바로 열려면 [고산 측량 씬](#지형-격자와-측량)이나 [전망대·물가 씬](#수면)을 선택하세요. C++에서 동작을 구현할 때는 아래 예제 소스에서 시작하세요.
+
+아래 타깃은 설치 SDK에서 빌드할 이름입니다. 첫 장면은 Quick Start 기본 구성, 다른 Quick Start 장면은 전체 예제 구성에서 선택합니다. 입력 파일 이름은 함께 제공되는 `examples/assets` 기준입니다. 필요한 컴포넌트와 저장 형식은 사용하는 SDK의 `share/minvex/sdk-manifest.json`에서 확인하세요. 창을 여는 앱은 `minvex::viewer`를 연결합니다. 아래의 추가 타깃은 해당 기능을 앱에 넣을 때 사용합니다.
+
+| 하고 싶은 일 | 빌드 타깃과 소스 | 첫 공개 헤더 · 추가 타깃 | 실행 입력 |
+|---|---|---|---|
+| 창에 모델 표시 | `minvex_quickstart` · [Main.cpp](../examples/QuickStart/Main.cpp) | [Viewer.h](../include/minvex/Viewer.h) | `--frames 3` 또는 모델 경로 |
+| 창 없이 GLB 검사 | `minvex_sdk_cpu` · [Cpu.cpp](../examples/SdkConsumer/Cpu.cpp) | [Asset.h](../include/minvex/Asset.h) · 모델 로드·검사는 `minvex::assets` | 모델 경로와 출력 디렉터리. SdkConsumer에서 빌드 |
+| 창 없이 모델을 배치해 장면 저장 | `minvex_compose_scene` · [ComposeScene.cpp](../examples/SdkConsumer/ComposeScene.cpp) | [Viewer.h](../include/minvex/Viewer.h) · `minvex::viewer` | 출력 `.mvxscene.json` 경로, 모델 경로 한 개 이상. SdkConsumer에서 빌드 |
+| GLB 정비 매뉴얼·부품 분해 | `minvex_maintenance` · [Maintenance.cpp](../examples/QuickStart/Maintenance.cpp) | [Viewer.h](../include/minvex/Viewer.h) · [Ui.h](../include/minvex/Ui.h) | `MaintenanceGearbox.glb`, 대체 모델은 `--replacement`로 지정 |
+| 조립 부품 선택·측정 | `minvex_inspection_viewer` · [Inspection.cpp](../examples/QuickStart/Inspection.cpp) | [Inspection.h](../include/minvex/Inspection.h) · `minvex::inspection` | `SharedBox.glb` |
+| 제품 옵션 적용 | `minvex_product_viewer` · [Product.cpp](../examples/QuickStart/Product.cpp) | [ProductConfigurator.h](../include/minvex/ProductConfigurator.h) · `minvex::product_configurator` | `AccessoryStand.mvxcatalog.json` |
+| 모델 두 버전 비교 | `minvex_comparison_viewer` · [Comparison.cpp](../examples/QuickStart/Comparison.cpp) | [ModelComparison.h](../include/minvex/ModelComparison.h) · `minvex::model_comparison` | `MaintenanceGearbox.glb`, 이어서 `MaintenanceGearboxAlt.glb` |
+| 설비의 관절·센서 기록 재생 | `minvex_robot_replay` · [RobotReplay.cpp](../examples/QuickStart/RobotReplay.cpp) | [RobotReplay.h](../include/minvex/RobotReplay.h) · `minvex::robot_replay` | `RobotArm.mvxreplay.json` |
+| 한 캐릭터의 의상·성별·동작 선택 | `minvex_wardrobe_fitting` · [WardrobeFitting.cpp](../examples/QuickStart/WardrobeFitting.cpp) | `minvex::viewer` · `minvex::scene_io` · [Garment.h](../include/minvex/Garment.h) | 버튼으로 제자리 걷기·달리기·앉기와 착장 교체. `--precise`로 정밀 천 접촉 |
+| 인체 착장 비교 / 접촉 검사 | `minvex_wardrobe` · [Wardrobe.cpp](../examples/QuickStart/Wardrobe.cpp) / `minvex_fit_review` · [FitReview.cpp](../examples/QuickStart/FitReview.cpp) | [Garment.h](../include/minvex/Garment.h) · [FitReview.h](../include/minvex/FitReview.h) · 검수는 `minvex::fit_review` · `minvex::embedded` | 각각 `--showcase` / `--sizes S L`. 동봉한 의상 사용 |
+| 바람과 몸의 움직임에 반응하는 천 | `minvex_cloth` · [Cloth.cpp](../examples/QuickStart/Cloth.cpp) | [Cloth.h](../include/minvex/Cloth.h) · [Scene.h](../include/minvex/Scene.h) | 인자 없이 실행. W로 바람 전환 |
+| FBX 인체 동작 재생 | `minvex_human_motion` · [HumanMotion.cpp](../examples/QuickStart/HumanMotion.cpp) | [HumanAnimation.h](../include/minvex/HumanAnimation.h) | `MINVEX_HUMAN_ANIMATION_DIR`에 로컬 FBX 팩 지정 |
+| 로봇의 경로·장애물 / 보행 후 착석 | `minvex_factory` · [Factory.cpp](../examples/QuickStart/Factory.cpp) / `minvex_seated_agent` · [SeatedAgent.cpp](../examples/QuickStart/SeatedAgent.cpp) | [Simulation.h](../include/minvex/Simulation.h) · `minvex::simulation` · 착석은 `minvex::fit_review`도 필요 | 공장은 인자 없이 실행. 착석은 아래 [FBX·컴포넌트 조건](#에이전트-착석과-의상-검수) 참조 |
+| 야외 지형 만들기·두 점 측량 | `minvex_survey` · [Survey.cpp](../examples/QuickStart/Survey.cpp) | [Terrain.h](../include/minvex/Terrain.h) · [Environment.h](../include/minvex/Environment.h) | 인자 없이 고산 지형, 수치 확인은 `SurveySlope.csv --exercise` |
+| 상자 적재·중력 미리보기 | `minvex_load_planning` · [LoadPlanning.cpp](../examples/QuickStart/LoadPlanning.cpp) | [Physics.h](../include/minvex/Physics.h) · `minvex::physics` | `--exercise`. `physics` 컴포넌트 필요 |
+| 장면 저장·다른 호스트에서 렌더링 | `minvex_scene_handoff` · [SceneHandoff.cpp](../examples/QuickStart/SceneHandoff.cpp) | [SceneIO.h](../include/minvex/SceneIO.h) · [EmbeddedRenderer.h](../include/minvex/EmbeddedRenderer.h) · `minvex::scene_io` · `minvex::embedded` | `create MODEL DIRECTORY`, `view DIRECTORY_OR_SCENE [FRAMES]`, `capture DIRECTORY_OR_SCENE OUTPUT.ppm` |
+
+소스 루트에서 설비 재생과 피팅 검수의 **빌드 타깃**은 각각 `minvex_robot_replay_viewer`, `minvex_fit_review_viewer`입니다. 실행 파일 이름은 위 표와 같습니다. 기본 큐브는 설치 SDK용 Quick Start 프로젝트에서 빌드합니다. [빌드 위치와 실행 방법](../README.md#설치-sdk로-첫-장면-실행)
+
 ## 모듈별 주요 API
 
 | 모듈 / 헤더 | 주요 타입·함수 |
@@ -40,7 +94,7 @@ target_link_libraries(my_viewer PRIVATE minvex::viewer)
 | **assets** · [HumanAnimation.h](../include/minvex/HumanAnimation.h) | `HumanAnimationPackHandle`, `LoadHumanAnimationPack()`, `WithHumanAnimations()`. 클립이 없는 호환 인체에 FBX 모션을 리타기팅 |
 | **scene** · [Scene.h](../include/minvex/Scene.h) | `Scene`, `ObjectId`, `Camera`, `AmbientLight`, `DirectionalLight`, `PointLight`, `SpotLight`, `RectLight`, `LocalShadowSettings`. `AddModel()`, `CreateObject()`, `SetParent()`, `SetTransform()`, `SetModel()`, `GetMaterial/SetMaterial/ResetMaterial`, `GetAnimation()`, `UpdateAnimations()`, `SceneAnimationEvent`, `PollAnimationEvents/DispatchAnimationEvents()` |
 | **scene** · [Particles.h](../include/minvex/Particles.h) | `ParticleEffectHandle`, `ParticleEmitter`, `ParticleEventRoute`, `ParticleGeometry`, `ParticleSimulation`, `ParticleModuleGraph`, `ParticleSprite`. `MakeParticleEffect()`, `LoadParticleTexture()`, `Scene::SetParticleEffect/GetParticleEffect/SeekParticles/UpdateParticles`, `PollParticleEvents/ParticleCount/CollectParticleSprites` |
-| **animation** · [Animation.h](../include/minvex/Animation.h) | `SkeletonAsset`, `SkinAsset`, `PoseAsset`, `PoseBuffer`, `PoseChannels`, `AdditivePose/AdditiveAnimationState`, `AnimationClip`, `AnimationEvent/AnimationEventTrack/AnimationEventOccurrence`, `AnimationBlendState`, `BlendTreeDesc/BlendTreeAsset/BlendTreeState`, `MorphTrack`, `MorphPose`, `AnimationPlayer`. `EvaluateAnimation()`, `BlendPoses()`, `ComposePose()`, `CreateBlendTree()`, `EvaluateBlendWeights/EvaluateBlendTree()`, `Play/PlayBlendTree()`, `CrossFade()`, `SetBlendParameter()`, `Seek/SeekBlendTree()`, `EvaluatePose/Evaluate()`, `SetAdditiveAnimation()`, `MakeAdditivePose/ApplyAdditivePose()`, `CapturePose()` |
+| **animation** · [Animation.h](../include/minvex/Animation.h) | `SkeletonAsset`, `SkinAsset`, `PoseAsset`, `PoseBuffer`, `PoseChannels`, [`TwoBoneIKTarget`·`SolveTwoBoneIK()`·`SetIKTargets()`](#런타임-두-뼈-ik), [`FullBodyIK`·`SolveFullBodyIK()`·`MakeHumanoidIK()`](#전신-충돌-회피-ik), `AdditivePose/AdditiveAnimationState`, `AnimationClip`, `AnimationEvent/AnimationEventTrack/AnimationEventOccurrence`, `AnimationBlendState`, `BlendTreeDesc/BlendTreeAsset/BlendTreeState`, `MorphTrack`, `MorphPose`, `AnimationPlayer`. `EvaluateAnimation()`, `BlendPoses()`, `ComposePose()`, `CreateBlendTree()`, `EvaluateBlendWeights/EvaluateBlendTree()`, `Play/PlayBlendTree()`, `CrossFade()`, `SetBlendParameter()`, `Seek/SeekBlendTree()`, `EvaluatePose/Evaluate()`, `SetAdditiveAnimation()`, `MakeAdditivePose/ApplyAdditivePose()`, `CapturePose()` |
 | **scene_io** · [SceneIO.h](../include/minvex/SceneIO.h), [PoseIO.h](../include/minvex/PoseIO.h) | `SceneArchive`, `SaveScene(scene, path, library={})`, `LoadScene(path, registry)`, `SavePose(pose, skeleton, path)`, `LoadPose(path, skeleton)` |
 | **viewer** · [Viewer.h](../include/minvex/Viewer.h) | `ViewerOptions`, `ModelOptions`, `ViewerRunOptions`, `Viewer`. `AddModel()`, `AddModelAsync()`, `GetAssetLoad()`, `CommitModelLoad()`, `SetHotReload()`, `SetCamera()`, `ProcessInput()`, `PickObject()`, `SetMaterial/ResetMaterial`, `SetQuality()`, `CrossFadeAnimation()`, `PlayBlendTree/SetBlendParameter/SeekBlendTree`, `SetAdditiveAnimation/SetAdditiveWeight/SetAdditiveMask/SeekAdditive/ClearAdditiveAnimation`, `GetScene()`, `Run()` |
 | **embedded** · [EmbeddedRenderer.h](../include/minvex/EmbeddedRenderer.h) | `HostGraphicsContext`, `HostRenderTarget`, `EmbeddedFrameOptions`, `EmbeddedRenderer`. `Initialize()`, `Update()`, `Render()`, `WaitIdle()`, `DetachTarget()`, `Shutdown()` |
@@ -224,7 +278,7 @@ scene.SetHumanMeasurements(person, body);
 
 키는 135–215cm, 몸무게는 35–155kg입니다. 다리와 몸통 길이를 함께 지정하면 머리와 목에 키의 12.5–22.5%가 남아야 합니다. 음수, 비유한 값, 모델의 관절 비율이나 단면 범위를 벗어난 조합은 `std::invalid_argument`로 거부합니다. Scene 편집은 해당 Scene의 호출자 스레드에서 실행합니다. 체형 교체 시 개별 재질, 소켓, 기준 자세에 대한 수동 본 변형을 보존하며 새 기준 자세와 호환되지 않는 공유 스켈레톤 바인딩은 교체 전에 거부합니다. 길이가 다른 모델에 저장된 Pose를 재사용하려면 대상 리그에 맞춰 리타기팅해야 합니다.
 
-Editor의 **Hierarchy → + Human**에서 모델을 추가한 뒤 **Inspector → Body measurements → Apply measurements**로 적용합니다. 장면 v21부터 프리셋과 입력 치수를 포함하며 열 때 메시와 리그를 복원합니다. Reader는 v1–v23를 지원합니다. 설치 SDK를 사용하는 C++ 프로젝트는 새 헤더와 라이브러리를 함께 적용해 다시 빌드합니다.
+Editor의 **Hierarchy → + Human**에서 모델을 추가한 뒤 **Inspector → Body measurements → Apply measurements**로 적용합니다. 장면 v21부터 프리셋과 입력 치수를 포함하며 열 때 메시와 리그를 복원합니다. Reader는 v1–v26를 지원합니다. 설치 SDK를 사용하는 C++ 프로젝트는 새 헤더와 라이브러리를 함께 적용해 다시 빌드합니다.
 
 ### 인체 애니메이션 팩
 
@@ -258,15 +312,52 @@ scene.UpdateCloth(1.0 / 60.0);
 
 `Size`의 -1, 0, 1, 2, 3은 S, M, L, XL, XXL에 대응하며 중간값을 허용합니다. 사이즈 단계는 패턴의 그레이딩 비율입니다. `WidthPercent`와 `LengthPercent`는 75–135 범위입니다. 신발의 `ShoeLengthMm`는 230–290mm를 받습니다. **Fit to body**(`FollowBody=true`)는 입력한 체형에 맞춰 패턴을 다시 계산합니다. **Fixed pattern**(`FollowBody=false`)은 내장 의상에서 착용자와 같은 기본 인체 프리셋의 치수를 사용하고, 외부 의상에서 `ReferenceBody` 기준의 소스 패턴을 사용합니다. 상품별로 제작한 메시를 비교하려면 외부 의상과 고정 패턴을 함께 사용합니다. `Size=0`, `WidthPercent=100`, `LengthPercent=100`을 쓰면 추가 그레이딩 없이 배치합니다. 외부 신발은 고정 패턴에서도 `ShoeLengthMm`에 따라 길이 축이 맞춰집니다.
 
+현재 소스의 `GarmentFit::FollowPose`는 천 시뮬레이션의 스키닝 가이드와 자세별 늘어남·굽힘 기준을 제어합니다. 상품 패턴을 유지하면서 가이드를 사용하려면 `FollowBody=false`, `FollowPose=true`로 설정합니다. `FollowPose=false`는 가이드를 끄며 고정점·충돌은 계속 적용됩니다. 값을 비워 두면 `FollowBody`를 따릅니다. Scene v24는 명시한 값을 기록하고 이전 레시피는 이 기본 동작을 따릅니다. [Garment.h](../include/minvex/Garment.h)
+
+`GarmentFit::Fabric`은 원단의 피팅 방식입니다. 기본값 `lv::GarmentFabric::Standard`는 패턴의 여유와 퍼짐을 유지합니다. `lv::GarmentFabric::BodyHugging`은 착용자의 표면을 기준으로 여유를 줄이고 늘어남과 굽힘을 제한합니다. 스커트는 허리부터 밑단까지 높이별로 두 다리를 함께 감싸는 외곽선을 따릅니다. 밀착 스커트의 패턴 폭은 착용자 단면으로 정해지므로 `WidthPercent`와 `Size`의 폭 배율은 적용되지 않습니다. `LengthPercent`와 `Size`의 길이 배율은 유지됩니다. 움직임과 충돌 보정에 필요한 간격이 남으며 원본의 색상·텍스처는 유지됩니다. 원단 의상에서 `FollowBody=true`로 사용합니다. 고정 패턴이나 신발·액세서리에 밀착 원단을 지정하면 `MakeGarmentModel`이 `std::invalid_argument`를 던집니다.
+
+```cpp
+lv::GarmentSpec skirt{};
+skirt.Style = lv::GarmentStyle::PleatedSkirt;
+skirt.Source = assets.LoadModel(skirtPath);
+skirt.Fit.Fabric = lv::GarmentFabric::BodyHugging;
+auto fitted = lv::MakeGarmentModel(body, skirt);
+```
+
+밀착 설정을 사용한 장면은 Scene v30으로 저장합니다. 설정이 없는 이전 장면은 `Standard`로 읽습니다. 설치 SDK의 CMake 변수 `Minvex_GARMENT_FABRIC_SCENE_VERSION`에서 해당 버전을 확인할 수 있습니다.
+
 `model->Garment->FitReport`에서 요청값(`Requested`), 기준 인체(`PatternReference`), 체형 맞춤 여부(`BodyAdapted`)와 자세 적용 전 메시 경계(`RestBoundsMeters`)를 읽습니다. 신발은 그레이딩 직후의 길이(`ShoeLengthAfterGradingMm`), 발 여유를 적용한 패턴 길이(`AppliedShoeLengthMm`), 발 여유로 길이를 늘렸는지(`ShoeLengthIncreasedForClearance`)를 제공하며 `FittedShoeLengthMm`도 패턴 길이를 계속 반환합니다. 밑창 등 디테일을 포함한 메시 전체 치수는 경계에서 읽습니다.
 
-원단은 고정점과 본을 따라 움직입니다. 천 솔버는 상·하의의 인체 캡슐 충돌 뒤 자세를 적용한 인체 삼각형 표면을 사용해 움직이는 천 정점의 근거리 관통을 보정합니다. 내장 와이드진·반바지는 각 바짓가랑이를 해당 다리에 바인딩하고, 가랑이 주변의 긴 변은 중점에서도 인체 접촉을 샘플링합니다. 카탈로그 상의는 착용자의 가슴 단면에 맞춰 옆선의 여유를 조절하고, 몸판에 가까운 흉곽의 스키닝 가중치를 반영합니다. 플리츠 치마는 골반에서 양쪽 허벅지로 가중치를 분산하고, 앉을 때 두 다리를 함께 감싸는 충돌면을 사용합니다. 체형 맞춤 원단은 자세에 맞춘 늘어남과 굽힘 기준을 사용합니다. 신발과 액세서리는 부위별 본 자세를 따릅니다. `scene.InspectGarmentContact(worn)`은 화면과 독립적으로 LOD0 정점, 변의 중점, 면 중심을 샘플링합니다. 보고서는 검사 수, 최대 깊이, 허용오차를 넘은 지점의 의상 삼각형 번호와 월드 좌표를 담습니다. 기본 허용오차는 1mm이며 깊이는 현재 인체 표면의 가장 가까운 점까지의 거리입니다. 샘플 사이에 생기는 교차는 놓칠 수 있습니다. `GetGarmentColliders()`는 현재 의상에 적용되는 SDK 캡슐을 반환합니다. [천 시뮬레이션](#천-시뮬레이션)
+원단은 고정점과 본을 따라 움직입니다. 천 솔버는 상·하의의 인체 캡슐 충돌 뒤 자세를 적용한 인체 삼각형 표면을 사용해 움직이는 천 정점의 근거리 관통을 보정합니다. 내장 와이드진·반바지는 각 바짓가랑이를 해당 다리에 바인딩하고, 가랑이 주변의 긴 변은 중점에서도 인체 접촉을 샘플링합니다. 카탈로그 상의는 착용자의 가슴 단면에 맞춰 옆선의 여유를 조절하고, 몸판에 가까운 흉곽의 스키닝 가중치를 반영합니다. 플리츠 치마는 골반에서 양쪽 허벅지로 가중치를 분산하고, 앉을 때 두 다리를 함께 감싸는 충돌면을 사용합니다. 자세 가이드를 사용하는 원단은 자세에 맞춘 늘어남과 굽힘 기준을 사용합니다. 신발과 액세서리는 부위별 본 자세를 따릅니다. `scene.InspectGarmentContact(worn)`은 화면과 독립적으로 LOD0 정점, 변의 중점, 면 중심을 샘플링합니다. 보고서는 검사 수, 최대 깊이, 허용오차를 넘은 지점의 의상 삼각형 번호와 월드 좌표를 담습니다. 기본 허용오차는 1mm이며 깊이는 현재 인체 표면의 가장 가까운 점까지의 거리입니다. 샘플 사이에 생기는 교차는 놓칠 수 있습니다. `GetGarmentColliders()`는 본을 따라 움직이는 SDK 충돌 캡슐의 월드 좌표를 반환합니다. [천 시뮬레이션](#천-시뮬레이션)
 
 `InspectGarmentLayerContact(first, second)`는 같은 착용자의 서로 다른 두 의상에서 자세 또는 천 물리를 적용한 LOD0 삼각형을 검사합니다. 길이가 0.1mm를 넘는 비공면 교차 구간만 세고, `CrossingCount` 전체 개수와 시각화용 월드 좌표 구간을 최대 256개 반환합니다. 겹쳐 있는 면과 점 접촉은 집계 대상에서 제외됩니다. 잘못된 의상 조합은 `std::invalid_argument`로 보고합니다.
 
 의상 스타일과 함께 `Source`를 지정하면 해당 스타일의 치수와 바인딩을 원본 에셋에 적용합니다. 카탈로그 원본은 +Y 위쪽, +Z 앞쪽입니다. 후디·셔츠·티셔츠와 운동용 반바지는 T포즈 기준 패턴에 맞춰 제작했습니다. 몸통과 소매, 골반과 바짓단은 각각 봉제선을 공유합니다. 목둘레·커프스·허리 고정점에서 멀어질수록 천이 자세를 따라갈 때 허용되는 변위가 커집니다. 상의는 면 원단, 운동용 반바지는 나일론 원단의 직조 질감과 광택을 사용합니다. `GarmentSourceFilename(style)`은 원본 파일 이름을, `FindGarmentSourceDirectory(executable)`는 실행 파일과 작업 디렉터리 근처의 에셋 폴더를 반환합니다. 원본 파일과 UV·텍스처를 보존합니다. 착장 메시에서는 일부 GLB의 막힌 허리·목·밑단을 열고, 한 짝으로 제공된 신발은 반대쪽에 대칭으로 배치합니다. 원단의 `GarmentData::SimulationMesh`는 물리용 정점과 렌더링 정점의 연결을 소유합니다. 이때 `Pins`는 물리 메시 정점 번호이며 `GetClothSurface`와 두 접촉 검사 API는 표시되는 LOD0 메시를 사용합니다.
 
-카탈로그 상의는 몸판과 소매를 따로 맞춥니다. 소매의 가중치는 암홀부터 위팔·아래팔·손목으로 양팔 각각에 분포하며, 팔꿈치 부근에서는 위팔과 아래팔의 움직임을 함께 적용합니다. 하의는 높이별 단면과 좌우 바짓단을 맞춥니다. 착장 표면은 천 솔버의 변형된 삼각형과 실제 인체 메시 접촉을 반영합니다. 원본 하이힐의 서기 자세는 발목을 기울이고 발볼에서 앞발이 펴지게 합니다. 체형 맞춤 모드에서는 뒤꿈치·발바닥 중앙·발볼에서 인체의 발바닥과 신발 안쪽 면을 맞춥니다. 자동 서기 자세는 Clip, Blend Tree 또는 Leader Pose를 사용하지 않는 인체에 적용됩니다. 실시간 의상과 신발에는 자세·모델에 따라 일부 교차가 남을 수 있습니다.
+외부 의상 GLB를 사용할 때는 **Add garment → Fit imported asset → Pattern**에서 형태가 가까운 패턴을 고르고 가져온 에셋을 선택합니다. C++에서는 같은 패턴을 `GarmentSpec::Style`로 지정하고 `Source`에 원본 모델 핸들을 전달합니다. 한 재질의 정적 삼각형 프리미티브 하나를 사용하며 +Y가 위, +Z가 앞입니다. 소매를 내린 상의와 하의는 원본의 중심과 높이를 정규화하고 단면에서 몸판·소매·가랑이 위치를 추정합니다. 파일 이름을 바꿔도 같은 피팅을 적용합니다.
+
+glTF/GLB의 정적 `EXT_texture_webp` 텍스처는 내장 이미지, 데이터 URI 또는 로컬 파일에서 읽습니다. 디코딩한 RGBA 픽셀에는 `ImportSettings`의 이미지 크기와 메모리 한도가 적용됩니다.
+
+`GarmentCatalog()`는 이름, 파일명, 피팅 패턴으로 구성된 기본 제공 GLB 23종의 목록을 반환합니다. 목록의 수명은 프로그램 실행 기간과 같습니다. `FindGarmentSourceDirectory() / entry.Filename`에서 원본을 읽고 `entry.Style`을 지정합니다. 카탈로그의 여러 GLB가 같은 피팅 패턴을 공유할 수 있습니다.
+
+| 외부 메시 | 패턴 | 착용 시 적용되는 동작 |
+|---|---|---|
+| 반소매 폴로 셔츠 | `CrewNeckTee` | 몸판과 짧은 소매를 분리해 어깨와 위팔에 맞춤 |
+| 긴소매 스웨트셔츠 | `Hoodie` | 팔꿈치에서 위팔과 아래팔의 움직임을 혼합 |
+| 반바지 | `GymShorts` | 좌우 바짓단을 각 다리에 연결 |
+| 긴 바지·조거 | `WideLegJeans` | 좌우 밑단 단면의 중심을 찾아 끝을 막는 얕은 면을 열고 각 다리에 연결 |
+| 미니·맥시 스커트 | `PleatedSkirt` | 원본 높이와 상단·밑단 너비로 길이와 퍼짐을 추정하고 무릎 아래에서 정강이 움직임을 반영 |
+| 반소매 원피스 | `Dress` | 허리에서 몸판과 치마를 이어 두고, 연속된 치마가 두 다리 바깥을 감싸도록 피팅 |
+| 후드 달린 긴 망토 | `HoodedCloak` | 목둘레 위의 후드는 머리를 따라가고, 망토 자락은 별도 소매 없이 어깨 아래로 늘어짐 |
+| 한 짝의 운동화·워크부츠 | `Sneaker` | 신발 길이에 비례해 높이를 정하고 발목 위에서 발과 정강이의 움직임을 혼합 |
+
+원피스와 후드 망토에는 `Standard` 원단을 사용합니다. 두 패턴은 원본의 단면에서 허리 또는 후드와 자락의 경계를 추정합니다. 형상이 크게 다른 원본은 가져올 때 적합성 오류가 발생하거나 별도 정렬이 필요할 수 있습니다. 신발과 닿는 바지는 높은 신발 목의 옆면을 따라 이동할 수 있습니다. 빠른 동작에서 남은 교차는 접촉 검사로 확인할 수 있습니다.
+
+체형 맞춤 상의는 어깨 경사와 위팔 아래쪽, 갈비뼈 단면을 따라 재단합니다. 슬림핏·크루넥 티셔츠와 드레스 셔츠의 앞면은 배 표면을 따라 여유를 줄입니다. 원본 메시를 천으로 시뮬레이션하고 자세 추종을 켜면 어깨와 배는 기준 자세에서 찾은 피부 삼각형을 계속 추적합니다. 폭과 사이즈를 키우면 이 보정이 약해집니다. 후디는 배 부분과 시보리에 루즈핏 여유를 둡니다.
+
+보이는 `HighHeel`을 착용하면 `Scene::EvaluatePose`는 수동 자세, 클립, 블렌드 트리 및 플레이어 IK 결과에 신발 접지 보정을 한 번 적용합니다. `GarmentData::Heels`의 왼발과 오른발 순서로 저장된 `PitchRadians`와 `Extents`는 재단된 굽과 앞창으로 계산한 발목 기울기와 발목 기준 신발 경계입니다. `HeelLiftMeters`는 서 있을 때의 기준 상승량입니다. 착석할 때는 골반 상승량을 줄이고 양쪽 다리 IK로 발목 위치를 맞춥니다. 발볼에서 앞발을 펴고, 들어 올린 발에는 원래 동작의 기울기를 점진적으로 적용합니다. `AnimationPlayer::Evaluate`와 캡처한 자세에는 이 착장 보정이 저장되지 않습니다.
+
+접지 보정은 좌우 밑창 아래를 월드 Y 방향으로 각각 탐색합니다. 보이는 지형과 정적 메시가 대상이며, 충돌 그룹을 0으로 설정한 객체는 탐색에서 빠집니다. 탐색 범위는 착용자 기준 바닥 부근에서 신발 길이와 모델 스케일에 비례합니다. 굽과 앞창 아래가 같은 경사면이면 발을 경사에 맞추고, 단차를 걸치면 높은 쪽에 맞춰 신발이 꺾이는 것을 방지합니다. 지면이 검출되지 않은 발에는 착용자 모델의 `Y=0`을 사용합니다. 다리 IK에는 편집 가능한 직접 연결 `Hip → Shin → Foot`과 양의 균일한 허벅지·정강이 로컬 스케일이 필요합니다. 이 조건이 맞지 않으면 기본 발목·발볼 회전과 서기 높이를 사용합니다. Leader Pose를 따르는 인체는 리더의 자세를 사용합니다.
 
 카탈로그 원단의 UV 솔기 양쪽은 위치와 변형을 공유합니다. 플리츠 치마는 같은 높이에서 인체의 바깥쪽 접촉점을 찾아 두 다리를 감쌉니다. 같은 인체가 착용 중인 핸드백의 몸체는 하의 시뮬레이션에 접촉과 마찰을 전달합니다. 핸드백 접촉에는 손 관절을 따르는 상자 근사를 사용합니다.
 
@@ -282,6 +373,14 @@ scene.WearGarment(body, hoodie);
 자체 기준 자세와 핀으로 피팅할 때는 `GarmentStyle::Custom`, `Source`, `ReferenceBody`, `Region`을 설정합니다. `Source`는 한 재질을 쓰는 단일 정적 삼각형 프리미티브입니다. **Source alignment** 또는 `OffsetMeters`, `RotationDegrees`, `SourceScale`로 지정한 인체 프리셋의 +Y 위쪽, +Z 앞쪽, 미터 단위 T자 자세에 정렬합니다. UV와 재질을 유지하고 형상과 노멀을 갱신합니다. 천 물리는 원본 정점 번호의 `CustomPins`와 `CustomFabric`으로 조절합니다. 핀 목록이 비어 있으면 위쪽 솔기를 고정합니다. **Show source alignment**는 정렬된 패턴의 미터 단위 치수, 기준 인체, 고정점과 충돌 캡슐을 표시합니다. 부품·프리미티브 개수, 리그와 모프 위반에는 내보내기 단계에서 수정할 항목이 표시됩니다. 천 메시 위상 오류에는 삼각형이나 정점 번호가 표시됩니다. 천의 정점·삼각형·인스턴스 제한은 `Cloth.h`를 따릅니다. 잘못된 입력은 `std::invalid_argument`로 보고합니다.
 
 의상 편집은 장면 소유 스레드에서 실행합니다. 장면 v22는 체형·사이즈·원단과 외부 소스 참조를 저장하며 로드 시 메시와 물리 바인딩을 재생성합니다. 스타일과 원본 소스가 함께 저장된 장면은 이 조합을 지원하는 SDK가 필요합니다. `Source`가 비어 있는 스타일은 내장 패턴으로 생성됩니다. 소스를 사용하는 장면은 파일 및 의존성도 함께 보관합니다. Editor의 **Apply fitting**은 Undo/Redo를 지원합니다.
+
+원피스와 후드 망토가 포함된 장면은 v31로 저장합니다. 설치한 CMake 패키지의 `Minvex_EXTENDED_GARMENT_SCENE_VERSION`에서 버전을 확인할 수 있습니다. `SetModel`과 `SetHumanMeasurements`로 착용자 체형을 교체하면 새 의상 메시의 접촉을 다음 물리 틱 전에 다시 계산합니다.
+
+#### 착장 기준 씬
+
+[WardrobeReference.mvxscene.json](../examples/assets/WardrobeReference.mvxscene.json)은 서 있는 남녀 프리셋에 여섯 착장을 배치합니다. 조거 밑단이 양쪽 발목을 따라 떨어지고, 원피스의 허리와 치맛단이 이어지며, 망토의 후드가 머리를 감싸고 자락은 어깨 아래로 늘어지는 모습을 비교할 수 있습니다. 기준 검사는 고정 자세에서 천을 2초간 갱신한 뒤 같은 착용자의 의상 쌍에 교차가 없고 인체 관통이 원단 3mm, 신발 8mm 아래인지 확인합니다. [씬 생성 코드](../examples/SdkConsumer/WardrobeReference.cpp) · [정면 기준 캡처](../examples/QuickStart/reference/wardrobe-fitting.png)
+
+Windows 소스 빌드의 `minvex_wardrobe_reference --view examples/assets/WardrobeReference.mvxscene.json`은 천이 정착한 상태에서 시작합니다. 하단의 **Walk** 버튼은 제자리 걷기를 재생하고 **Stand** 버튼은 저장한 착용 자세를 복원합니다. **Space**로도 전환할 수 있습니다. 로컬 인체 팩의 **Walking** 클립이 있으면 사용하고, 없으면 예제의 기본 보행 동작을 사용합니다. 데님 미니스커트에는 `GarmentFabric::BodyHugging`을 저장했고 검정 하이힐을 함께 맞췄습니다. Editor에서 같은 파일을 열면 착용자와 피팅을 편집할 수 있습니다.
 
 ## 파티클 효과
 
@@ -344,7 +443,7 @@ scene.UpdateParticles(1.0 / 60.0); // 수동 시뮬레이션 예
 
 **Play scene particles**, **Restart**, **Step**, **Speed**, **Preview time**은 Viewport 미리보기를 제어합니다. `SeekParticles()`는 시드와 현재 객체 변환을 기준으로 선택 효과의 생성을 다시 평가합니다. 재생·일시정지·시간 이동은 씬의 저장 상태에 영향을 주지 않습니다. **Frame emitter**는 씬 카메라를 편집합니다.
 
-Scene v16 이상은 이벤트·루트, 지형·메시 충돌, 렌더러, GPU 설정, 그래프와 v15의 기본 파티클 정보를 저장합니다. 공유 효과와 메시 모델은 한 번만 기록하며 파일 기반 메시와 PNG는 Scene에 대한 상대 경로를 사용합니다. 프로젝트 이동 시 외부 에셋도 함께 이동합니다. 다시 열면 효과 설정을 복원하고 시뮬레이션은 처음부터 시작합니다. reader는 v1~v23이며, 기본 파티클 효과는 v15부터 저장합니다.
+Scene v16 이상은 이벤트·루트, 지형·메시 충돌, 렌더러, GPU 설정, 그래프와 v15의 기본 파티클 정보를 저장합니다. 공유 효과와 메시 모델은 한 번만 기록하며 파일 기반 메시와 PNG는 Scene에 대한 상대 경로를 사용합니다. 프로젝트 이동 시 외부 에셋도 함께 이동합니다. 다시 열면 효과 설정을 복원하고 시뮬레이션은 처음부터 시작합니다. reader는 v1~v31이며, 기본 파티클 효과는 v15부터 저장합니다.
 
 ### 충돌 그룹과 CPU 계측
 
@@ -541,15 +640,20 @@ scene.SetClothEnvironment(cape, air);
 - 강제력과 캡슐은 월드 좌표를 사용합니다. 관절이 있는 캐릭터는 앱이 최신 캡슐 끝점과 핀 목표를 설정합니다. 캡슐 끝점이 같으면 구로 취급합니다. 바람은 월드 m/s이며 수직·수평 방향을 모두 사용할 수 있습니다. 기본 중력은 `{0, -9.80665f, 0}`m/s²입니다.
 - `UpdateCloth()`는 1/120초 고정 간격으로 실행합니다. 호출당 최대 0.1초를 누적하며 초과 시간은 버립니다. 0초는 진행하지 않습니다. Viewer는 기본적으로 `OnFrame` 뒤에 진행하며 `ViewerRunOptions::AdvanceCloth=false`로 직접 제어할 수 있습니다. Embedded는 `Update(scene, dt)`에서 진행하고 `Render()`는 현재 스냅샷을 사용합니다.
 - `GetClothSurface()`는 월드 공간 정점·법선과 경계를 담은 읽기 전용 소유 스냅샷을 반환합니다. 이전 스냅샷은 Scene이 다음 상태를 발행하거나 제거돼도 읽을 수 있습니다. 연결이 없으면 빈 핸들을 반환합니다. 렌더링, 그림자, 표면 피킹과 경계는 변형된 LOD0 형상을 사용합니다. Scene과 모델은 기존 소유 스레드·불변 에셋 계약을 따릅니다.
+- 시뮬레이션용 저해상도 메시를 쓰는 착용 의상은 최종 렌더 삼각형에서도 몸과 안쪽 레이어의 접촉을 보정합니다. 몸에서 천을 밀어낼 때 솔기를 공유하는 이웃 삼각형과 안쪽 레이어의 교차를 확인합니다. 상자 충돌체가 없는 장면에서도 작동합니다. 피팅을 검수할 때는 같은 자세에서 `scene.InspectGarmentContact(worn, 0.f).MaxDepth`로 표본의 미터 단위 최대 관통 깊이를 읽고, `scene.InspectGarmentLayerContact(worn, inner).CrossingCount`로 두 의상 사이의 교차를 확인합니다. 기본 허용오차 1mm를 사용한 보고서에서 최대 깊이 0은 1mm를 넘는 표본이 없다는 뜻입니다.
+- 프레임 시간을 우선하는 미리보기는 `scene.SetClothRenderMeshRefinement(false)`로 입자 충돌, 정점 피팅과 상자 충돌을 사용합니다. `true`로 전환하면 다음 시뮬레이션 단계에서 렌더 삼각형의 인체·레이어 보정까지 적용합니다. 새 Scene의 기본값은 `true`이며 이 실행 설정은 Scene 파일에 저장하지 않습니다. 두 경로의 비용은 같은 장면과 동작에서 `minvex_wardrobe --benchmark run`과 `minvex_wardrobe --benchmark run --preview`로 비교할 수 있습니다.
 - `GetClothMotion()`은 마지막으로 진행한 `UpdateCloth()`의 모든 하위 단계에서 측정한 최대 정점 속도(`PeakSpeed`, 월드 m/s)와 최대 속도가 30mm/s 이하로 연속 유지된 시뮬레이션 시간(`SlowSeconds`)을 반환합니다. 핀도 측정에 포함합니다. `IsSettled()`는 이 상태가 0.5초 이상 지속되었을 때 참입니다. 하위 단계가 실행되지 않으면 직전 값이 유지되며, 새 바인딩과 `ResetCloth()`는 이력을 초기화합니다. 천 바인딩이 없으면 빈 `std::optional`을 반환합니다.
-- `PeakPublishedDisplacement`는 마지막으로 진행한 호출 전후의 발행 메시에서 같은 정점을 비교한 최대 이동 거리(월드 m)입니다. `UpdateCloth(dt, timing)`에 `ClothUpdateTiming`을 전달하면 인체 메시와 겹 의상 충돌의 CPU 시간을 ms로 채웁니다. 자세 설정·인체 캡슐·제약 계산·발행·렌더 제출 시간은 각 충돌 항목에서 제외됩니다.
+- `PeakPublishedDisplacement`는 마지막으로 진행한 호출 전후의 발행 메시에서 같은 정점을 비교한 최대 이동 거리(월드 m)입니다.
+- `UpdateCloth(dt, timing)`은 호출마다 `ClothUpdateTiming`을 초기화하고 인체 충돌면 준비와 입자 접촉(`BodyCollisionMs`), 겹 의상 충돌과 허리 피팅(`LayerCollisionMs`) 등에 걸린 시간을 작업별로 합산합니다. 단위는 ms입니다. 병렬 작업은 시간이 겹칠 수 있고 최종 렌더 삼각형의 관통 보정 등은 이 항목들에 포함되지 않습니다. 전체 비용은 `UpdateCloth` 호출 전후의 경과 시간으로 측정하세요. `minvex_wardrobe --benchmark run`과 `--benchmark sit`은 각각 달리기와 앉기에서 이 경과 시간과 프레임 시간의 95백분위수를 출력합니다.
 - `ResetCloth()`는 현재 객체 변환에서 정지 상태의 메시를 다시 만듭니다. 바람·충돌체·핀 목표 설정은 유지되고 다음 단계부터 적용됩니다. `ClearCloth()`, 대상 모델 교체와 객체 제거는 바인딩을 해제합니다.
 
 한 장면당 천 16개, 인스턴스당 원본 정점 8,192개, 삼각형 16,384개, 캡슐 16개, 하위 단계당 1–16회 반복을 허용합니다. 입력 월드 좌표는 축별 ±1,000,000m, 중력은 ±1,000m/s², 바람은 ±100m/s입니다. 잘못된 형상·핀·시간·재질과 한도 초과는 `std::invalid_argument`로 보고합니다. 상세 재질 필드와 기본값은 공개 헤더를 참조합니다. [Cloth.h](../include/minvex/Cloth.h)
 
 핸드백은 `Scene::UpdateCloth`의 1/120초 고정 단계에서 중력과 관성에 따라 움직입니다. `HasGarmentDynamics()`는 천이나 핸드백을 갱신할 수 있는지, `IsHandbagHeld(id)`는 손잡이를 실제로 잡고 있는지 반환합니다. 후자는 존재하지 않는 객체에 `std::invalid_argument`를 발생시킵니다. 오른손의 `Index1.R`~`Index3.R`, `Middle1.R`~`Middle3.R`, `Palm.R` 관절에서 파지를 판정합니다. 손을 펴면 가방이 떨어지고, 다시 잡으려면 손잡이 가까이에서 손가락을 굽혀야 합니다. 떨어진 가방의 바닥은 월드 Y=0입니다. 파지와 낙하 속도는 런타임 상태입니다. 가방 몸체와 손잡이는 보이는 천의 정점과 모서리 중점에 접촉하며 양쪽에 질량에 따른 보정을 적용합니다. `ClothUpdateTiming`의 `BagGarmentPairs`, `BagOverlappingPairs`, `BagSamplesConsidered`, `BagNarrowTests`, `BagContacts`, `BagCollisionMs`로 단계별 후보 수와 충돌 처리 시간을 확인할 수 있습니다.
 
-충돌은 이산적으로 계산합니다. 일반 천에는 캡슐·수평 바닥을, 기본 인체에 착장한 상·하의에는 본을 따르는 캡슐과 자세를 적용한 인체 메시를 사용합니다. 천 시뮬레이션을 사용하는 상의는 착장 순서와 관계없이 같은 착용자의 보이는 하의를 안쪽에 둡니다. 사용자 정의 의상은 `GarmentSpec::Region`으로 상의와 하의를 지정합니다. 앉을 때 상의 밑단은 골반과 허벅지 자세에 맞춰 하의의 변형된 표면을 따릅니다. 하의만 천 시뮬레이션을 끄면 상의는 스키닝된 하의 표면을 따르고, 두 의상 모두 천을 사용하면 기본으로 양방향 충돌을 계산합니다. 같은 부위에 여러 겹을 입힐 때는 안쪽 의상을 먼저 생성한 뒤 바깥 의상의 `ClothEnvironment::CollideWithInnerGarments`를 켭니다. 기본 단방향 모드는 바깥쪽 가동 정점과 안쪽 원단의 직전 스냅샷을 사용합니다. `ShareLayerCorrection`도 켜면 두 의상에 공통으로 실행되는 1/120초 하위 단계에서 양쪽 가동점에 역질량에 따른 보정을 나눕니다. 접촉 후보에는 양쪽 열린 가장자리 중점이 포함됩니다. 바깥을 향하는 면 감기 순서가 필요하며, 기본 와이드진의 허리단은 아래 솔기를 기준으로 움직입니다. 빠른 동작이나 큰 관통에서는 교차가 남을 수 있습니다. 천 자체 충돌, 연속 충돌 검출, 임의 삼각형 충돌체는 지원 범위 밖입니다. Scene v22가 재생성하는 착장 바인딩 외의 천 설정과 원단 겹 충돌 옵션은 앱에서 다시 설정합니다. [망토 Quick Start](../examples/QuickStart/Cloth.cpp)
+충돌은 이산적으로 계산합니다. 일반 천에는 캡슐·수평 바닥과 현재 소스의 월드 X/Y/Z 축 정렬 박스를, 기본 인체에 착장한 상·하의에는 본을 따르는 캡슐과 자세를 적용한 인체 메시를 사용합니다. 천 시뮬레이션을 사용하는 상의는 착장 순서와 관계없이 같은 착용자의 보이는 하의를 안쪽에 둡니다. 사용자 정의 의상은 `GarmentSpec::Region`으로 상의와 하의를 지정합니다. 앉을 때 상의 밑단은 골반과 허벅지 자세에 맞춰 하의의 변형된 표면을 따릅니다. 하의만 천 시뮬레이션을 끄면 상의는 스키닝된 하의 표면을 따르고, 두 의상 모두 천을 사용하면 기본으로 양방향 충돌을 계산합니다. 같은 부위에 여러 겹을 입힐 때는 안쪽 의상을 먼저 생성한 뒤 바깥 의상의 `ClothEnvironment::CollideWithInnerGarments`를 켭니다. 기본 단방향 모드는 바깥쪽 가동 정점과 안쪽 원단의 직전 스냅샷을 사용합니다. `ShareLayerCorrection`도 켜면 두 의상에 공통으로 실행되는 1/120초 하위 단계에서 양쪽 가동점에 역질량에 따른 보정을 나눕니다. 접촉 후보에는 양쪽 열린 가장자리 중점이 포함됩니다. 바깥을 향하는 면 감기 순서가 필요하며, 기본 와이드진의 허리단은 아래 솔기를 기준으로 움직입니다. 빠른 동작이나 큰 관통에서는 교차가 남을 수 있습니다. 천 자체 충돌, 연속적인 삼각형 대 삼각형 충돌 검출, 임의 삼각형 충돌체는 지원 범위 밖입니다. 의상 레시피가 재생성하는 착장 바인딩 외의 천 환경은 앱에서 다시 설정합니다. [망토 Quick Start](../examples/QuickStart/Cloth.cpp)
+
+`ClothEnvironment::Boxes`에 월드 미터 단위 `Bounds`를 최대 `MaxClothBoxes`(16개)까지 제공합니다. 각 축의 최솟값은 최댓값보다 작고 모든 좌표는 유한하며 ±1,000,000m 범위에 있어야 합니다. 잘못된 박스나 한도 초과는 `std::invalid_argument`를 발생시키며 기존 환경을 유지합니다. 박스 접촉은 가동 천 입자에 두께·마찰을 적용합니다. 시뮬레이션 프록시가 있는 카탈로그 의상은 발행 메시의 인체·겹 의상·박스 접촉도 보정하며, 박스를 통과하는 정점 이동은 들어온 면에서 제한합니다. 자세 가이드와 핀이 고정되고 바람이 없으면 접촉 제약에 따른 진동을 감쇠합니다. 박스 환경은 런타임에서 설정합니다. [Cloth.h](../include/minvex/Cloth.h)
 
 ### 지형 격자와 측량
 
@@ -558,6 +662,29 @@ scene.SetClothEnvironment(cape, air);
 `LoadTerrainCsv()`는 `easting,northing,elevation` 헤더와 누락·중복 없는 직사각형 정규 격자를 읽습니다. 행 순서는 자유입니다. 최소 easting·northing·elevation을 로컬 원점으로 사용합니다. `LoadTerrainHeightmap()`은 8/16비트 회색조 PNG를 읽어 검정(샘플 값 0)을 로컬 0, 최대 표현값을 `heightRange`에 대응시키고 첫 행을 로컬 Z=0에 놓습니다. 파일당 32 MiB, 격자당 262,144개 표본, 그리드 간격 최소 0.00001m, 로컬 폭·깊이 최대 10,000,000m와 로컬 표고 ±10,000,000m를 지원합니다. 3×3 이상에서 `GenerateMountain()`은 고정 시드로 지정한 최고 높이까지 표고를 재생성하고 `ApplyBrush()`는 Raise/Lower/Smooth를 적용합니다. 등고선 간격은 로컬 표고 원점을 기준으로 하며 최대 65,536개 선분을 반환합니다.
 
 독립 격자는 각각 호출 스레드에서 편집하고 게시한 `ModelHandle`은 읽기 전용으로 사용합니다. 잘못된 수치·레이아웃은 `std::invalid_argument`, 표고 인덱스 범위 초과는 `std::out_of_range`, 등고선 예산 초과는 `std::length_error`입니다. Editor의 **Window → Terrain**은 브러시 드래그를 Undo 한 단계로 묶고, Edit 중에 등고선과 측정 표고를 갱신합니다. Scene은 지형 격자를 v14 이상에 저장하고 기존 v1–v13도 읽습니다. [Terrain.h](../include/minvex/Terrain.h) · [측량 Quick Start](../examples/QuickStart/Survey.cpp)
+
+현재 소스와 이 소스에서 설치한 SDK의 고산 지형을 바로 편집하려면 Editor의 **Open Scene**으로 [AlpineSurvey.mvxscene.json](../examples/assets/AlpineSurvey.mvxscene.json)을 엽니다. 높이·표면·카메라·낮 하늘이 한 파일에 들어 있습니다. 측정 입력과 등고선 표시는 `minvex_survey` 실행 예제에서 제공합니다. 현재 소스의 `minvex_survey --save-scene <경로>`로 시작 장면을 다시 만들 수 있습니다. 이 파일에는 동적 하늘을 읽을 수 있는 Scene v28 이상이 필요합니다. [측량 첫 화면](../examples/QuickStart/reference/alpine-survey.png)
+
+### 지형 표면과 Splatmap
+
+일반 모델은 `ImageAsset`의 RGBA8 픽셀, `TextureAsset`의 랩·필터·밉맵 설정과 `MaterialAsset`의 텍스처 슬롯을 사용합니다. 렌더러는 색·발광 맵을 sRGB, 노멀·금속도·거칠기·오클루전 맵을 선형 데이터로 업로드합니다. 지형은 `TerrainSurface`를 설정하면 별도의 선형 RGBA 가중치 맵으로 네 레이어의 색과 거칠기를 섞습니다. 가중치는 로컬 XZ 평면에 있고 각 타일은 `TileMeters`마다 반복됩니다. B 레이어의 타일은 로컬 법선에 따라 XZ·XY·ZY 투영을 혼합해 가파른 면에서도 높이 방향으로 반복됩니다. 표면을 지정하지 않은 지형은 높이에 따른 정점 색을 사용합니다. [Terrain.h](../include/minvex/Terrain.h) · [Asset.h](../include/minvex/Asset.h)
+
+```cpp
+#include <minvex/Terrain.h>
+
+auto grid = lv::MakeTerrainDraft({65, 65, 1, 1}, lv::TerrainSurfacePreset::Woodland);
+grid.GenerateSplatMap({.RockSlopeDegrees = 38, .HighElevation = .8, .PatchMeters = 7, .Seed = 17});
+grid.ApplyPaint({.Layer = 1, .X = 23, .Z = 19, .Radius = 3, .Opacity = .8});
+scene.AddModel(lv::MakeTerrainModel(grid));
+```
+
+- `MakeTerrainSurface()`와 `SetSurface()`는 기존 격자의 높이를 유지하면서 표면을 설정합니다. `GenerateSplatMap()`은 가중치 맵을 다시 쓰며, 기본 지면 R, 패치 G, 경사 B와 높은 지대 A를 채웁니다. 높이 편집 뒤 기존 그림을 유지하거나 명시적으로 다시 생성할 수 있습니다. `ApplyPaint()`는 로컬 X/Z 미터 기준의 브러시를 적용하고 가중치가 바뀌었는지를 반환합니다.
+- `SetSurfaceLayer()`로 타일과 속성을 바꾸고, `LoadTerrainTile()`로 사용자 PNG를 읽습니다. 틴트는 채널별 0–2, 타일 반복은 0.02–10,000m, 거칠기는 0.045–1입니다. 타일의 RGB를 사용합니다. 타일을 공유할 경우 게시 후 픽셀을 불변으로 유지합니다.
+- `TerrainLayer::Variation`은 0–1 범위입니다. 양수면 지형 로컬 좌표에 고정된 삼각 격자의 세 꼭짓점에서 타일의 오프셋·회전·스케일을 혼합합니다. 알베도와 노멀은 같은 좌표를 샘플링합니다. 방향이나 줄눈의 정렬을 유지할 레이어는 0으로 둡니다.
+- `TerrainLayer::NormalStrength`는 0–2 범위입니다. 양수면 `NormalImage`의 선형 탄젠트 공간 RGB를 적용하며, 이미지를 지정하지 않으면 `Pattern`의 세부 높이에서 생성한 노멀을 씁니다. 양의 Y는 타일의 V가 증가하는 방향입니다. `LoadTerrainTile()`로 노멀 PNG의 픽셀을 읽을 수 있습니다. 각 레이어의 노멀은 Splatmap 가중치로 섞이며 B 레이어의 노멀은 삼면 투영을 따릅니다.
+- `TerrainGrid::MakeMesh()`는 X/Z 방향의 높이 차이를 실제 격자 간격으로 나눠 기하 노멀을 계산합니다. 내부는 중심 차분, 가장자리는 단측 차분을 사용합니다. 렌더러는 월드 공간 기하 노멀에 타일의 회전과 스케일을 반영한 표면 기울기를 합성합니다. **Normal**은 기하 노멀을, **Shading Normal**은 재질 노멀까지 적용한 렌더링 입력을 보여줍니다.
+- `LoadTerrainSplatMap()`은 RGBA PNG를 읽습니다. PNG 첫 행은 로컬 Z=0 쪽이며 R/G/B/A가 레이어 0/1/2/3의 가중치입니다. `SetSplatMap()`은 합계를 픽셀당 255로 정규화하고 합이 0인 픽셀에는 R을 채웁니다. 가중치 맵은 각 축 2–256픽셀, 레이어의 색상·노멀 타일은 각 축 2–512픽셀입니다. 한 축이 256픽셀을 넘는 타일은 Scene v29에 저장합니다. 두 해상도 모두 높이 격자 크기와 독립적입니다. `ClearSurface()`로 높이 색상 모드로 돌아갑니다.
+- 잘못된 이미지·수치는 `std::invalid_argument`, 시작 표면 없이 가중치나 레이어를 변경하면 `std::logic_error`, 레이어 인덱스 범위 초과는 `std::out_of_range`가 발생합니다. Scene v25는 표면 설정, 최종 가중치와 사용자 색상 타일을 내장합니다. Scene v26은 레이어별 노멀맵, 노멀 강도와 반복 완화 설정을 추가합니다. v25는 두 강도를 0으로 복원합니다. `TerrainSplatRules`는 가중치 생성 입력으로 사용됩니다.
 
 ### 상자 받침과 중력 미리보기
 
@@ -587,11 +714,19 @@ sim.Step(); // Repeat each fixed tick. The default interval is 1/60 s.
 const lv::AgentSnapshot state = sim.GetAgent(robot);
 ```
 
-- `NavigationGrid`는 미터 단위 XZ 평면 격자입니다. 월드 좌표의 Y는 격자의 높이로 투영합니다. 장애물을 셀 단위 직사각형으로 등록하며, 같은 ID를 쓰면 기존 장애물을 교체합니다. 겹친 장애물은 각각 제거해야 통로가 열립니다. `FindPath`는 동기 A* 조회로 경로, 잘못된 출발점·도착점, 통행 불가를 구분합니다. 점유 셀과 접하는 반경 검사에서는 보수적인 사각형 발자국을 사용합니다. 경로는 셀 중심을 연결하고 유효한 경우 정확한 목표 좌표까지 이어집니다. 셀 중심과 안전하게 연결할 수 없는 출발점·도착점은 유효하지 않은 위치로 반환합니다.
+- `NavigationGrid`는 미터 단위 XZ 평면 격자입니다. 월드 좌표의 Y는 격자의 높이로 투영합니다. 장애물을 셀 단위 직사각형으로 등록하며, 같은 ID를 쓰면 기존 장애물을 교체합니다. 겹친 장애물은 각각 제거해야 통로가 열립니다. 현재 소스의 `FindPath`는 사각형 발자국으로 직선 통행을 먼저 검사합니다. 직선이 막히면 셀 중심, 변 중점 및 격자 교차점의 A* 경로를 같은 발자국으로 검사해 정확한 목표 XZ까지 연결합니다. 끝점의 발자국이 막히면 `InvalidStart` 또는 `InvalidGoal`을, 탐색 격자에서 경로를 찾지 못하면 `Unreachable`을 반환합니다. 실패 시 `Blockage`에 막힌 끝점 또는 직선 시도의 첫 충돌 위치와 종류가 담깁니다.
 - `AgentBehavior`는 초기 상태와 상태별 `Wait`, `Move`, `Patrol`, `Wander` 동작을 담습니다. 전이 조건은 경과 시간, 이동 상태, 앱에서 받은 Boolean 신호의 조합입니다. 우선순위가 높은 전이가 우선하고 동률은 선언 순서를 따릅니다. 한 틱에 한 번 전이합니다. 순찰은 도착 후 대기 시간을 적용하고 다음 지점을 반복합니다. 배회는 설정 반경 안에서 시드로 뽑은 셀 중심을 탐색하고 도달 가능한 경우에 목표로 확정합니다. 같은 초기 입력과 틱별 입력을 같은 실행 환경에서 반복하면 목표 선택과 상태 전이를 재현할 수 있습니다.
 - `Simulation::Step`은 고정 시간으로 진행합니다. 틱마다 경로 요청 시작 수와 우선순위 큐에서 꺼내는 탐색 노드 수를 제한하며 남은 탐색은 후속 틱에 계속합니다. 기본 한도는 각각 8회와 256개입니다. 다음 이동 구간을 검사하고, 경로에 영향을 준 고정 장애물은 정지와 재탐색을 유발합니다. 우회로를 찾지 못하면 목적지를 유지하고 통행 변경 또는 재시도 시간에 다시 탐색합니다. `Transient` 장애물은 A* 점유도에서 제외하고 이동 중에는 정지시킵니다. 호스트가 `ReportPosition`에 실제 위치를 보내면 반복해서 진전이 없는 움직임을 `Stuck`으로 보고합니다. 같은 에이전트의 `ResetAgent`는 시작점, 초기 상태, 시드로 복원하고 목표·신호를 초기화합니다.
 - `GetAgent`와 `RemainingPath`는 현재 상태, 목표, 차단 위치, 전이·경로 계산 이유와 남은 웨이포인트를 제공합니다. 반환한 참조와 뷰는 다음 변경 전에 사용하거나 복사합니다. 격자와 행동 정의는 시뮬레이션이 소유하며 IDs와 런타임 상태는 인스턴스 수명 안에서 사용합니다. 장면 파일에 시뮬레이션 상태를 저장하려면 호스트에서 입력과 상태를 관리합니다. 에이전트 간 점유는 호스트가 장애물로 전달할 수 있습니다.
 - 첫 버전의 한도는 격자 한 변 256셀, 장애물 1024개, 에이전트 128개, 행동별 상태 64개와 전이 256개, 전이당 조건 16개, 순찰 지점 256개, 배회 시도 64회, 에이전트당 신호 64개입니다. 셀 크기는 0.01~1000m, 발자국 반경은 셀 크기의 16배까지, 틱은 0.001~0.25초입니다. 잘못된 설정·ID는 `std::invalid_argument`, 저장 용량 한도를 넘는 에이전트·장애물·상태·전이·순찰 지점은 `std::length_error`입니다. 이동 한도는 각 설정의 기본값을 따르며, 속도 0.001~1000m/s, 회전 0~1000rad/s, 도착 오차는 셀 크기의 1/4까지 지정할 수 있습니다.
+
+### 에이전트 착석과 의상 검수
+
+설치 SDK에는 `simulation`, `fit_review` 컴포넌트와 CMake 변수 `Minvex_GARMENT_POSE_SCENE_VERSION` 24 이상이 필요합니다. 로컬 **Walking**과 **Stand To Sit** FBX 파일이 있는 디렉터리를 `MINVEX_HUMAN_ANIMATION_DIR`로 지정합니다.
+
+`minvex_seated_agent`는 `minvex::viewer`, `minvex::simulation`, `minvex::fit_review`를 연결합니다. `ViewerRunOptions`의 `AdvanceAnimations`와 `AdvanceCloth`를 끈 뒤 각 고정 틱에서 `lv::Simulation::Step()`, 월드 변환 적용, 자세 샘플링, [팔 IK](#런타임-두-뼈-ik), `Scene::UpdateCloth()` 순서로 호출합니다. 이 예제는 보행 중에는 골반의 수평 이동을 상쇄하고, 고정된 좌판에는 **Stand To Sit**의 마지막 골반 위치를 기준으로 높이와 깊이를 맞춥니다. 정지 자세에서 두 의상의 `GetClothMotion().IsSettled()`를 확인한 뒤 `lv::ReviewOutfit()`으로 현 상태를 검사합니다. 경로 화면에는 동일한 장면 치수에서 만든 장애물, 여유를 포함한 발자국, 차단 위치를 표시하고 유효하지 않은 목표는 이유를 표시합니다. [Quick Start](../examples/QuickStart/SeatedAgent.cpp)
+
+`minvex_seated_agent --exercise`는 로컬 FBX와 카탈로그 의상 S·L로 재현합니다. 1m 통로를 지나면서 반경 0.26m에 0.05m 여유를 더한 발자국을 모든 이동 구간에서 검사합니다. 보행·무릎 굽힘·착석에서는 인체 관통 최대 20mm, 상하의 교차 0쌍, 좌판 관통 최대 1mm를 예제의 합격 기준으로 사용합니다. 착석 후 3초 안에 바지의 좌판 접촉 표본과 두 의상의 안정화를 모두 확인합니다. CSV에는 각 검사 시점의 관통 깊이·최심점 좌표·삼각형 번호·좌판 접촉 표본·천 속도와 안정화 여부를 기록하며 기준을 벗어나면 종료 코드 1을 반환합니다.
 
 ## Editor 문서 통합
 
@@ -644,7 +779,17 @@ int main() {
 }
 ```
 
-기본값은 1280×720, VSync·기본 입력·자동 Focus 활성화, Medium 품질임. `ViewerRunOptions::OnFrame`에서 Scene을 갱신할 수 있으며 `PlayAnimation()`으로 재생 중인 애니메이션은 기본적으로 callback 전에 진행합니다. 직접 진행하려면 `AdvanceAnimations=false`로 설정하고 `Scene::UpdateAnimations()`를 한 번 호출합니다. `ViewerFrameInfo::DeltaTimeSeconds`는 업데이트 사이의 경과 시간을 최대 0.25초로 제한한 값입니다. 이동 속도가 초당 단위라면 이 값을 곱해 프레임별 변위를 구합니다.
+기본값은 1280×720, VSync·기본 입력·자동 Focus 활성화 및 `MakeDefaultQualityProfile()`입니다. `ViewerRunOptions::OnFrame`에서 Scene을 갱신할 수 있으며 `PlayAnimation()`으로 재생 중인 애니메이션은 기본적으로 callback 전에 진행합니다. 직접 진행하려면 `AdvanceAnimations=false`로 설정하고 `Scene::UpdateAnimations()`를 한 번 호출합니다. `ViewerFrameInfo::DeltaTimeSeconds`는 업데이트 사이의 경과 시간을 최대 0.25초로 제한한 값입니다. 이동 속도가 초당 단위라면 이 값을 곱해 프레임별 변위를 구합니다.
+
+`MakeDefaultQualityProfile()`은 Viewer·EmbeddedRenderer·Editor의 시작 품질이며 Medium을 바탕으로 PBR·PCF 그림자·2× MSAA·FXAA·4× 비등방성 필터·비압축 텍스처를 요청합니다. 기본 프로파일은 장치 대체를 허용하며 `GetQuality()`에서 요청값, 적용값과 조정 사유를 확인할 수 있습니다. `MakeQualityProfile()`로 Low·Medium·High를 선택하면 해당 프리셋의 설정을 사용합니다.
+
+### 렌더링 안티앨리어싱
+
+`QualityOverrides::MsaaSamples`는 삼각형의 경계 피복을 1·2·4·8개 표본으로 렌더링합니다. `QualityOverrides::Fxaa`는 최종 장면의 대비가 높은 경계를 감지해 부드럽게 처리합니다. HDR과 독립적으로 적용되며 보통 UI 합성 전에 실행됩니다. 이전 품질 파일은 HDR 설정에서 FXAA 여부를 상속합니다.
+
+상대 해상도의 `ResolutionScale`은 0.5–2입니다. 1보다 큰 값은 `MaxRenderHeight`와 장치 한도 내에서 출력보다 높은 해상도로 장면을 렌더링한 뒤 뷰포트에 맞춰 축소합니다. 1920×1080에서 정확한 2×를 요청하려면 `MaxRenderHeight`를 2160 이상으로 설정합니다. 해상도 두 축을 각각 두 배로 키우면 장면 픽셀이 네 배가 됩니다. MSAA·FXAA·슈퍼샘플링은 함께 사용할 수 있으며 `RenderTargetBytes()`가 버퍼 비용을 반영합니다.
+
+Quality v3는 명시적인 `fxaa` 값이나 100%를 넘는 렌더 배율을 저장합니다. Reader는 v1–v3을 지원합니다. [Quality.h](../include/minvex/Quality.h)
 
 네이티브 SDK의 `share/minvex/examples/QuickStart`를 `MINVEX_QUICKSTART_BUILD_EXTRAS=OFF`로 구성하면 `minvex_quickstart`만 빌드합니다. 첫 인자가 없으면 `MakeCube()`로 생성한 메시를 `Scene::AddModel()`로 배치합니다. GLB, glTF, OBJ 또는 FBX 경로를 주면 `Viewer::AddModel()`로 로드합니다. 두 경로 모두 `OnFrame`에서 경과 시간에 따라 회전합니다. [Quick Start 소스](../examples/QuickStart/Main.cpp) · [빌드 명령](../README.md#설치-sdk로-첫-장면-실행)
 
@@ -667,11 +812,11 @@ int main() {
 
 `minvex_wardrobe`는 두 인체를 생성하고 카탈로그 원본 후디와 와이드진을 맞춰 입힙니다. **Cloth**와 3/4 카메라로 시작합니다. 로컬 팩의 **Run**은 `Slow Run`, **Sit**은 `Stand To Sit`을 재생합니다. **Layer collision**을 양방향이나 단방향으로 전환하면 같은 시점까지 재시뮬레이션합니다. **Show pins**는 천의 고정점을, **Show pose weights**는 스키닝 정점의 가장 큰 관절 가중치를 표시합니다. [착장 소스](../examples/QuickStart/Wardrobe.cpp)
 
-**Inspect contact**는 현재 시점을 멈추고 후디·진 순서의 인체 최대 관통 깊이와 옷끼리 교차한 삼각형 쌍의 개수를 보여 줍니다. `--inspect-motion run` 또는 `--inspect-motion sit`은 동작에서 12자세를 샘플링해 같은 수치를 출력합니다. `--benchmark run` 또는 `--benchmark sit`은 Low·1280×720에서 목표 프레임 속도를 60으로 설정하고, 프레임 간격 p95와 자세·천·렌더 제출의 평균 CPU 시간을 출력합니다. 명령 끝에 `--bodies left.glb right.glb`를 추가하면 가져온 인체를 사용합니다.
+**Inspect contact**는 현재 시점을 멈추고 후디·진 순서의 인체 최대 관통 깊이와 옷끼리 교차한 삼각형 쌍의 개수를 보여 줍니다. `--inspect-motion run` 또는 `--inspect-motion sit`은 동작에서 12자세를 샘플링해 같은 수치를 출력합니다. `--benchmark run`과 `--benchmark sit`은 동작 뒤에 `street`(기본값), `sport`, `dress` 중 하나를 받습니다. 예를 들어 `--benchmark sit sport`는 운동복을 입은 두 인체의 상하의 네 벌을 계산합니다. 신발과 소품은 성능 측정에서 제외됩니다. 두 인체 모두 선택한 동작의 클립이 있어야 하며, 없으면 측정을 중단합니다. Low·1280×720, 목표 60 FPS, 기본 정밀 보정으로 프레임마다 1/60초씩 진행합니다. 30프레임 예열 후 120개의 프레임 간격과 천 갱신 시간의 p95, 1/30초 초과 횟수, 자세·천·렌더 제출의 평균 CPU 시간을 출력합니다. 프레임 간격은 새 장면을 그리는 콜백 사이의 시간입니다. 명령 끝에 `--bodies left.glb right.glb`를 추가하면 가져온 인체를 사용합니다.
 
 `minvex_wardrobe --showcase [--bodies left.glb right.glb]`는 왼쪽 남성과 오른쪽 여성 인체의 캐주얼·스포츠·외출복을 비교합니다. 스포츠 착장으로 시작해 두 인체가 함께 걷고 착장이 자동으로 바뀝니다. 착장을 직접 선택하면 자동 전환이 꺼집니다. 걷기·달리기·앉기, 정면·사선·옆면, 일시정지와 1/60초 전진을 선택할 수 있습니다. **관통 확인**은 재생을 멈추고 착용자별 상의·하의에서 인체와의 최대 관통 깊이를 mm로 표시합니다.
 
-`minvex_wardrobe_capture`는 작업 디렉터리에 정면과 측면 PPM을 저장합니다. `--compare`는 고정된 3/4 카메라에서 기준 재단·스키닝·천 물리를 각각 저장합니다. `--catalog`와 `--catalog-t`는 원본 의상 13종의 팔을 내린 모습과 T포즈를 각각 저장하고 관통 검사 결과를 출력합니다. `--catalog-flex`는 팔꿈치를 굽힌 상의를, `--heels`는 하이힐 장면과 발바닥·깔창 사이의 부호 있는 간격을 저장·출력합니다. 각 모드 뒤에 외부 인체 두 개의 경로를 전달할 수 있으며, `--outfit`은 착장 장면 파일도 저장합니다. [정면 기준](../examples/QuickStart/reference/wardrobe-front.png) · [측면 기준](../examples/QuickStart/reference/wardrobe-side.png)
+`minvex_wardrobe_capture`는 작업 디렉터리에 정면과 측면 PPM을 저장합니다. `--compare`는 고정된 3/4 카메라에서 기준 재단·스키닝·천 물리를 각각 저장합니다. `--catalog`와 `--catalog-t`는 기본 제공 의상 23종의 팔을 내린 모습과 T포즈를 각각 저장하고 관통 검사 결과를 출력합니다. `--catalog-flex`는 팔꿈치를 굽힌 상의를, `--heels`는 하이힐 장면과 발바닥·깔창 사이의 부호 있는 간격을 저장·출력합니다. 각 모드 뒤에 외부 인체 두 개의 경로를 전달할 수 있으며, `--outfit`은 착장 장면 파일도 저장합니다. 정면·측면 PNG는 로컬 **Slow Run** 클립의 첫 자세에 천을 정착시킨 뒤 선형 RGB를 표시용 sRGB로 변환한 결과입니다. 요청한 이름의 클립이 없으면 첫 번째 클립을 사용하고, 클립이 하나도 없으면 기본 자세로 캡처합니다. [정면 기준](../examples/QuickStart/reference/wardrobe-front.png) · [측면 기준](../examples/QuickStart/reference/wardrobe-side.png)
 
 #### GLB 정비 매뉴얼 Quick Start
 
@@ -755,7 +900,7 @@ if (model->Animations.size() >= 2) {
 }
 ```
 
-`CrossFade(clip, seconds=.3)`는 0초이면 즉시 전환함. 재전환·Paused/Stopped 상태에서는 현재 base pose를 source로 고정함. Position/Scale은 선형 보간, Rotation은 Slerp, 수동 Pose override는 마지막에 적용함. Scale 부호가 호환되지 않는 조합은 거부함.
+`CrossFade(clip, seconds=.3)`는 0초이면 즉시 전환함. 재전환·Paused/Stopped 상태에서는 현재 base pose를 source로 고정함. Position/Scale은 선형 보간, Rotation은 Slerp, 수동 Pose override는 Additive 뒤, IK 앞에 적용함. Scale 부호가 호환되지 않는 조합은 거부함.
 
 Pause·속도 0은 전환도 멈추며 Seek·Play·Stop·ResetPose는 전환을 해제함. `Stop()`은 Clip과 override를 유지하고 time=0, `ResetPose()`는 Clip·override를 해제하여 Reference Pose로 돌아감. `ApplyPose()`·`SetJointOverride()`로 full/partial Pose를 적용하며 speed 기본값은 1, loop는 true임.
 
@@ -774,11 +919,63 @@ auto matrices = lv::ComposePose(skeleton, finalPose); // Local/Global 행렬
 
 `EvaluateAnimation()`은 유한한 0 이상 시간을 받아 duration까지 clamp함. 재생 상태·loop·Morph weight는 별도임. `BlendPoses()`는 weight [0,1], Translation/Scale Lerp·Rotation shortest-arc Slerp를 사용함. 선택한 Scale의 부호는 양쪽이 같아야 하며 endpoint에도 같은 검사를 적용함. 채널 누락은 weight 재정규화 없이 Reference와 혼합함.
 
-`BlendPoses(..., weight, channelMask)`는 노드 수와 같은 `std::span<const PoseChannels>`를 선택적으로 받음. 빈 mask는 전체 채널 선택이며 미선택 채널은 from을 유지함. 결과 채널은 `from | (to & mask)`임. 수동 Pose는 `ApplyPoseOverrides()`로 마지막에 적용하며 해당 노드의 전체 TRS를 대체함. `AnimationPlayer::EvaluatePose()`도 같은 evaluator/composer 경로의 최종 local buffer를 반환함.
+`BlendPoses(..., weight, channelMask)`는 노드 수와 같은 `std::span<const PoseChannels>`를 선택적으로 받음. 빈 mask는 전체 채널 선택이며 미선택 채널은 from을 유지함. 결과 채널은 `from | (to & mask)`임. 수동 Pose는 `ApplyPoseOverrides()`로 해당 노드의 전체 TRS를 대체하며 이후 IK가 회전을 조정할 수 있음. `AnimationPlayer::EvaluatePose()`도 같은 evaluator/composer 경로의 최종 local buffer를 반환함.
 
 `ValidatePoseBuffer()`는 실제 Skeleton 서명·정확한 배열 길이·채널 비트·활성 TRS·읽기 전용 노드를 검사함. 누락 채널의 저장 값은 무시함. 불일치·잘못된 시간/weight·비정상 Quaternion/Scale은 `std::invalid_argument`임. 함수는 입력을 수정하거나 보관하지 않으며, immutable 입력을 공유하는 별도 버퍼 평가는 병렬 사용 가능함. Player의 동시 수정/평가는 금지임.
 
 PoseBuffer와 채널 마스크는 평가 중간 결과이며 파일 저장 대상이 아님. 기존 Cross-fade의 live/frozen source·override 순서와 Morph 독립 채널을 유지함. 정적 SDK 소비자는 버전 변경 시 함께 재빌드해야 함.
+
+### 런타임 두 뼈 IK
+
+재생 중인 캐릭터가 손을 물체에 대거나 발을 바닥에 놓게 하려면 직접 이어진 세 관절을 선택합니다. 아래 함수는 Minvex 인체의 왼팔을 사용합니다. 다른 리그에서는 해당 관절 이름을 바꾸세요. 매 틱 애니메이션을 갱신한 뒤, 의상 시뮬레이션과 렌더링 전에 호출합니다.
+
+```cpp
+#include <minvex/Scene.h>
+#include <array>
+
+void Reach(lv::Scene& scene, lv::ObjectId wearer, lv::Vec3 worldTarget, lv::Vec3 worldElbowHint) {
+    auto& player = scene.GetAnimation(wearer);
+    const auto& skeleton = player.Model()->Skeleton;
+    const auto toModel = scene.GetWorldTransform(wearer).InverseAffine();
+    lv::TwoBoneIKTarget arm;
+    arm.Root = lv::FindSkeletonJoint(skeleton, "UpperArm.L");
+    arm.Middle = lv::FindSkeletonJoint(skeleton, "Forearm.L");
+    arm.Tip = lv::FindSkeletonJoint(skeleton, "Palm.L");
+    arm.Target = toModel.TransformPoint(worldTarget);
+    arm.Pole = toModel.TransformPoint(worldElbowHint);
+    player.SetIKTargets(std::array{arm});
+}
+```
+
+- `Target`은 끝 관절이 닿을 모델 공간의 점입니다. `Pole`은 팔꿈치나 무릎이 굽을 쪽을 가리키는 선택적 **점**입니다. 생략하거나 목표 축과 일치하면 입력 자세의 굽힘을 따르고, 일직선이면 수직 방향을 선택합니다. 닿지 않는 목표는 뼈 길이를 유지하며 가능한 거리로 제한합니다.
+- `Weight`는 0에서 입력 자세, 1에서 전체 보정이며 중간값은 로컬 회전을 보간합니다. 기본값은 1입니다. `PreserveTipRotation`의 기본값은 `true`로 손이나 발의 기존 모델 공간 방향을 유지합니다. `false`이면 끝 관절의 로컬 회전을 유지합니다.
+- `SetIKTargets()`는 현재 자세에서 검증한 목록을 복사해 한 번에 교체합니다. 여러 목표는 전달 순서대로 적용하므로 같은 관절을 쓰면 뒤의 목표가 앞의 결과에 영향을 줍니다. `IKTargets()`가 반환하는 뷰는 목록을 변경하거나 플레이어를 파기하기 전까지만 사용하세요. `ClearIKTargets()`나 빈 목록으로 해제합니다. `Bind()`와 `ResetPose()`도 목표를 지우며 호환되는 `Rebind()`는 유지합니다.
+- `EvaluatePoseBeforeIK()`로 보정 전 자세에서 목표를 구하면 직전 IK가 다음 계산에 섞이지 않습니다. `EvaluatePose()`·`Evaluate()`·`CapturePose()`와 Leader Pose 의상은 보정 결과를 사용합니다. 목표는 플레이어별 런타임 상태로 Scene에 저장되지 않습니다. 자세를 캡처하면 그 시점의 회전이 포함됩니다. 같은 플레이어를 동시에 수정하고 평가하지 마세요.
+- `lv::SolveTwoBoneIK(skeleton, pose, targets)`는 입력을 변경하지 않고 새 `PoseBuffer`를 반환합니다. 세 관절은 편집 가능한 직접 부모·자식 관계여야 합니다. 두 뼈는 길이가 있어야 하며 첫 두 관절의 로컬 스케일은 양의 균일 스케일이어야 합니다. 잘못된 체인, 유한하지 않은 좌표, 범위 밖 가중치, 퇴화한 자세는 설정 또는 평가 시 `std::invalid_argument`로 거부됩니다. 설정 실패 시 기존 목록을 유지합니다.
+
+[착장 예제](../examples/QuickStart/WardrobeScene.h)는 양쪽 허벅지가 올라오고 손이 무릎에 가까울 때만 손을 얹습니다. [LapContact](../examples/QuickStart/LapContact.h)는 모델의 +Y를 위로 보고 손 피부를 다리와 하의 삼각형에 수직 투영합니다. 맨살에는 0.3mm, 천에는 1.5mm의 여유를 둡니다. 시뮬레이션 중인 천은 직전에 완성된 표면을 사용하므로 빠른 전환에서는 한 틱의 차이가 날 수 있습니다. 이때만 같은 쪽 손·아래팔과 다리의 캡슐 간격을 표면 접촉으로 대체합니다. 예제 함수는 플레이어의 두 IK 설정을 함께 관리합니다.
+
+### 전신 충돌 회피 IK
+
+Minvex 인체에서는 한 번 설정하면 자세를 평가할 때마다 머리, 몸통, 양팔과 손, 양다리와 발의 겹침을 찾아 관절 회전으로 줄입니다. 예제의 상자와 구는 캐릭터 모델 좌표입니다. 월드에 고정된 장애물은 캐릭터가 움직이면 월드 변환의 역행렬로 옮겨 다시 등록하세요. [의자 예제](../examples/QuickStart/SeatedAgent.cpp)는 변환한 여덟 모서리를 감싸는 축 정렬 상자를 사용합니다.
+
+```cpp
+#include <minvex/Scene.h>
+
+void AvoidObstacles(lv::Scene& scene, lv::ObjectId body, lv::Bounds seat, lv::Vec3 ball) {
+    auto& player = scene.GetAnimation(body);
+    auto rig = lv::MakeHumanoidIK(player.Model()->Skeleton);
+    rig.Boxes.push_back(seat);
+    rig.Obstacles.push_back({ball, ball, 0.12f});
+    player.SetFullBodyIK(rig);
+}
+```
+
+- `MakeHumanoidIK(skeleton)`는 Minvex 관절 이름과 기준 자세의 길이로 캡슐 16개를 만듭니다. 다른 골격에서는 `FullBodyIK::Segments`에 `IKBodySegment{Start, End, ChainRoot, Radius, Mobility, Group, Mask}`를 추가하세요. `ChainRoot`에서 `Start`를 거쳐 `End`로 내려가는 계층이어야 합니다. 두 끝이 같은 관절이면 구입니다. `Start`부터 `ChainRoot`까지 편집 가능한 관절의 회전을 사용하며 회전할 관절의 부모 좌표계에는 양의 균일 스케일이 필요합니다.
+- `Mobility`는 0~1의 상대 가중치입니다. 0인 구간에서는 회전을 요청하지 않으며 다른 구간이 공유 관절을 움직일 수 있습니다. 자기 충돌은 `SelfCollision`이 켜져 있고 양쪽의 `Mask & 상대 Group`이 모두 0이 아닐 때 처리합니다. 끝 관절을 공유하는 구간끼리는 검사하지 않습니다. 외부 장애물은 이 필터의 영향을 받지 않습니다.
+- 신체 구간은 최대 256개, 외부 캡슐·구 `IKObstacle{Start, End, Radius}`와 `Boxes`는 합계 1,024개까지입니다. 반지름은 양수, `Clearance`는 0 이상이며 기본 0.001입니다. `Iterations`는 1~32, 기본 6입니다. 단위는 모델 좌표와 같고 모든 값은 유한해야 합니다. 유효하지 않은 계층·범위는 `std::invalid_argument`로 거부합니다.
+- 플레이어는 애니메이션과 오버라이드, 두 뼈 목표, 전신 충돌 회피 순으로 평가합니다. 충돌을 피하면서 손·발이 목표에서 벗어날 수 있습니다. `SetFullBodyIK()`는 검사한 설정을 복사하며 실패하면 이전 설정을 유지합니다. `GetFullBodyIK()`의 포인터는 미설정 시 널이며 다음 설정 변경 또는 플레이어 파기 전까지 유효합니다. `ClearFullBodyIK()`, `ResetPose()`, `Bind()`는 해제하고 호환되는 `Rebind()`는 유지합니다. 플레이어별 런타임 설정은 Scene에 저장되지 않습니다. 같은 플레이어를 동시에 수정하고 평가하지 마세요.
+- 독립 계산은 `lv::SolveFullBodyIK(skeleton, pose, rig)`를 사용합니다. 입력은 그대로 두고 `FullBodyIKResult`에 가장 깊은 겹침이 가장 작았던 `Pose`, 여유를 포함한 전후 최대 깊이 `InitialDepth`·`RemainingDepth`, 수행 횟수 `Iterations`를 반환합니다. 루트 위치와 뼈 길이를 유지하는 이산 자세 보정입니다. 연속 충돌 검사나 의상 삼각형 검사를 대신하지 않으며 모든 접촉의 완전 해소를 보장하지 않습니다.
 
 ### Blend Tree
 
@@ -796,13 +993,13 @@ auto weights = player.BlendWeights(); // Sample 순서와 같은 배열
 
 Blend1D는 X 오름차순·Y=0인 1~64개 sample을 요구하며 인접 두 Clip을 혼합하고 범위 밖은 endpoint로 clamp함. Blend2D는 `Kind=BlendTreeKind::Blend2D`, 서로 다른 ParameterX/Y 이름과 3~64개 sample을 사용함. Delaunay facet 내부는 barycentric weight, 외부는 가장 가까운 convex-hull edge로 clamp함. `Triangles()`는 Editor/debug용 sample index 배열임.
 
-중복·비정상 좌표·퇴화 영역·잘못된 Clip·Scale 부호를 검사함. 2D 좌표는 전체 extent로 정규화하며 점 간 거리 ≤1e-7 또는 facet 면적 기준 cross ≤1e-10인 수치 퇴화를 거부함. 이름은 최대 256 bytes임. `EvaluateBlendWeights()`는 sample별 비음수 weight를 반환하고, `EvaluateBlendTree(model, tree, x, y, phase)`는 독립 CPU PoseBuffer를 반환함. 유효 contributor의 weight를 정규화하고 등록 순서로 Lerp·progressive shortest-arc Slerp를 적용함. 누락 TRS는 Reference, Morph는 Node/Mesh 기본값으로 보완하며 수동 override를 마지막에 적용함.
+중복·비정상 좌표·퇴화 영역·잘못된 Clip·Scale 부호를 검사함. 2D 좌표는 전체 extent로 정규화하며 점 간 거리 ≤1e-7 또는 facet 면적 기준 cross ≤1e-10인 수치 퇴화를 거부함. 이름은 최대 256 bytes임. `EvaluateBlendWeights()`는 sample별 비음수 weight를 반환하고, `EvaluateBlendTree(model, tree, x, y, phase)`는 독립 CPU PoseBuffer를 반환함. 유효 contributor의 weight를 정규화하고 등록 순서로 Lerp·progressive shortest-arc Slerp를 적용함. 누락 TRS는 Reference, Morph는 Node/Mesh 기본값으로 보완하며 Player의 수동 TRS override는 IK 전에 적용함.
 
 `PlayBlendTree(tree, restart=true)`는 Clip/cross-fade를 해제하고 첫 sample 좌표로 시작함. 같은 handle에 restart=false이면 현재 파라미터·phase를 유지함. 공통 phase [0,1]에서 각 Clip을 `phase × duration`으로 샘플링하고 cycle duration은 현재 weight의 가중 평균임. 길이 0인 Clip은 t=0으로 샘플링하며 전체 cycle이 0이면 정지한 상수 Pose임. 발 접촉 시점의 자동 동기화는 제공하지 않음.
 
 `SetBlendParameter(name, value)`·`SeekBlendTree(phase)`·`BlendTreeDuration()`을 제공함. 파라미터는 유한한 값, phase는 [0,1]임. 파라미터 편집은 phase를 유지하며 Pause·속도·Loop·역재생은 기존 제어를 따름. Stop은 Tree·파라미터를 유지하고 phase=0, ResetPose는 Tree도 해제함. Play는 단일 Clip으로 전환하고 Tree에서 CrossFade하면 현재 base TRS/Morph를 frozen source로 사용함.
 
-Viewer·EditorDocument도 `PlayBlendTree/SetBlendParameter/SeekBlendTree` Result Facade를 제공함. Editor Animation Controls에서 이름·파라미터·Clip·threshold/좌표 편집과 Apply/Play, 현재 weight·2D 삼각분할 보기를 제공하며 편집은 Undo/Redo 대상임. Scene v13는 최대 1024개 공유 Tree 정의와 독립 phase/파라미터/재생 상태를 저장하며 reader는 v1~v23임. Reimport는 실제 Skeleton/Morph layout과 모든 참조 Clip index/name·Scale 호환성을 검사함.
+Viewer·EditorDocument도 `PlayBlendTree/SetBlendParameter/SeekBlendTree` Result Facade를 제공함. Editor Animation Controls에서 이름·파라미터·Clip·threshold/좌표 편집과 Apply/Play, 현재 weight·2D 삼각분할 보기를 제공하며 편집은 Undo/Redo 대상임. Scene v13는 최대 1024개 공유 Tree 정의와 독립 phase/파라미터/재생 상태를 저장하며 reader는 v1~v31임. Reimport는 실제 Skeleton/Morph layout과 모든 참조 Clip index/name·Scale 호환성을 검사함.
 
 잘못된 입력/호환성은 low-level API에서 `std::invalid_argument`임. 반환한 handle은 정의의 수명을 유지하며 `Tree()` 참조는 Player/Scene 편집 후 다시 조회함. immutable 정의의 동시 조회·서로 다른 Player 사용은 가능하고 같은 Player의 동시 수정/평가는 금지임. SDK 1.0.0 소비자는 함께 재빌드해야 하며 Pose v1·ImportVersion 6은 유지함.
 
@@ -821,11 +1018,11 @@ auto finalPose = player.EvaluatePose();
 
 `ApplyAdditivePose(skeleton, base, delta, weight, mask={})`는 weight×Joint mask로 Translation을 더하고, `baseRotation × Slerp(identity, delta, w)`와 `baseScale × Lerp(1, ratio, w)`를 적용함. weight/mask는 유한한 [0,1]이며 0은 base를 유지함. 기준 Scale 절댓값은 1e-8 이상이고 sample과 부호가 같아야 함. 비정상 Quaternion·배열·서명·비율은 `ValidateAdditivePose()` 또는 합성 API에서 `std::invalid_argument`임.
 
-Player는 TRS Additive 레이어 1개를 보유함. `SetAdditiveAnimation(clip, weight, reference={}, mask={})`의 명시적 full/partial PoseAsset은 고정 snapshot이며 빈 기본 인수는 Skeleton Reference임. TRS 채널이 없는 Clip은 거부하고 Morph weight는 기존 base/Tree 평가를 유지함. 순서는 Clip/Cross-fade/Tree → Additive → 수동 Pose override임. `EvaluateBasePose()`·`EvaluateAdditive()`·`EvaluatePose()`로 각 단계를 비교할 수 있음.
+Player는 TRS Additive 레이어 1개를 보유함. `SetAdditiveAnimation(clip, weight, reference={}, mask={})`의 명시적 full/partial PoseAsset은 고정 snapshot이며 빈 기본 인수는 Skeleton Reference임. TRS 채널이 없는 Clip은 거부하고 Morph weight는 기존 base/Tree 평가를 유지함. 순서는 Clip/Cross-fade/Tree → Additive → 수동 Pose override → IK임. `EvaluateBasePose()`·`EvaluateAdditive()`·`EvaluatePose()`로 각 단계를 비교할 수 있음.
 
 `Additive()`의 상태는 Clip·Time·Speed·Loop·Weight·State·Reference·JointMask임. 레이어 속도는 Player 속도와 곱해지고 playhead/loop는 base와 독립임. `RestoreAdditiveAnimation(state)`로 전체 설정을 검증·교체하며 `SetAdditiveWeight/SetAdditiveMask/SeekAdditive()`로 개별 편집함. Seek는 duration까지 clamp함. Pause/Resume은 base와 레이어를 함께 제어하고 Stop은 두 시간을 0으로 되돌리며 설정은 유지함. Play/PlayBlendTree/CrossFade는 레이어를 유지하고 ResetPose는 해제함. `ClearAdditiveAnimation()`은 base를 유지하며 레이어만 제거함.
 
-Viewer·EditorDocument에도 같은 제어의 Result Facade를 제공함. Editor는 Clip·Skeleton/현재 base/Clip sample 기준 선택, weight·시간·속도·loop, Joint/Subtree mask, Base/Delta/Final 비교를 제공함. 편집은 Undo/Redo 대상이며 Scene v13는 레이어 reference·mask·재생 상태를 저장하고 reader는 v1~v23임. Reimport는 Skeleton·레이어 Clip index/name·시간과 reference/Scale 호환성을 검사함. Pose v1은 최종 TRS snapshot만 저장함.
+Viewer·EditorDocument에도 같은 제어의 Result Facade를 제공함. Editor는 Clip·Skeleton/현재 base/Clip sample 기준 선택, weight·시간·속도·loop, Joint/Subtree mask, Base/Delta/Final 비교를 제공함. 편집은 Undo/Redo 대상이며 Scene v13는 레이어 reference·mask·재생 상태를 저장하고 reader는 v1~v31임. Reimport는 Skeleton·레이어 Clip index/name·시간과 reference/Scale 호환성을 검사함. Pose v1은 최종 TRS snapshot만 저장함.
 
 공유 Model/Clip은 수정하지 않으며 레이어·기준 Pose·mask는 Player별로 소유함. 상태 참조는 Player/Scene 편집 후 다시 조회하고 같은 Player의 동시 수정/평가는 금지임. weight 0 또는 전체 mask 0인 레이어의 시간 변화는 정적인 base의 On-Demand 이미지를 무효화하지 않음. SDK 1.0.0 소비자는 함께 재빌드해야 하며 ImportVersion 6은 유지함.
 
@@ -852,7 +1049,7 @@ Player 큐는 최대 1024개임. 초과 시 `AnimationEventOverflow`를 던지�
 
 track당 최대 1024개, overlay 최대 256 track, 기본 track별·인스턴스 전체 overlay별 이름/페이로드 합계는 각각 1 MiB임. 이름은 1~256 bytes, payload는 최대 4096 bytes의 NUL 없는 UTF-8이며 시간은 유한한 [0,duration] 오름차순임. 잘못된 데이터는 `std::invalid_argument`임. Player/Scene의 동시 수정·평가는 금지이고 Viewer는 생성한 owner thread에서 사용함. callback은 명시적 Dispatch를 호출한 스레드에서 실행하며 전달된 참조는 해당 호출 동안만 유효함.
 
-Editor는 Timeline marker, 추가·삭제·시간·이름·payload 편집, 수집 Seek 선택과 발생 로그를 제공함. marker 편집은 Undo/Redo 대상이며 큐 배출·로그는 문서를 dirty로 만들지 않음. Scene v13는 overlay와 Clip identity를 저장하고 reader는 v1~v23임. 발생 큐·callback·로그는 저장하지 않으며 Undo/Redo는 과거 큐를 재발송하지 않음. Reimport는 overlay Clip identity/duration을 검사함. SDK 1.0.0 소비자는 함께 재빌드해야 하며 Pose v1·ImportVersion 6은 유지함.
+Editor는 Timeline marker, 추가·삭제·시간·이름·payload 편집, 수집 Seek 선택과 발생 로그를 제공함. marker 편집은 Undo/Redo 대상이며 큐 배출·로그는 문서를 dirty로 만들지 않음. Scene v13는 overlay와 Clip identity를 저장하고 reader는 v1~v31임. 발생 큐·callback·로그는 저장하지 않으며 Undo/Redo는 과거 큐를 재발송하지 않음. Reimport는 overlay Clip identity/duration을 검사함. SDK 1.0.0 소비자는 함께 재빌드해야 하며 Pose v1·ImportVersion 6은 유지함.
 
 ### Shared Skeleton / Leader Pose / Socket (SDK 1.0)
 
@@ -910,7 +1107,7 @@ Follower는 자체 애니메이션 Player의 TRS·Morph 재생과 이벤트 수�
 
 잘못된 입력·누락된 소켓/본·호환성·순환·singular TRS는 `std::invalid_argument`임. world-preserving detach 또는 SetWorldTransform 결과에 shear가 있으면 TRS로 저장할 수 없어 변경 전에 거부함. `EditorDocument`는 공유 Skeleton·Leader·소켓·부착 API를 같은 인수로 제공하고 Result 오류 및 Undo/Redo를 적용함. 전체 Pose 저장은 Follower의 표시되는 최종 local TRS를 저장하며 local shear는 거부함. overrides-only 저장은 dormant 독립 Player의 override임. Viewer는 owner thread에서 `GetScene()`을 통해 사용함.
 
-Scene writer는 기본 v13, 지형 v14, 기본 파티클 v15, 고급 파티클 v16, 사용자 키·메타데이터·알파 블렌딩 override v17, 파티클 충돌 그룹 v18, 발광·오클루전 재질 override v19, 시네마틱 카메라 v20, 기본 인체 모델 v21, 의상 피팅 v22, 스튜디오 조명 v23을 사용함. reader는 v1~v23임. 최대 1024개의 공유 Skeleton 정의와 본·기준 자세·공유 소켓을 저장하고 인스턴스 소켓 override, Leader·Transform 부모·부착 소켓을 복원함. 런타임 ObjectId는 새로 할당하고 모순된 참조·순환·256단계 초과 계층은 거부함. 16 MiB JSON·65536 객체·4096 모델 제한과 Pose v1·ImportVersion 6을 유지함. 파일이 기록한 버전을 지원하는 reader로 열어야 함. 정적 SDK의 헤더와 라이브러리를 함께 교체하고 소비자를 재빌드함.
+Scene writer는 기본 v13, 지형 v14, 기본 파티클 v15, 고급 파티클 v16, 사용자 키·메타데이터·알파 블렌딩 override v17, 파티클 충돌 그룹 v18, 발광·오클루전 재질 override v19, 시네마틱 카메라 v20, 기본 인체 모델 v21, 의상 피팅 v22, 스튜디오 조명 v23, 명시적 의상 자세 추종 v24, 지형 표면 v25, 지형 세부 재질 v26, 구형 대기 v27, 동적 하늘 v28, 수면·256픽셀 초과 지형 타일 v29, 밀착 원단 v30, 원피스·후드 망토 v31을 사용함. reader는 v1~v31임. 최대 1024개의 공유 Skeleton 정의와 본·기준 자세·공유 소켓을 저장하고 인스턴스 소켓 override, Leader·Transform 부모·부착 소켓을 복원함. 런타임 ObjectId는 새로 할당하고 모순된 참조·순환·256단계 초과 계층은 거부함. 16 MiB JSON·65536 객체·4096 모델 제한과 Pose v1·ImportVersion 6을 유지함. 파일이 기록한 버전을 지원하는 reader로 열어야 함. 정적 SDK의 헤더와 라이브러리를 함께 교체하고 소비자를 재빌드함.
 
 ### Scene 사용자 키와 메타데이터
 
@@ -944,15 +1141,66 @@ auto changed = viewer.SetMaterial(id, 0, material); // Result<void> 확인 필�
 // viewer.ResetMaterial(id, 0)으로 원본 복원
 ```
 
-직접광 PBR은 `QualityOverrides::Lighting=LightingMode::Advanced`와 `QualityOverrides::Pbr=true`를 사용합니다. Low/Medium은 기본 OFF, High는 ON입니다. `QualityCapabilities::PbrLighting`을 확인하며 미지원은 거부하고 AllowFallback일 때만 Basic 재질 경로로 대체합니다. 환경 조명은 Low/Medium에서도 PBR 재질의 금속성·거칠기를 사용합니다. 직접광 PBR과 환경 조명을 모두 끄면 PBR 전용 셰이더와 텍스처가 생략됩니다. 직접광 PBR은 Directional/Point/Spot/Rect 직접광, 전역 Ambient, Normal Map, Skinning, Instancing, 그림자를 지원합니다.
+직접광 PBR은 `QualityOverrides::Lighting=LightingMode::Advanced`와 `QualityOverrides::Pbr=true`를 사용합니다. 시작 프로파일과 High에서 활성화하며, Low·Medium 프리셋에서는 명시적으로 켤 수 있습니다. `QualityCapabilities::PbrLighting`을 확인하며 미지원은 거부하고 AllowFallback일 때만 Basic 재질 경로로 대체합니다. 환경 조명은 Low/Medium에서도 PBR 재질의 금속성·거칠기를 사용합니다. 직접광 PBR과 환경 조명을 모두 끄면 PBR 전용 셰이더와 텍스처가 생략됩니다. 직접광 PBR은 Directional/Point/Spot/Rect 직접광, 전역 Ambient, Normal Map, Skinning, Instancing, 그림자를 지원합니다.
 
-`Scene::SetMaterial/ResetMaterial`과 `EditorDocument::SetMaterial/ResetMaterial`도 제공함. SetMaterial은 재질 전체 값을 override하며 ResetMaterial로 원본을 복원함. override가 있는 객체는 개별 draw로 처리함. Document 편집은 Undo/Redo 대상임. Scene은 일반 재질 override를 v13 이상에 저장하며 발광·오클루전 override를 기록할 때 v19를 사용함. 이전 버전에서 저장한 override에는 새 필드의 기본값이 적용됨. 맵은 같은 모델 내부에서 디코딩된 이미지가 있는 텍스처의 인덱스를 참조함. 잘못된 색·강도·인덱스는 재질 검증 오류로 반환함. Reimport 시 override material index/name·texture index 호환성을 검사함. PBR 설정은 Quality writer v2로 저장하며 reader는 v1~v2를 지원함. 정적 SDK 소비자는 헤더와 라이브러리를 함께 교체하고 재빌드해야 함.
+`Scene::SetMaterial/ResetMaterial`과 `EditorDocument::SetMaterial/ResetMaterial`도 제공함. SetMaterial은 재질 전체 값을 override하며 ResetMaterial로 원본을 복원함. override가 있는 객체는 개별 draw로 처리함. Document 편집은 Undo/Redo 대상임. Scene은 일반 재질 override를 v13 이상에 저장하며 발광·오클루전 override를 기록할 때 v19를 사용함. 이전 버전에서 저장한 override에는 새 필드의 기본값이 적용됨. 맵은 같은 모델 내부에서 디코딩된 이미지가 있는 텍스처의 인덱스를 참조함. 잘못된 색·강도·인덱스는 재질 검증 오류로 반환함. Reimport 시 override material index/name·texture index 호환성을 검사함. PBR 설정은 Quality writer v2로 저장하며 reader는 v1~v3을 지원함. 정적 SDK 소비자는 헤더와 라이브러리를 함께 교체하고 재빌드해야 함.
 
 `MaterialAsset::AlphaBlend = true`와 음수 `AlphaCutoff`를 지정하면 기본색·정점색·텍스처의 알파를 곱해 straight alpha로 합성합니다. glTF `BLEND`는 이 모드로 가져옵니다. 불투명·마스크 메시를 제출한 뒤 블렌딩 프리미티브를 변환된 바운드 중심의 카메라 깊이순으로 그립니다. 블렌딩은 깊이를 테스트하고 개별 draw를 사용하며 그림자 캐스터에서 제외됩니다. 프리미티브 내부의 삼각형 순서는 메시 인덱스를 따르고, 파티클은 별도 패스로 합성됩니다. 비음수 `AlphaCutoff`와 `AlphaBlend`를 함께 설정하면 `std::invalid_argument`입니다. 블렌딩 재질 override는 Scene v17에 저장합니다. [Asset.h](../include/minvex/Asset.h)
 
 ### 환경 파노라마
 
 `Scene::SetEnvironmentPanorama({image, rotationRadians, intensity})`는 Lit/Unlit 프레임에 배경을 그립니다. `image`는 가로 2–8192 픽셀의 2대1 equirectangular sRGB RGBA8 `std::shared_ptr<const lv::ImageAsset>`입니다. 위쪽 행은 +Y이며 −Z가 중앙입니다. Scene은 이미지 소유권을 공유하며 앱은 게시한 픽셀을 불변으로 유지합니다. 회전은 Y축 라디안, 강도는 [0,16]의 선형 RGB 배율입니다. 원근·직교 모두 카메라의 방향과 수직 FOV를 사용해 배경을 투영합니다. 이미지 크기는 유효 품질의 텍스처 한도를 따릅니다. 빈 이미지로 기본 배경색을 복구합니다. 형식이나 수치가 잘못되면 `std::invalid_argument`입니다. 파노라마는 런타임 배경이며 앱에서 장면을 열 때 설정합니다. [Scene.h](../include/minvex/Scene.h)
+
+### 구형 대기와 볼류메트릭 구름
+
+`Scene::SetAtmospherePreset(lv::AtmospherePreset::Day)`는 구형 대기와 태양·환경광 설정을 함께 적용합니다. `GoldenHour`와 `Night`도 사용할 수 있습니다. 개별 편집은 `GetAtmosphereSky()`로 설정을 복사한 뒤 `SetAtmosphereSky(sky)`로 적용합니다. Scene 소유 스레드에서 호출하며 값의 복사본을 저장합니다. 잘못된 수치나 방향을 전달하면 `std::invalid_argument`가 발생하며 기존 설정이 유지됩니다. [Scene.h](../include/minvex/Scene.h) · [Environment.h](../include/minvex/Environment.h)
+
+대기 배경은 Lit/Unlit에서 런타임 파노라마보다 우선합니다. `SetAtmosphereSky(std::nullopt)`로 끄면 파노라마 또는 프레임의 배경색을 사용합니다. 태양 원반을 끈 경우에도 대기 산란은 `Scene::Sun.Direction`의 반대 방향에서 들어오는 빛을 사용합니다. 표면에서 태양 방향으로 투영한 구름의 밀도가 직사광을 감쇠하며, 메시 그림자와 함께 적용됩니다.
+
+| 설정 | 단위와 범위 |
+| --- | --- |
+| `GroundLevelMeters` | 대기 해수면에 해당하는 Scene Y, −1,000,000~1,000,000m. 카메라의 대기 계산 고도는 1m~79.9km로 제한됩니다. |
+| `Haze`, `Exposure` | 에어로졸 양 0~1, 배경 밝기 배율 0.05~8 |
+| `MoonDirection`, `MoonAngularDiameterDegrees`, `MoonPhase` | 달을 향하는 유한한 월드 벡터, 지름 0.1~6°, 밝게 보이는 분율 0~1 |
+| `StarsIntensity` | 야간 별 밝기 0~2 |
+| `Clouds.Coverage`, `Clouds.Density` | 구름량 0~1, 광학 밀도 배율 0~3. 둘 중 하나가 0이면 구름 샘플링을 건너뜁니다. |
+| `Clouds.BaseHeightMeters`, `ThicknessMeters`, `ScaleMeters` | 구름층 시작 고도 40~15,000m, 두께 100~8,000m, 수평 형태 크기 50~20,000m |
+| `Clouds.WindMetersPerSecond`, `TimeSeconds` | 월드 X/Z 각 −60~60m/s, 0~86,400초 |
+| `Clouds.Mode`, `Animate`, `ShadowStrength` | `Auto`, `Skybox`, `Volumetric` 중 하나. 자동 이동 여부와 직사광 감쇠 강도 0~1 |
+| `ReflectionIntensity` | 하늘 정반사 배율 0~4. 0이면 기존 HDR·스튜디오 환경광 설정을 사용합니다. |
+
+Auto에서 유효 텍스처 품질 Low는 구면에 투영한 단층 Skybox 구름을 사용합니다. Medium과 High는 구형 층 내부의 밀도와 빛을 샘플링합니다. 볼류메트릭 경로당 샘플 상한은 Low 20, Medium 36, High 56입니다. 활성화된 애니메이션은 `Scene::AdvanceAtmosphere(deltaSeconds)`로 갱신합니다. Standalone·Editor·Web의 프레임 루프와 `EmbeddedRenderer::Update`는 이 호출을 포함합니다. `Render`만 호출하는 앱은 시간을 직접 넘깁니다. On-Demand는 바람 때문에 화면이 달라지면 다시 그립니다.
+
+활성 하늘은 PBR 표면에 사용할 카메라 기준 전천 반사 텍스처를 GPU에서 갱신합니다. 반사 방향은 표면 노멀을 따르고 거칠기에 따라 낮은 해상도로 필터링한 밉을 샘플링합니다. 유효 텍스처 품질 Low·Medium·High의 기본 해상도는 각각 128×64, 256×128, 512×256입니다. 네이티브 HDR 지원 장치의 Medium·High는 RGBA16F를 사용하며 Low와 WebGL2는 인코딩한 RGBA8을 사용합니다. 대상은 하늘·천체·구름의 정반사입니다. 물의 굴절, 물리 파동과 주변 메시 반사는 이 기능의 범위 밖입니다. 반사 배율, 구름 렌더 모드와 움직임은 Scene v28에 저장됩니다. v27은 저장 당시의 정적인 볼류메트릭 하늘로 복원됩니다.
+
+```cpp
+scene.SetAtmospherePreset(lv::AtmospherePreset::GoldenHour);
+auto sky = *scene.GetAtmosphereSky();
+sky.Clouds.Coverage = .48f;
+sky.Clouds.WindMetersPerSecond = {7, 2};
+sky.Clouds.TimeSeconds = 180;
+sky.Clouds.ShadowStrength = .8f;
+sky.ReflectionIntensity = 1.2f;
+sky.MoonPhase = .62f;
+scene.SetAtmosphereSky(sky);
+```
+
+### 수면
+
+소스와 네이티브 SDK에 포함된 [Alpine Lake 시작 묶음](../examples/SceneStarters/AlpineLake.zip)을 풀고 두 Scene 파일과 `assets` 디렉터리를 함께 둡니다. `AlpineLake.mvxscene.json`은 전망대에서, `AlpineLake-Shore.mvxscene.json`은 얕은 물가에서 시작합니다.
+
+현재 소스의 `Scene::SetWaterSurface()`는 XZ 평면에 수면 한 개를 배치합니다. 아래 예는 중심 높이 2m에 폭 24m, 깊이 16m의 수면을 만듭니다. `HalfSizeMeters`는 X·Z 방향 **반쪽 길이**입니다. Scene이 설정을 복사하며 소유 스레드에서 수정합니다. `std::nullopt`를 전달하면 수면을 제거합니다. [Environment.h](../include/minvex/Environment.h) · [Scene.h](../include/minvex/Scene.h)
+
+```cpp
+lv::WaterSurface water;
+water.Center = {0, 2, 0};
+water.HalfSizeMeters = {12, 8};
+scene.SetWaterSurface(water);
+```
+
+각 반쪽 길이는 0.1~10,000m, `ClarityMeters`는 0.1~100m, `RippleStrength`는 0~1입니다. 잘못된 설정은 `std::invalid_argument`를 던집니다. Standalone 프레임 루프와 `EmbeddedRenderer::Update`는 물결 시간을 진행합니다. 직접 프레임을 갱신하는 호스트는 `Scene::AdvanceWater(deltaSeconds)`에 유한한 0 이상의 초를 넘깁니다. 수면이 있는 Scene의 저장 형식은 v29이며 설치 SDK의 CMake 변수 `Minvex_WATER_SCENE_VERSION`으로 지원 여부를 확인할 수 있습니다.
+
+Lit에서 수면 위 카메라를 기준으로 불투명 장면과 알파 마스크 지오메트리를 평면 반사에 담습니다. 수면은 각도에 따라 반사량을 바꾸고, 파동으로 굴절 위치와 반사 방향을 흔듭니다. 네이티브 깊이 캡처를 지원하는 장치에서는 물을 그리기 전의 그림과 깊이를 사용해 바닥색 감쇠와 수심 색을 계산합니다. 깊이 캡처가 없는 장치에서는 일정한 근사 깊이로 굴절을 계산합니다. Low·Medium·High의 반사 해상도는 장면의 각 축 34·44·58%입니다. 수면 설정을 Edit/Undo할 수 있으며 자동 물결 재생은 Editor 문서를 변경 상태로 만들지 않습니다.
 
 ### HDR 환경 조명과 스튜디오
 
@@ -1073,7 +1321,7 @@ auto changed = viewer.SetQuality(quality); // Result<void> 확인 필요
 
 `DebugView::ShadowBlockers / ShadowBlockerDepth / ShadowPenumbra / ShadowVisibility`는 각각 blocker 수/검색 수, 수신면 기준으로 보정한 평균 선형 깊이, 반경/최대 반경, 최종 가시성의 grayscale임. blocker가 없으면 깊이=1·반경=0임. 앞의 세 뷰는 PCSS, Visibility는 활성 shadow가 필요하며 부적합한 뷰/품질 전환은 `UnsupportedFeature`이고 이전 상태를 유지함. Editor Quality Settings와 Debugger에서 같은 설정·뷰를 제공하며 `minvex_rendering_enhancement --pcss`는 접촉·부유 그림자 예제임.
 
-`ExpandQuality`는 비유한 값·범위 초과를 `InvalidArgument`로 반환함. `ResolveQuality`는 `QualityCapabilities::ShadowMapping`을 요구하고 `AllowFallback=true`인 경우만 shadow를 끔. 설정은 값으로 복사하며 Viewer/Embedded/Editor 적용은 기존 owner/graphics thread에서 pass 밖에 호출함. 변경은 On-Demand 이미지를 무효화함. Quality writer v2는 PCSS 키를 저장하고 reader는 v1~v2임. v1에 없는 값은 기본값이며 정적 SDK 소비자는 공개 구조체 변경 시 함께 재빌드해야 함.
+`ExpandQuality`는 비유한 값·범위 초과를 `InvalidArgument`로 반환함. `ResolveQuality`는 `QualityCapabilities::ShadowMapping`을 요구하고 `AllowFallback=true`인 경우만 shadow를 끔. 설정은 값으로 복사하며 Viewer/Embedded/Editor 적용은 기존 owner/graphics thread에서 pass 밖에 호출함. 변경은 On-Demand 이미지를 무효화함. Quality writer v2는 PCSS 키를 저장하고 reader는 v1~v3임. v1에 없는 값은 기본값이며 정적 SDK 소비자는 공개 구조체 변경 시 함께 재빌드해야 함.
 
 ### Python Binding
 
@@ -1081,7 +1329,7 @@ auto changed = viewer.SetQuality(quality); // Result<void> 확인 필요
 
 ```sh
 python -m pip wheel . --wheel-dir out/wheels
-python -m pip install --force-reinstall out/wheels/minvex-1.4.0-cp312-cp312-win_amd64.whl
+python -m pip install --force-reinstall out/wheels/minvex-1.4.1-cp312-cp312-win_amd64.whl
 python python/examples/viewer.py examples/assets/MorphRibbon.gltf --frames 60
 ```
 
@@ -1158,7 +1406,7 @@ viewer.dispose();
 
 WebGL2 Skinning은 최소 uniform 사양에 맞춰 Skin당 48 Joint이며 초과는 `UnsupportedFeature`임. Morph는 C++ 평가→객체·Node별 정점 stream→GPU Skinning 순서로 적용하며 공유 Asset의 weight를 바꾸지 않음. 직접광 PBR·Normal Map·Static Instancing·Frustum Culling을 재사용함. Canvas는 CSS pixel 기준임. `setCamera`는 position/target/up·projection·orthographicHeight·fovRadians·nearPlane/farPlane을 지원하고 입력은 드래그 Orbit·우클릭 Pan·휠 Zoom임.
 
-품질은 preset 문자열 또는 `{preset, allowFallback, pbr, targetFps, resolutionScale, shadow, postProcessing, msaaSamples, onDemand}`임. Web 경로는 Shadow/PCSS·HDR·BC3 OFF, MSAA·anisotropy 1임. `allowFallback` 기본 true이며 High의 미지원 값은 조정 내역으로 반환함. false이면 거부하고 이전 설정을 유지함. 웹 PCSS는 지원 기능으로 포함하지 않음.
+품질은 `default`·`low`·`medium`·`high` 문자열 또는 `{preset, allowFallback, pbr, targetFps, resolutionScale, maxRenderHeight, shadow, postProcessing, fxaa, msaaSamples, onDemand}`입니다. `quality`를 생략하면 `default`를 사용해 PBR과 FXAA를 활성화합니다. Web 경로는 Shadow·HDR·BC3를 끄고 MSAA와 비등방성 필터를 1로 적용합니다. `allowFallback`은 기본적으로 true이며 장치 조정 내역은 품질 조회에 포함됩니다. false를 지정한 요청이 장치 기능을 초과하면 이전 설정을 유지합니다.
 
 Viewer마다 독립 Wasm module·Canvas를 사용하며 같은 Canvas의 중복 소유는 거부함. 브라우저 GC에 GPU 해제를 맡기지 않고 `dispose()`를 호출함. Object는 약한 Viewer 참조이며 삭제 후 `InvalidHandle`, dispose 후 `InvalidState`임. 미완료 Fetch는 취소하며 File 읽기 중 dispose도 완료 후 `InvalidState`임. File 읽기 실패는 `AssetLoad`이며 cause를 보존함. context loss에서는 프레임을 멈추고 CPU Scene을 유지하며 복구 시 extension·GPU 자원을 재생성함. `MinvexError`의 `code/message/hint/sourcePath/cause`를 제공함. rAF 오류는 `onError` 또는 Canvas의 `minvexerror` 이벤트로 전달함. callback 실패는 `CallbackFailure`이며 이벤트 큐는 최대 1024개임. 초과 프레임은 오류로 중단하고 새 전달분은 저장하지 않으며 시간은 이미 진행된 상태임.
 
@@ -1191,7 +1439,7 @@ python -m http.server 8000 --directory out/build/web-scene/web
 
 실제 통합 코드는 [Windows Host](../examples/EmbeddedViewer/MainD3D11.cpp) · [macOS Host](../examples/EmbeddedViewer/MainMetal.mm)를 참고함.
 
-설치 SDK의 `minvex_quickstart_capture`는 Host 소유 RGBA8 텍스처로 `EmbeddedRenderer::Render()`를 호출한 뒤 CPU로 픽셀을 읽습니다. D3D11은 즉시 컨텍스트의 스테이징 텍스처를 복사·매핑하고 Metal은 `GetMetalCommandQueue()`로 받은 큐에서 텍스처를 버퍼로 복사한 뒤 완료를 기다립니다. 두 경로 모두 각 행의 패딩을 제거한 뒤 RGB를 PPM으로 저장합니다. 비교할 카메라는 `Scene::MainCamera`, 애니메이션 시점은 `AnimationPlayer::Seek()`로 선택할 수 있습니다. [캡처 예제](../examples/QuickStart/FrameCapture.cpp)
+설치 SDK의 `minvex_quickstart_capture`는 Host 소유 RGBA8 텍스처로 `EmbeddedRenderer::Render()`를 호출한 뒤 CPU로 픽셀을 읽습니다. D3D11은 즉시 컨텍스트의 스테이징 텍스처를 복사·매핑하고 Metal은 `GetMetalCommandQueue()`로 받은 큐에서 텍스처를 버퍼로 복사한 뒤 완료를 기다립니다. 두 경로 모두 각 행의 패딩을 제거합니다. 픽셀 검사는 선형 RGBA8 값을 사용하고, 예제에서 PPM을 저장할 때는 RGB를 표시용 sRGB로 변환합니다. 비교할 카메라는 `Scene::MainCamera`, 애니메이션 시점은 `AnimationPlayer::Seek()`로 선택할 수 있습니다. [캡처 예제](../examples/QuickStart/FrameCapture.cpp)
 
 ## macOS Metal 실행 조건
 
@@ -1234,9 +1482,9 @@ Facade·IO는 Result를 사용하고, low-level Asset/Scene/Animation API는 `Im
 
 | 항목 | 현재 규칙 |
 |---|---|
-| **Scene** | writer v13(지형 v14, 기본 파티클 v15, 고급 파티클 v16, 사용자 데이터·알파 블렌딩 override v17, 파티클 충돌 그룹 v18, 발광·오클루전 재질 override v19, 시네마틱 카메라 v20, 기본 인체 모델 v21, 의상 피팅 v22, 스튜디오 조명 v23) / reader v1~v23. 외부 모델 참조·계층·카메라·조명·Pose·Clip/Cross-fade·Blend Tree·Additive·Event overlay·재질/Morph override·Shared Skeleton·Leader Pose·Socket·파티클 효과와 시드·사용자 데이터 저장. 로드 시 runtime ID 재매핑 |
-| **Pose / Quality / Import** | Pose v1, Quality writer v2 / reader v1~v2, ImportVersion 6. Pose는 skeleton signature 호환 필요 |
-| **Quality** | Low·Medium·High, Overrides가 있으면 Custom. 기본 `AllowFallback=false`; 미지원 설정 대체는 명시적으로 허용 |
+| **Scene** | writer v13(지형 v14, 기본 파티클 v15, 고급 파티클 v16, 사용자 데이터·알파 블렌딩 override v17, 파티클 충돌 그룹 v18, 발광·오클루전 재질 override v19, 시네마틱 카메라 v20, 기본 인체 모델 v21, 의상 피팅 v22, 스튜디오 조명 v23, 명시적 의상 자세 추종 v24, 지형 표면 v25, 지형 세부 재질 v26, 구형 대기 v27, 동적 하늘 v28, 수면·256픽셀 초과 지형 타일 v29, 밀착 원단 v30, 원피스·후드 망토 v31) / reader v1~v31. 외부 모델 참조·계층·카메라·조명·Pose·Clip/Cross-fade·Blend Tree·Additive·Event overlay·재질/Morph override·Shared Skeleton·Leader Pose·Socket·파티클 효과와 시드·사용자 데이터 저장. 로드 시 runtime ID 재매핑 |
+| **Pose / Quality / Import** | Pose v1, Quality writer v2(독립 FXAA·슈퍼샘플링 v3) / reader v1~v3, ImportVersion 6. Pose는 skeleton signature 호환 필요 |
+| **Quality** | 시작 프로파일은 `MakeDefaultQualityProfile()`이며 장치 대체를 허용합니다. 개별 Low·Medium·High 프리셋과 사용자 `QualityProfile`은 `AllowFallback=false`에서 시작합니다. Overrides가 있으면 Custom으로 표시합니다. |
 | **SDK** | 정적 라이브러리. 소비자는 같은 architecture·compiler/toolset·configuration·C++ runtime을 사용함. MSVC로 빌드한 패키지는 ZIP 이름과 manifest의 `msvcToolset`에 컴파일러 `major.minor`를 표시하며 C++ 소비자의 컴파일러 ID와 `major.minor`를 `find_package`에서 검사함. 전체 컴파일러 버전은 `compiler`와 CMake의 `Minvex_COMPILER`에 기록함 |
 
 각 Scene 버전을 열려면 해당 버전 이상을 지원하는 reader가 필요합니다. Scene/Pose/Quality 저장은 임시 파일 작성 후 교체합니다. 지형 격자는 Scene에 포함하며 일반 모델은 외부 파일을 참조합니다. Undo 이력·UI 상태·Telemetry는 Scene에 저장하지 않음.

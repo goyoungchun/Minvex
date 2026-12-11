@@ -6,7 +6,7 @@
 
 namespace lv {
 enum class DebugView { Lit, Unlit, Wireframe, Normal, UV, Depth, ShadowMap, BoneWeight, Skeleton, BoundingBox,
-    ShadowBlockers, ShadowBlockerDepth, ShadowPenumbra, ShadowVisibility };
+    ShadowBlockers, ShadowBlockerDepth, ShadowPenumbra, ShadowVisibility, ShadingNormal };
 const char* DebugViewName(DebugView view) noexcept;
 struct DebugOptions {
     DebugView View=DebugView::Lit;

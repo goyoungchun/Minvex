@@ -16,6 +16,14 @@ template<class T> T Require(lv::Result<T> result) {
     return std::move(result).Value();
 }
 
+template<class Scene> void UsePreviewContacts(Scene& scene) {
+    if constexpr (requires { scene.SetClothRenderMeshRefinement(false); }) {
+        scene.SetClothRenderMeshRefinement(false);
+    } else {
+        throw std::runtime_error("This SDK does not expose cloth render mesh refinement.");
+    }
+}
+
 lv::UiId Control(lv::UiCanvas& ui, lv::UiKind kind, float x, float y, float width, float height, std::string text) {
     lv::UiElement element;
     element.Kind = kind;
@@ -39,6 +47,7 @@ lv::UiId Control(lv::UiCanvas& ui, lv::UiKind kind, float x, float y, float widt
 }
 
 using Style=lv::GarmentStyle;
+constexpr std::uint64_t BenchmarkWarmup=30, BenchmarkIntervals=120;
 constexpr std::array Street{Style::WideLegJeans,Style::Hoodie,Style::Sneaker,Style::BaseballCap};
 constexpr std::array SportLeft{Style::GymShorts,Style::CrewNeckTee,Style::Sneaker,Style::Headphones};
 constexpr std::array SportRight{Style::GymShorts,Style::FittedTee,Style::Sneaker,Style::Headphones};
@@ -91,14 +100,15 @@ public:
     void Frame(const lv::ViewerFrameInfo& frame) {
         for (const auto id:Require(viewer_.GetUi().PollActivations())) { Activate(id); }
         if (playing_) {
-            pending_=std::min(FrameSeconds,pending_+std::max(0.0,frame.DeltaTimeSeconds));
+            pending_=std::min(2*FrameSeconds,pending_+std::max(0.0,frame.DeltaTimeSeconds));
             if (pending_>=FrameSeconds) {
+                const auto elapsed=pending_;
                 pending_=0;
                 if (time_>=Duration(motion_)) {
                     if (autoLooks_) { ChangeLook((look_+1)%Looks.size()); }
                     else { time_=0; }
                 }
-                Advance();
+                Advance(elapsed);
             }
             if (frame.FrameNumber%8==0) { UpdateLabels(); }
         }
@@ -142,6 +152,26 @@ public:
                     const auto sampleTime=Duration(motion)*sample/9;
                     while (time_<sampleTime) { Advance(); }
                     for (std::size_t side=0;side<worn_.size();++side) {
+                        const auto body=rigs_[side].Body;
+                        const auto& model=*scene_.GetObject(body).Model;
+                        const auto clip=scene_.GetAnimation(body).Clip();
+                        const auto bottom=Looks[i].Garments[side].front();
+                        if (motion==Motion::Sit && sample==8 && model.Human && clip &&
+                            model.Animations[*clip].Name=="Stand To Sit" &&
+                            (bottom==Style::WideLegJeans || bottom==Style::GymShorts)) {
+                            const LapContact surface(scene_,body,scene_.EvaluatePose(body));
+                            for (bool left:{true,false}) {
+                                const auto hand=lv::FindSkeletonJoint(model.Skeleton,left?"Palm.L":"Palm.R");
+                                const auto hip=lv::FindSkeletonJoint(model.Skeleton,left?"Hip.L":"Hip.R");
+                                bool fabric=false;
+                                const auto error=surface.Lift(hand,hip,0,0,&fabric);
+                                if (!error || std::abs(*error)>.004f || fabric!=(bottom==Style::WideLegJeans)) {
+                                    throw std::runtime_error("The settled hand missed its exposed or covered knee.");
+                                }
+                                std::printf("Resting hand %zu %s on %s: %.2f mm gap\n",side,left?"left":"right",
+                                            fabric?"fabric":"skin",(fabric?1.5f:.3f)-1000*(*error));
+                            }
+                        }
                         const auto layers=scene_.InspectGarmentLayerContact(worn_[side][0],worn_[side][1]);
                         crossings[side]=std::max(crossings[side],layers.CrossingCount);
                         if (Looks[i].Garments[side][0]==Style::WideLegJeans) {
@@ -195,11 +225,15 @@ private:
         for (std::size_t side=0;side<rigs_.size();++side) {
             const auto& body=scene_.GetObject(rigs_[side].Body).Model;
             for (const auto style:Looks[index].Garments[side]) {
-                lv::GarmentSpec spec;
-                spec.Style=style;
-                spec.ReferenceBody=side==0 ? lv::HumanPreset::Male : lv::HumanPreset::Female;
-                spec.Source=assets_.LoadModel(sources_/lv::GarmentSourceFilename(style));
-                models[side].push_back(lv::MakeGarmentModel(body,spec));
+                auto& fitted=fittedModels_[side][static_cast<std::size_t>(style)];
+                if (!fitted || fitted->Garment->Body!=body) {
+                    lv::GarmentSpec spec;
+                    spec.Style=style;
+                    spec.ReferenceBody=side==0 ? lv::HumanPreset::Male : lv::HumanPreset::Female;
+                    spec.Source=assets_.LoadModel(sources_/lv::GarmentSourceFilename(style));
+                    fitted=lv::MakeGarmentModel(body,spec);
+                }
+                models[side].push_back(fitted);
             }
         }
         for (std::size_t side=0;side<rigs_.size();++side) {
@@ -221,19 +255,20 @@ private:
         }
         look_=index;
         time_=pending_=0;
-        for (int frame=0;frame<12;++frame) { scene_.UpdateCloth(FrameSeconds); }
+        const int settleFrames=scene_.GetClothRenderMeshRefinement() ? 12 : 2;
+        for (int frame=0;frame<settleFrames;++frame) { scene_.UpdateCloth(FrameSeconds); }
         auto& ui=viewer_.GetUi();
         Require(ui.SetRuntimeText(description_,Looks[index].Description));
         DrawContact(false);
         UpdateLabels();
     }
 
-    void Advance() {
-        time_=std::min(time_+FrameSeconds,Duration(motion_));
+    void Advance(double elapsed=FrameSeconds) {
+        time_=std::min(time_+elapsed,Duration(motion_));
         for (std::size_t side=0;side<rigs_.size();++side) {
             ApplyMotion(scene_,rigs_[side],motion_,time_,look_==2 && side==1);
         }
-        scene_.UpdateCloth(FrameSeconds);
+        scene_.UpdateCloth(elapsed);
     }
 
     void Activate(lv::UiId id) {
@@ -317,6 +352,7 @@ private:
     lv::Scene& scene_;
     std::filesystem::path sources_;
     lv::AssetRegistry assets_;
+    std::array<std::array<lv::ModelHandle,static_cast<std::size_t>(Style::Custom)>,2> fittedModels_;
     std::array<BodyRig,2> rigs_;
     std::array<std::vector<lv::ObjectId>,2> worn_;
     std::array<lv::UiId,3> lookButtons_{},motionButtons_{},cameraButtons_{};
@@ -329,11 +365,12 @@ private:
 
 class Demo {
 public:
-    Demo(lv::Viewer& viewer,Motion motion,const std::filesystem::path& sources,std::array<lv::ModelHandle,2> bodies)
-        : viewer_(viewer),scene_(viewer.GetScene()),outfit_(scene_,sources,std::move(bodies)),motion_(motion) {
+    Demo(lv::Viewer& viewer,Motion motion,const std::filesystem::path& sources,std::array<lv::ModelHandle,2> bodies,const Look& look)
+        : viewer_(viewer),scene_(viewer.GetScene()),outfit_(scene_,sources,std::move(bodies),
+          {look.Garments[0][0],look.Garments[0][1]},{look.Garments[1][0],look.Garments[1][1]}),motion_(motion) {
         auto& ui = viewer_.GetUi();
         Control(ui,lv::UiKind::Panel,16,16,306,570,"");
-        Control(ui,lv::UiKind::Text,26,22,284,34,"Hoodie M + wide-leg jeans M");
+        Control(ui,lv::UiKind::Text,26,22,284,34,look.Garments[0][1]==Style::Hoodie ? "Hoodie M + wide-leg jeans M" : look.Name);
         Control(ui,lv::UiKind::Text,26,58,284,27,"Left / right body");
         const auto add = [&](Action action, float x, float y, float width, const char* label) {
             buttons_[static_cast<std::size_t>(action)] = Control(ui,lv::UiKind::Button,x,y,width,34,label);
@@ -364,39 +401,58 @@ public:
             const auto button = std::ranges::find(buttons_,id);
             if (button != buttons_.end()) { Activate(static_cast<Action>(button-buttons_.begin())); }
         }
-        if (benchmark && frame.FrameNumber == 0) { playing_ = true; }
-        if (playing_) {
-            if (!benchmark) { pending_ += std::clamp(frame.DeltaTimeSeconds,0.0,.05); }
-            else { pending_ = FrameSeconds; }
-            while (pending_ >= FrameSeconds && playing_) {
-                pending_ -= FrameSeconds;
-                Step();
-                playing_ = time_ < Duration(motion_);
+        if (benchmark && frame.FrameNumber == 0) {
+            const auto expected=motion_==Motion::Run ? "Slow Run" : "Stand To Sit";
+            for (const auto& avatar:outfit_.Avatars()) {
+                const auto& player=scene_.GetAnimation(avatar.Body);
+                if (!player.Clip() || player.Model()->Animations.at(*player.Clip()).Name!=expected ||
+                    player.Model()->Animations.at(*player.Clip()).Duration<=0) {
+                    throw std::runtime_error(std::string("Benchmark needs the requested clip on both bodies: ")+expected+
+                                             ". Check MINVEX_HUMAN_ANIMATION_DIR.");
+                }
             }
-            if (!benchmark && (time_ >= nextHud_ || !playing_)) { Refresh(); }
+            playing_=true;
         }
-        if (benchmark && frame.FrameNumber >= 30) {
+        // DeltaTimeSeconds covers the preceding callback and presentation.
+        // Pair it with the work that actually ran during that interval.
+        if (benchmark && frame.FrameNumber > BenchmarkWarmup) {
             if (frame.FramebufferWidth != Width || frame.FramebufferHeight != Height) {
                 throw std::runtime_error("Benchmark requires a 1280x720 framebuffer.");
             }
             cadence_.push_back(frame.DeltaTimeSeconds*1000);
+            clothSamples_.push_back(lastClothMs_);
             poseTime_ += lastPoseMs_;
             clothTime_ += lastClothMs_;
             bodyTime_ += timing_.BodyCollisionMs;
             layerTime_ += timing_.LayerCollisionMs;
         }
+        if (playing_) {
+            if (!benchmark) { pending_=std::min(2*FrameSeconds,pending_+std::max(0.0,frame.DeltaTimeSeconds)); }
+            else { pending_=FrameSeconds; }
+            if (pending_>=FrameSeconds) {
+                const auto elapsed=pending_;
+                pending_=0;
+                Step(elapsed);
+                playing_ = time_ < Duration(motion_);
+            }
+            if (!benchmark && (time_ >= nextHud_ || !playing_)) { Refresh(); }
+        }
     }
 
     void Benchmark() {
         std::ranges::sort(cadence_);
+        std::ranges::sort(clothSamples_);
         const auto count = cadence_.size();
-        if (count == 0) { throw std::runtime_error("No benchmark frames recorded."); }
+        if (count != BenchmarkIntervals) { throw std::runtime_error("Incomplete benchmark window."); }
         const auto mean = std::accumulate(cadence_.begin(),cadence_.end(),0.0)/count;
         const auto telemetry = Require(viewer_.GetTelemetry());
         std::printf("Low %dx%d | %zu frames | %.2f FPS | p95 %.2f ms\n"
                     "Mean CPU pose %.2f ms | cloth %.2f ms (body mesh %.2f ms, layers %.2f ms) | scene submission %.2f ms\n",
                     Width,Height,count,1000/mean,cadence_[(95*count+99)/100-1],poseTime_/count,clothTime_/count,
                     bodyTime_/count,layerTime_/count,telemetry.Frames.AverageCpuMs.Value.value_or(0));
+        std::printf("Cloth p95 %.2f ms | %zu of %zu frame intervals over 1/30 s\n",
+                    clothSamples_[(95*count+99)/100-1],
+                    static_cast<std::size_t>(std::ranges::count_if(cadence_,[](double ms){return ms>1000./30;})),count);
     }
 
     void InspectMotion() {
@@ -499,13 +555,13 @@ private:
         Refresh();
     }
 
-    void Step() {
+    void Step(double elapsed=FrameSeconds) {
         if (view_ != View::Pattern) {
-            time_ = std::min(time_+FrameSeconds,Duration(motion_));
+            time_ = std::min(time_+elapsed,Duration(motion_));
             const auto start = Clock::now();
             outfit_.Pose(motion_,time_);
             const auto posed = Clock::now();
-            if (view_ == View::Cloth) { scene_.UpdateCloth(FrameSeconds,timing_); }
+            if (view_ == View::Cloth) { scene_.UpdateCloth(elapsed,timing_); }
             const auto end = Clock::now();
             lastPoseMs_ = std::chrono::duration<double,std::milli>(posed-start).count();
             lastClothMs_ = std::chrono::duration<double,std::milli>(end-posed).count();
@@ -642,7 +698,7 @@ private:
                 report += row;
             }
         } else if (view_ == View::Cloth) {
-            report = "Last cloth update (mm)\nHoodie / jeans vertex travel\n";
+            report = "Last cloth update (mm)\nTop / bottom vertex travel\n";
             for (const auto& avatar : outfit_.Avatars()) {
                 char row[90];
                 const auto travel = [&](lv::ObjectId id) { return 1000*scene_.GetClothMotion(id)->PeakPublishedDisplacement; };
@@ -672,7 +728,7 @@ private:
     double poseTime_ = 0, clothTime_ = 0, lastPoseMs_ = 0, lastClothMs_ = 0;
     double bodyTime_ = 0, layerTime_ = 0;
     lv::ClothUpdateTiming timing_;
-    std::vector<double> cadence_;
+    std::vector<double> cadence_,clothSamples_;
 };
 } // namespace
 
@@ -684,15 +740,21 @@ int main(int argc, char** argv) {
             bodies={registry.LoadModel(argv[argc-2]),registry.LoadModel(argv[argc-1])};
             argc-=3;
         }
+        const auto mode=argc>1 ? std::string_view(argv[argc-1]) : std::string_view{};
+        const bool preview=mode=="--preview",precise=mode=="--precise";
+        if (preview || precise) { --argc; }
         const std::string_view command = argc > 1 ? argv[1] : "";
         const bool exercise = command == "--exercise", benchmark = command == "--benchmark";
         const bool inspect = command == "--inspect-motion";
         const bool showcaseTest=command=="--showcase-test";
         const bool showcase=command=="--showcase" || showcaseTest;
         const std::string_view motion = argc > 2 ? argv[2] : "run";
+        const std::string_view outfit=benchmark && argc==4 ? argv[3] : "street";
+        const auto look=outfit=="street" ? 0u : outfit=="sport" ? 1u : outfit=="dress" ? 2u : 3u;
         if (!(argc == 1 || (argc == 2 && (command=="--showcase" || (exercise && !bodies[0]))) ||
-              (showcaseTest && argc<=3) || ((benchmark || inspect) && argc <= 3 && (motion == "run" || motion == "sit")))) {
-            std::fprintf(stderr,"Usage: minvex_wardrobe [--showcase | --showcase-test [snapshot] | --exercise | --benchmark [run | sit] | --inspect-motion [run | sit]] [--bodies left.glb right.glb]\n");
+              (showcaseTest && argc<=3) || (((benchmark && argc<=4 && look<Looks.size()) || (inspect && argc<=3)) &&
+                                           (motion == "run" || motion == "sit")))) {
+            std::fprintf(stderr,"Usage: minvex_wardrobe [--showcase | --showcase-test [snapshot] | --exercise | --benchmark [run | sit] [street | sport | dress] | --inspect-motion [run | sit]] [--preview | --precise] [--bodies left.glb right.glb]\n");
             return 2;
         }
         lv::ViewerOptions options;
@@ -702,14 +764,16 @@ int main(int argc, char** argv) {
         options.HighDpi = false;
         options.AutoFrame = false;
         options.ClearColor = wardrobe::Backdrop;
-        options.Quality = lv::MakeQualityProfile(benchmark || exercise ? lv::QualityPreset::Low : lv::QualityPreset::Medium);
-        if (!benchmark && !exercise) {
+        if (benchmark || exercise) {
+            options.Quality = lv::MakeQualityProfile(lv::QualityPreset::Low);
+        } else {
             options.Quality.Overrides.Pbr=true;
             options.Quality.Overrides.Shadow=lv::ShadowMode::Off;
             options.Quality.AllowFallback=true;
         }
         options.Quality.Overrides.TargetFps = 60;
         lv::Viewer viewer(options);
+        if (preview || (!precise && (argc==1 || command=="--showcase"))) { UsePreviewContacts(viewer.GetScene()); }
         const auto sources=exercise ? std::filesystem::path{} : SourceDirectory(argv[0]);
         if (!exercise && sources.empty()) { throw std::runtime_error("The supplied garment catalog could not be found."); }
         if (showcase) {
@@ -732,15 +796,19 @@ int main(int argc, char** argv) {
             Require(viewer.Run(run));
             return 0;
         }
-        Demo demo(viewer,motion == "sit" ? Motion::Sit : Motion::Run,sources,std::move(bodies));
+        Demo demo(viewer,motion == "sit" ? Motion::Sit : Motion::Run,sources,std::move(bodies),Looks[look]);
         if (inspect) { demo.InspectMotion(); return 0; }
         if (exercise) { demo.Exercise(); }
         lv::ViewerRunOptions run;
         run.AdvanceCloth = false;
-        run.FrameLimit = exercise ? 3 : benchmark ? 150 : 0;
+        // The final callback measures the preceding frame's full interval.
+        run.FrameLimit = exercise ? 3 : benchmark ? BenchmarkWarmup+BenchmarkIntervals+1 : 0;
         run.OnFrame = [&](lv::Viewer&, const lv::ViewerFrameInfo& frame) { demo.OnFrame(frame,benchmark); };
         Require(viewer.Run(run));
-        if (benchmark) { demo.Benchmark(); }
+        if (benchmark) {
+            std::printf("Benchmark %s / %s / %s\n",motion.data(),outfit.data(),preview ? "preview" : "precise");
+            demo.Benchmark();
+        }
         return 0;
     } catch (const std::exception& error) {
         std::fprintf(stderr,"%s\n",error.what());

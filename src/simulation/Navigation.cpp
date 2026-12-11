@@ -157,51 +157,56 @@ bool NavigationSearch::Candidate::operator<(const Candidate& other) const noexce
 }
 
 NavigationSearch::NavigationSearch(const NavigationGrid& grid, Vec3 start, Vec3 goal, float radius)
-    : width_(grid.Layout().Width), start_(start), goal_(goal), radius_(radius) {
+    : width_(2 * grid.Layout().Width + 1), depth_(2 * grid.Layout().Depth + 1),
+      goalIndex_(width_ * depth_), start_(start), goal_(goal), radius_(radius) {
     const auto& layout = grid.Layout();
     ValidateNavigationRadius(layout, radius);
     start_.Y = goal_.Y = layout.Origin.Y;
-    const auto cell = [&](Vec3 point) {
-        const auto p = GridPoint(layout, point);
-        return std::pair(std::min(static_cast<int>(p.X), layout.Width - 1),
-                         std::min(static_cast<int>(p.Z), layout.Depth - 1));
+    if (!FinitePosition(start) || (path_.Blockage = grid.Trace(start_, start_, radius, false))) {
+        path_.Status = NavigationPathStatus::InvalidStart;
+        return;
+    }
+    if (!FinitePosition(goal) || (path_.Blockage = grid.Trace(goal_, goal_, radius, false))) {
+        path_.Status = NavigationPathStatus::InvalidGoal;
+        return;
+    }
+    path_.Blockage = grid.Trace(start_, goal_, radius, false);
+    if (!path_.Blockage) {
+        path_ = {NavigationPathStatus::Found, {goal_}, {}};
+        return;
+    }
+
+    // Cell centers, edge midpoints and grid intersections share a half-cell lattice.
+    // Attach the exact endpoints to visible nearby nodes, without snapping them to a center.
+    const auto links = [&](Vec3 endpoint, auto connect) {
+        const auto point = GridPoint(layout, endpoint);
+        for (int z = static_cast<int>(std::floor(2 * point.Z)); z <= std::ceil(2 * point.Z); ++z) {
+            for (int x = static_cast<int>(std::floor(2 * point.X)); x <= std::ceil(2 * point.X); ++x) {
+                if (x < 0 || x >= width_ || z < 0 || z >= depth_) { continue; }
+                const int index = z * width_ + x;
+                const auto position = Position(layout, index);
+                if (!grid.Trace(endpoint, position, radius_, false)) { connect(index, position); }
+            }
+        }
     };
-    if (!FinitePosition(start) || grid.Trace(start_, start_, radius, false)) {
-        path_.Status = NavigationPathStatus::InvalidStart;
-        return;
-    }
-    if (!FinitePosition(goal) || grid.Trace(goal_, goal_, radius, false)) {
-        path_.Status = NavigationPathStatus::InvalidGoal;
-        return;
-    }
-
-    const auto [sx, sz] = cell(start_);
-    const auto [gx, gz] = cell(goal_);
-    if (sx == gx && sz == gz && !grid.Trace(start_, goal_, radius, false)) {
-        path_ = {NavigationPathStatus::Found, {goal_}};
-        return;
-    }
-    if (grid.Trace(start_, CellCenter(layout, sx, sz), radius, false)) {
-        path_.Status = NavigationPathStatus::InvalidStart;
-        return;
-    }
-    if (grid.Trace(CellCenter(layout, gx, gz), goal_, radius, false)) {
-        path_.Status = NavigationPathStatus::InvalidGoal;
-        return;
-    }
-
-    startIndex_ = sz * width_ + sx;
-    goalIndex_ = gz * width_ + gx;
-    nodes_.resize(static_cast<std::size_t>(width_ * layout.Depth));
-    nodes_[startIndex_].Cost = 0;
-    open_.push({startIndex_, 0, Heuristic(startIndex_)});
-    done_ = false;
+    links(goal_, [&](int index, Vec3) { goalLinks_.push_back(index); });
+    if (goalLinks_.empty()) { return; }
+    nodes_.resize(static_cast<std::size_t>(goalIndex_) + 1);
+    links(start_, [&](int index, Vec3 point) { Connect(layout, index, -1, DistanceXZ(start_, point)); });
+    done_ = open_.empty();
 }
 
-int NavigationSearch::Heuristic(int index) const {
-    const int dx = std::abs(index % width_ - goalIndex_ % width_);
-    const int dz = std::abs(index / width_ - goalIndex_ / width_);
-    return 10 * std::max(dx, dz) + 4 * std::min(dx, dz);
+Vec3 NavigationSearch::Position(const NavigationLayout& layout, int index) const {
+    if (index == goalIndex_) { return goal_; }
+    return {static_cast<float>(layout.Origin.X + (index % width_) * .5 * layout.CellSize), layout.Origin.Y,
+            static_cast<float>(layout.Origin.Z + (index / width_) * .5 * layout.CellSize)};
+}
+
+void NavigationSearch::Connect(const NavigationLayout& layout, int next, int parent, double cost) {
+    auto& node = nodes_[next];
+    if (node.Cost >= 0 && node.Cost <= cost) { return; }
+    node = {cost, parent};
+    open_.push({next, cost, DistanceXZ(Position(layout, next), goal_)});
 }
 
 unsigned NavigationSearch::Advance(const NavigationGrid& grid, unsigned budget) {
@@ -216,15 +221,18 @@ unsigned NavigationSearch::Advance(const NavigationGrid& grid, unsigned budget) 
         if (cost != nodes_[index].Cost) { continue; }
         if (index == goalIndex_) { Finish(layout); break; }
         const int x = index % width_, z = index / width_;
-        const auto from = CellCenter(layout, x, z);
+        const auto from = Position(layout, index);
+        if (std::ranges::find(goalLinks_, index) != goalLinks_.end()) {
+            Connect(layout, goalIndex_, index, cost + remaining);
+        }
         for (const auto& [dx, dz] : offsets) {
             const int nx = x + dx, nz = z + dz;
-            if (nx < 0 || nx >= width_ || nz < 0 || nz >= layout.Depth) { continue; }
-            const int next = nz * width_ + nx, nextCost = cost + (dx && dz ? 14 : 10);
+            if (nx < 0 || nx >= width_ || nz < 0 || nz >= depth_) { continue; }
+            const int next = nz * width_ + nx;
+            const auto to = Position(layout, next);
+            const double nextCost = cost + DistanceXZ(from, to);
             if (nodes_[next].Cost >= 0 && nodes_[next].Cost <= nextCost) { continue; }
-            if (grid.Trace(from, CellCenter(layout, nx, nz), radius_, false)) { continue; }
-            nodes_[next] = {nextCost, index};
-            open_.push({next, nextCost, Heuristic(next)});
+            if (!grid.Trace(from, to, radius_, false)) { Connect(layout, next, index, nextCost); }
         }
     }
     if (open_.empty()) { done_ = true; }
@@ -233,13 +241,13 @@ unsigned NavigationSearch::Advance(const NavigationGrid& grid, unsigned budget) 
 
 void NavigationSearch::Finish(const NavigationLayout& layout) {
     path_.Status = NavigationPathStatus::Found;
-    auto center = CellCenter(layout, goalIndex_ % width_, goalIndex_ / width_);
-    if (DistanceXZ(center, goal_) > 0) { path_.Waypoints.push_back(goal_); }
+    path_.Blockage.reset();
     for (int index = goalIndex_; index != -1; index = nodes_[index].Parent) {
-        center = CellCenter(layout, index % width_, index / width_);
-        if (index != startIndex_ || DistanceXZ(center, start_) > 0) { path_.Waypoints.push_back(center); }
+        const auto point = Position(layout, index);
+        if ((index != goalIndex_ && DistanceXZ(point, start_) == 0) ||
+            (!path_.Waypoints.empty() && DistanceXZ(path_.Waypoints.back(), point) == 0)) { continue; }
+        path_.Waypoints.push_back(point);
     }
-    if (path_.Waypoints.empty()) { path_.Waypoints.push_back(goal_); }
     std::ranges::reverse(path_.Waypoints);
     done_ = true;
 }

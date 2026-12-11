@@ -201,6 +201,12 @@ void EditorUI::Menu() {
         if (ImGui::BeginMenu("File")) {
             if (ImGui::MenuItem("Open Model...","Ctrl+O")) { FileDialog(Dialog::QuickOpen); }
             if (ImGui::MenuItem("Open Scene...","Ctrl+Shift+O")) { FileDialog(Dialog::Open); }
+            if (ImGui::BeginMenu("Examples")) {
+                if (ImGui::MenuItem("Wardrobe Fitting Sample")) {
+                    RequestOpen(samplePath_.parent_path()/"WardrobeFitting.mvxscene.json");
+                }
+                ImGui::EndMenu();
+            }
             if (ImGui::MenuItem("Import Assets...")) { FileDialog(Dialog::Import); }
             ImGui::Separator();
             if (ImGui::MenuItem("New Scene","Ctrl+N")) { RequestNew(); }
@@ -556,6 +562,89 @@ void EditorUI::Inspector() {
             if (changed) { Report(Document.SetLight(light)); }
         }
         if (ImGui::CollapsingHeader("Ambient Light")) {auto light=Document.GetScene().Ambient;float color[]{light.Color.X,light.Color.Y,light.Color.Z};bool changed=ImGui::ColorEdit3("Ambient color",color);light.Color={color[0],color[1],color[2]};changed=ImGui::DragFloat("Ambient intensity",&light.Intensity,.01f,0,10)||changed;if(changed){Report(Document.SetAmbientLight(light));}}
+        if (ImGui::CollapsingHeader("Atmosphere Sky")) {
+            ImGui::PushID("atmosphere");
+            auto sky = Document.GetScene().GetAtmosphereSky();
+            bool enabled = sky.has_value();
+            if (ImGui::Checkbox("Enable atmosphere", &enabled)) {
+                sky = enabled ? std::optional<AtmosphereSky>{AtmosphereSky{}} : std::nullopt;
+                Report(Document.SetAtmosphereSky(sky));
+            }
+            if (ImGui::Button("Day")) { Report(Document.SetAtmospherePreset(AtmospherePreset::Day)); }
+            ImGui::SameLine();
+            if (ImGui::Button("Golden hour")) { Report(Document.SetAtmospherePreset(AtmospherePreset::GoldenHour)); }
+            ImGui::SameLine();
+            if (ImGui::Button("Night")) { Report(Document.SetAtmospherePreset(AtmospherePreset::Night)); }
+            sky = Document.GetScene().GetAtmosphereSky();
+            if (sky) {
+                bool changed = false;
+                const auto drag = [&](const char* label, float& value, float speed, float low, float high,
+                                      const char* format = "%.2f") {
+                    changed = ImGui::DragFloat(label,&value,speed,low,high,format,ImGuiSliderFlags_AlwaysClamp) || changed;
+                };
+                ImGui::TextWrapped("Sun position follows Directional Light. Presets also set directional and ambient lighting.");
+                changed = ImGui::Checkbox("Sun disc", &sky->SunVisible) || changed;
+                drag("Haze",sky->Haze,.005f,0,1);
+                drag("Sky exposure",sky->Exposure,.01f,.05f,8);
+                drag("Sky reflections",sky->ReflectionIntensity,.01f,0,4);
+                drag("Ground level (m)",sky->GroundLevelMeters,1,-1e6f,1e6f,"%.0f");
+                if (ImGui::TreeNode("Moon and stars")) {
+                    changed = ImGui::Checkbox("Moon disc", &sky->MoonVisible) || changed;
+                    if (sky->MoonVisible) {
+                        changed = VecInput("Moon direction", sky->MoonDirection, .01f) || changed;
+                        drag("Diameter (degrees)",sky->MoonAngularDiameterDegrees,.01f,.1f,6);
+                        drag("Illuminated fraction",sky->MoonPhase,.01f,0,1);
+                    }
+                    drag("Stars",sky->StarsIntensity,.01f,0,2);
+                    ImGui::TreePop();
+                }
+                if (ImGui::TreeNode("Volumetric clouds")) {
+                    auto& clouds = sky->Clouds;
+                    int mode = static_cast<int>(clouds.Mode);
+                    if (ImGui::Combo("Render mode", &mode, "Auto\0Skybox\0Volumetric\0")) {
+                        clouds.Mode = static_cast<CloudRenderMode>(mode);
+                        changed = true;
+                    }
+                    changed = ImGui::Checkbox("Animate wind", &clouds.Animate) || changed;
+                    drag("Ground shadow",clouds.ShadowStrength,.01f,0,1);
+                    drag("Coverage",clouds.Coverage,.005f,0,1);
+                    drag("Density",clouds.Density,.01f,0,3);
+                    drag("Base height (m)",clouds.BaseHeightMeters,10,40,15000,"%.0f");
+                    drag("Thickness (m)",clouds.ThicknessMeters,10,100,8000,"%.0f");
+                    drag("Feature scale (m)",clouds.ScaleMeters,10,50,20000,"%.0f");
+                    changed = ImGui::DragFloat2("Wind X/Z (m/s)",clouds.WindMetersPerSecond.data(),.1f,-60,60,
+                        "%.1f",ImGuiSliderFlags_AlwaysClamp) || changed;
+                    drag("Cloud time (s)",clouds.TimeSeconds,1,0,86400,"%.0f");
+                    ImGui::TreePop();
+                }
+                if (changed) { Report(Document.SetAtmosphereSky(sky)); }
+            }
+            ImGui::PopID();
+        }
+        if (ImGui::CollapsingHeader("Water Surface")) {
+            auto water=Document.GetScene().GetWaterSurface();
+            bool enabled=water.has_value();
+            bool changed=ImGui::Checkbox("Enable water",&enabled);
+            if (changed) { water=enabled ? std::optional<WaterSurface>{WaterSurface{}} : std::nullopt; }
+            if (water) {
+                changed=VecInput("Water center",water->Center) || changed;
+                const auto drag=[&](const char* label,float& value,float speed,float low,float high) {
+                    changed=ImGui::DragFloat(label,&value,speed,low,high,"%.2f",ImGuiSliderFlags_AlwaysClamp) || changed;
+                };
+                drag("Half width (m)",water->HalfSizeMeters[0],.25f,.1f,10000);
+                drag("Half length (m)",water->HalfSizeMeters[1],.25f,.1f,10000);
+                drag("Clarity (m)",water->ClarityMeters,.03f,.1f,100);
+                drag("Ripple strength",water->RippleStrength,.01f,0,1);
+                changed=ImGui::Checkbox("Animate ripples",&water->Animate) || changed;
+                const auto color=[&](const char* label,Vec3& value) {
+                    float rgb[]{value.X,value.Y,value.Z};
+                    if (ImGui::ColorEdit3(label,rgb)) { value={rgb[0],rgb[1],rgb[2]};changed=true; }
+                };
+                color("Shallow color",water->ShallowColor);
+                color("Deep color",water->DeepColor);
+            }
+            if (changed) { Report(Document.SetWaterSurface(water)); }
+        }
         if (ImGui::CollapsingHeader("Environment Lighting")) {
             auto light = Document.GetScene().GetEnvironmentLighting();
             bool changed = ImGui::Checkbox("Studio", &light.Studio);
@@ -705,6 +794,7 @@ void EditorUI::QualitySettings() {
             if (mode < 3) {qualityDraft_=MakeQualityProfile(static_cast<QualityPreset>(mode));}
             else {const auto s=ExpandQuality(qualityDraft_);if (s) {qualityDraft_.Name="Custom";qualityDraft_.Overrides.TargetFps=s.Value().TargetFps;}}
         }
+        if (ImGui::Button("Use default profile")) {qualityDraft_=MakeDefaultQualityProfile();}
         if (qualityDraft_.IsCustom()) {int base=static_cast<int>(qualityDraft_.Base);if (ImGui::Combo("Inherit preset",&base,"Low\0Medium\0High\0")) {qualityDraft_.Base=static_cast<QualityPreset>(base);}}
         const auto expanded=ExpandQuality(qualityDraft_);
         if (expanded) {
@@ -714,7 +804,8 @@ void EditorUI::QualitySettings() {
                 if (ImGui::DragInt("Width",&s.FixedWidth,8,1,16384)) {o.FixedWidth=s.FixedWidth;}
                 if (ImGui::DragInt("Height",&s.FixedHeight,8,1,16384)) {o.FixedHeight=s.FixedHeight;}
             } else {
-                if (ImGui::SliderFloat("Scale",&s.ResolutionScale,.5f,1,"%.2f")) {o.ResolutionScale=s.ResolutionScale;}
+                if (ImGui::SliderFloat("Render scale",&s.ResolutionScale,.5f,2,"%.2fx")) {o.ResolutionScale=s.ResolutionScale;}
+                if (ImGui::IsItemHovered()) {ImGui::SetTooltip("Above 1x, render extra samples and downsample to the viewport. The height cap still applies.");}
                 if (ImGui::DragInt("Height cap",&s.MaxRenderHeight,8,1,16384)) {o.MaxRenderHeight=s.MaxRenderHeight;}
             }
             if (ImGui::DragInt("Target FPS (0 = unlimited)",&s.TargetFps,1,0,240)) {o.TargetFps=s.TargetFps;}
@@ -742,7 +833,8 @@ void EditorUI::QualitySettings() {
                 if (ImGui::SliderInt("Filter samples",&s.ShadowFilterSamples,1,64)) {o.ShadowFilterSamples=s.ShadowFilterSamples;}
                 if (ImGui::SliderFloat("Max shadow radius (texels)",&s.ShadowMaxFilterRadius,1,64,"%.1f")) {o.ShadowMaxFilterRadius=s.ShadowMaxFilterRadius;}
             }
-            if (ImGui::Checkbox("HDR + FXAA + Reinhard",&s.PostProcessing)) {o.PostProcessing=s.PostProcessing;}
+            if (ImGui::Checkbox("HDR tone mapping",&s.PostProcessing)) {o.PostProcessing=s.PostProcessing;o.Fxaa=s.Fxaa;}
+            if (ImGui::Checkbox("FXAA",&s.Fxaa)) {o.Fxaa=s.Fxaa;}
             if (ImGui::Checkbox("Automatic rigid LOD",&s.Lod)) {o.Lod=s.Lod;}
             if (ImGui::SliderFloat("LOD bias",&s.LodBias,-4,4,"%.2f")) {o.LodBias=s.LodBias;}
             if (ImGui::Checkbox("Static GPU instancing",&s.Instancing)) {o.Instancing=s.Instancing;}
@@ -768,7 +860,7 @@ void EditorUI::QualitySettings() {
             ImGui::Text("Texture limit: %d / %d",q.RequestedSettings.MaxTextureSize,effective.MaxTextureSize);
             ImGui::Text("Anisotropy: %d / %d",q.RequestedSettings.Anisotropy,effective.Anisotropy);
             ImGui::Text("Shadow mode / size requested: %d / %d | effective: %d / %d",static_cast<int>(q.RequestedSettings.Shadow),q.RequestedSettings.ShadowResolution,static_cast<int>(effective.Shadow),effective.ShadowResolution);
-            ImGui::Text("Post requested / effective: %s / %s",q.RequestedSettings.PostProcessing ? "on":"off",effective.PostProcessing ? "on":"off");
+            ImGui::Text("HDR / FXAA applied: %s / %s",effective.PostProcessing ? "on":"off",effective.Fxaa ? "on":"off");
             ImGui::Text("LOD bias requested / effective: %.2f / %.2f",q.RequestedSettings.LodBias,effective.LodBias);
             ImGui::Text("FPS target: %d | culling: %s",effective.TargetFps,effective.FrustumCulling ? "on":"off");
             const auto mask=effective.PostProcessing ? q.Capabilities.HdrSampleCounts:q.Capabilities.SampleCounts;
@@ -974,7 +1066,16 @@ void EditorUI::Welcome() {
         if (preferences_.Recent.empty()) {ImGui::TextDisabled("Your opened models and saved Scenes will appear here.");}
         for (std::size_t i=0;i<preferences_.Recent.size();++i) {const auto& entry=preferences_.Recent[i];std::error_code ec;const bool exists=std::filesystem::is_regular_file(entry.Path,ec);ImGui::PushID(static_cast<int>(i));const auto label=(exists ? "":"[missing] ")+Text(entry.Path.filename());if (ImGui::Selectable(label.c_str())) {open=entry;}if (ImGui::IsItemHovered()) {ImGui::SetTooltip("%s",Text(entry.Path).c_str());}ImGui::PopID();}
         if (open) {if (open->Kind == RecentKind::Model) {RequestQuickOpen(open->Path);}else {RequestOpen(open->Path);}}
-        ImGui::Separator();if (ImGui::Button("Sample Scene")) {RequestQuickOpen(samplePath_);}ImGui::SameLine();if (ImGui::Button("Documentation")) {Report(NativeFiles::OpenPath(documentationPath_));}ImGui::SameLine();if (ImGui::Button("Clear Recent")) {preferences_.Recent.clear();PersistPreferences();}
+        ImGui::Separator();
+        if (ImGui::Button("Sample Scene")) { RequestQuickOpen(samplePath_); }
+        ImGui::SameLine();
+        if (ImGui::Button("Wardrobe Fitting Sample")) {
+            RequestOpen(samplePath_.parent_path()/"WardrobeFitting.mvxscene.json");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Documentation")) { Report(NativeFiles::OpenPath(documentationPath_)); }
+        ImGui::SameLine();
+        if (ImGui::Button("Clear Recent")) { preferences_.Recent.clear(); PersistPreferences(); }
     }ImGui::End();
 }
 void EditorUI::Console() {

@@ -1,11 +1,11 @@
 #include "NativeReadback.h"
+#include "DisplayCapture.h"
 #include <minvex/SceneIO.h>
 #include <minvex/Viewer.h>
 
 #include <charconv>
 #include <chrono>
 #include <cstdio>
-#include <fstream>
 #include <thread>
 
 namespace {
@@ -88,40 +88,41 @@ struct Controls {
     }
 };
 
-void Standalone(const std::filesystem::path& directory, std::uint64_t frames) {
+void Standalone(const std::filesystem::path& input, std::uint64_t frames) {
     lv::ViewerOptions options;
     options.Width = Width;
     options.Height = Height;
     lv::Viewer viewer(options);
-    Require(viewer.OpenScene(directory/"recovery.mvxscene.json"));
-    const auto spare = FindSpare(viewer.GetScene());
-    Require(viewer.ReimportModel(spare));
-    const Controls controls(viewer.GetUi(), directory);
+    const bool withControls = std::filesystem::is_directory(input);
+    Require(viewer.OpenScene(withControls ? input/"recovery.mvxscene.json" : input));
     lv::ViewerRunOptions run;
     run.FrameLimit = frames;
-    run.OnFrame = [&](lv::Viewer& app, const lv::ViewerFrameInfo&) {
-        controls.Update(app.GetUi(), app.GetScene(), spare);
-    };
+    if (withControls) {
+        const auto spare = FindSpare(viewer.GetScene());
+        Require(viewer.ReimportModel(spare));
+        run.OnFrame = [controls = Controls(viewer.GetUi(), input), spare](lv::Viewer& app, const lv::ViewerFrameInfo&) {
+            controls.Update(app.GetUi(), app.GetScene(), spare);
+        };
+    }
     Require(viewer.Run(run));
 }
 
-void Embedded(const std::filesystem::path& directory, const std::filesystem::path& output) {
+void Embedded(const std::filesystem::path& input, const std::filesystem::path& output) {
     lv::AssetRegistry assets;
-    auto archive = Require(lv::LoadScene(directory/"recovery.mvxscene.json", assets));
+    const bool withControls = std::filesystem::is_directory(input);
+    auto archive = Require(lv::LoadScene(withControls ? input/"recovery.mvxscene.json" : input, assets));
     capture::NativeReadback host(Width, Height, true);
     lv::EmbeddedRenderer renderer;
     Require(renderer.Initialize(host.Context()));
-    const Controls controls(renderer.GetUi(), directory);
-    controls.Update(renderer.GetUi(), archive.World, FindSpare(archive.World));
+    if (withControls) {
+        const Controls controls(renderer.GetUi(), input);
+        controls.Update(renderer.GetUi(), archive.World, FindSpare(archive.World));
+    }
     const auto frame = Require(renderer.Render(archive.World, host.Target()));
     if (!frame.Presented) { throw std::runtime_error("No frame reached the Host texture."); }
     const auto rgba = host.Pixels(renderer);
     Require(renderer.Shutdown());
-    std::ofstream file(output, std::ios::binary);
-    file << "P6\n" << Width << ' ' << Height << "\n255\n";
-    for (std::size_t i=0; i<rgba.size(); i+=4) { file.write(reinterpret_cast<const char*>(rgba.data()+i), 3); }
-    file.close();
-    if (!file) { throw std::runtime_error("Cannot write the Host capture."); }
+    capture::SavePpm(output, Width, Height, rgba);
 }
 
 template<class Character>
@@ -143,7 +144,7 @@ int Run(int argc, Character** argv) {
                 Standalone(argv[2], frames);
             } else if (mode == "capture" && argc == 4) { Embedded(argv[2], argv[3]); }
             else {
-                std::fprintf(stderr, "Usage: minvex_scene_handoff create MODEL DIRECTORY | view DIRECTORY [FRAMES] | capture DIRECTORY OUTPUT.ppm\n");
+                std::fprintf(stderr, "Usage: minvex_scene_handoff create MODEL DIRECTORY | view DIRECTORY_OR_SCENE [FRAMES] | capture DIRECTORY_OR_SCENE OUTPUT.ppm\n");
                 return 2;
             }
             return 0;

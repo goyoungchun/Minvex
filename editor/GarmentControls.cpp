@@ -28,6 +28,20 @@ void DrawMesh(DebugDraw& draw, const MeshData& mesh, DebugColor color) {
     }
 }
 
+void FabricControls(GarmentSpec& draft) {
+    const auto region=draft.Style==GarmentStyle::Custom ? draft.Region : GetGarmentRegion(draft.Style);
+    if ((region!=GarmentRegion::UpperBody && region!=GarmentRegion::LowerBody) ||
+        draft.Style==GarmentStyle::Dress || draft.Style==GarmentStyle::HoodedCloak) {
+        draft.Fit.Fabric=GarmentFabric::Standard;
+        return;
+    }
+    int fabric=static_cast<int>(draft.Fit.Fabric);
+    if (ImGui::Combo("Fabric fit",&fabric,"Standard\0Body-hugging\0")) {
+        draft.Fit.Fabric=static_cast<GarmentFabric>(fabric);
+        if (draft.Fit.Fabric==GarmentFabric::BodyHugging) { draft.Fit.FollowBody=true; }
+    }
+}
+
 void SourceFitControls(GarmentSpec& draft) {
     auto region = static_cast<int>(draft.Region);
     if (ImGui::Combo("Body region",&region,"Upper body\0Lower body\0Footwear\0Head\0Hand\0")) {
@@ -47,14 +61,16 @@ void EditorUI::GarmentMenu(ObjectId human) {
         for (const auto region : {GarmentRegion::UpperBody,GarmentRegion::LowerBody,GarmentRegion::Footwear,GarmentRegion::Head,GarmentRegion::Hand}) {
             const char* categories[]{"Tops","Bottoms","Shoes","Headwear","Bags"};
             if (!ImGui::BeginMenu(categories[static_cast<unsigned>(region)])) { continue; }
-            for (unsigned index = 0; index < static_cast<unsigned>(GarmentStyle::Custom); ++index) {
-                const auto style = static_cast<GarmentStyle>(index);
-                if (GetGarmentRegion(style) == region && ImGui::MenuItem(GarmentName(style))) {
+            for (const auto& entry:GarmentCatalog()) {
+                if (GetGarmentRegion(entry.Style)!=region) { continue; }
+                const bool primary=std::string_view(entry.Filename)==GarmentSourceFilename(entry.Style);
+                if (garmentSourceDirectory_.empty() && !primary) { continue; }
+                if (ImGui::MenuItem(entry.Name)) {
                     try {
                         GarmentSpec spec;
-                        spec.Style=style;
+                        spec.Style=entry.Style;
                         if (!garmentSourceDirectory_.empty()) {
-                            spec.Source=garmentSources_.LoadModel(garmentSourceDirectory_/GarmentSourceFilename(style));
+                            spec.Source=garmentSources_.LoadModel(garmentSourceDirectory_/entry.Filename);
                         }
                         Report(Document.WearGarment(human,spec));
                     } catch (const std::exception& error) {
@@ -67,9 +83,20 @@ void EditorUI::GarmentMenu(ObjectId human) {
         ImGui::Separator();
         if (ImGui::BeginMenu("Fit imported asset")) {
             auto& draft = customGarmentDraft_;
-            draft.Style = GarmentStyle::Custom;
-            SourceFitControls(draft);
-            ImGui::TextWrapped("Export one static triangle primitive in metres. Align to the reference T-pose with +Y up and +Z forward.");
+            if (ImGui::BeginCombo("Pattern",GarmentName(draft.Style))) {
+                for (unsigned index=0;index<=static_cast<unsigned>(GarmentStyle::HoodedCloak);++index) {
+                    const auto style=static_cast<GarmentStyle>(index);
+                    if (ImGui::Selectable(GarmentName(style),style==draft.Style)) { draft.Style=style; }
+                }
+                ImGui::EndCombo();
+            }
+            if (draft.Style==GarmentStyle::Custom) {
+                SourceFitControls(draft);
+                ImGui::TextWrapped("Export one static triangle primitive in metres. Align to the reference T-pose with +Y up and +Z forward.");
+            } else {
+                ImGui::TextWrapped("Choose a matching static mesh with +Y up and +Z forward. The pattern fits it to the body.");
+            }
+            FabricControls(draft);
             const auto library = Document.Assets();
             for (const auto& model : library) {
                 const auto path = model->SourcePath.filename().u8string();
@@ -78,7 +105,7 @@ void EditorUI::GarmentMenu(ObjectId human) {
                 if (ImGui::MenuItem(name.c_str())) {
                     auto spec = draft;
                     spec.Source = model;
-                    spec.Fit.SimulateCloth = false;
+                    spec.Fit.SimulateCloth = IsFabricGarment(spec.Style);
                     Report(Document.WearGarment(human,spec));
                 }
                 ImGui::PopID();
@@ -109,15 +136,19 @@ void EditorUI::GarmentControls(ObjectId id,ModelHandle model) {
     ImGui::BeginDisabled(Document.IsEditing());
     if (!custom && ImGui::BeginCombo("Pattern",GarmentName(draft.Style))) {
         const auto region = GetGarmentRegion(draft.Style);
-        for (unsigned index = 0; index < static_cast<unsigned>(GarmentStyle::Custom); ++index) {
+        for (unsigned index = 0; index <= static_cast<unsigned>(GarmentStyle::HoodedCloak); ++index) {
             const auto style = static_cast<GarmentStyle>(index);
+            if (style==GarmentStyle::Custom || (!draft.Source && !*GarmentSourceFilename(style))) { continue; }
             if (GetGarmentRegion(style) == region && ImGui::Selectable(GarmentName(style),style == draft.Style)) {
                 if (style != draft.Style) {
                     try {
-                        ModelHandle source;
-                        if (draft.Source) {
-                            const auto directory=garmentSourceDirectory_.empty() ? draft.Source->SourcePath.parent_path() : garmentSourceDirectory_;
-                            source=garmentSources_.LoadModel(directory/GarmentSourceFilename(style));
+                        auto source=draft.Source;
+                        std::error_code error;
+                        if (source && !garmentSourceDirectory_.empty() &&
+                            std::filesystem::equivalent(source->SourcePath,garmentSourceDirectory_/GarmentSourceFilename(draft.Style),error)) {
+                            if (*GarmentSourceFilename(style)) {
+                                source=garmentSources_.LoadModel(garmentSourceDirectory_/GarmentSourceFilename(style));
+                            }
                         }
                         draft.Style=style;
                         draft.Source=std::move(source);
@@ -166,7 +197,11 @@ void EditorUI::GarmentControls(ObjectId id,ModelHandle model) {
     ImGui::SliderFloat("Width",&fit.WidthPercent,75,135,"%.0f%%",ImGuiSliderFlags_AlwaysClamp);
     ImGui::SliderFloat("Length",&fit.LengthPercent,75,135,"%.0f%%",ImGuiSliderFlags_AlwaysClamp);
     auto fitMode = fit.FollowBody ? 1 : 0;
-    if (ImGui::Combo("Pattern fit",&fitMode,"Fixed pattern\0Fit to body\0")) { fit.FollowBody = fitMode == 1; }
+    if (ImGui::Combo("Pattern fit",&fitMode,"Fixed pattern\0Fit to body\0")) {
+        fit.FollowBody = fitMode == 1;
+        if (!fit.FollowBody) { fit.Fabric=GarmentFabric::Standard; }
+    }
+    FabricControls(draft);
     const auto& [low,high] = applied.RestBoundsMeters;
     ImGui::Text("Applied %s mesh (W x H x D) %.1f x %.1f x %.1f cm",applied.BodyAdapted ? "body-fit" : "fixed",
                 100*(high.X-low.X),100*(high.Y-low.Y),100*(high.Z-low.Z));

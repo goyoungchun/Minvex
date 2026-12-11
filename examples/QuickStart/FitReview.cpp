@@ -1,6 +1,7 @@
 #include <minvex/Viewer.h>
 #include <minvex/FitReview.h>
 #include "NativeReadback.h"
+#include "DisplayCapture.h"
 #include "WardrobeScene.h"
 
 #include <charconv>
@@ -194,14 +195,10 @@ void SaveBitmap(const std::filesystem::path& path,std::span<const std::uint8_t> 
     out.write("BM",2);number(54+bytes,4);number(0,4);number(54,4);
     number(40,4);number(w,4);number(0u-h,4);number(1,2);number(32,2);
     number(0,4);number(bytes,4); for (int i=0;i<4;++i) { number(0,4); }
-    std::array<std::uint8_t,256> srgb{};
-    for (std::size_t i=0;i<srgb.size();++i) {
-        const auto v=i/255.f;
-        srgb[i]=static_cast<std::uint8_t>(std::lround(255*(v<=.0031308f ? 12.92f*v : 1.055f*std::pow(v,1/2.4f)-.055f)));
-    }
     std::vector<std::uint8_t> pixels(bytes);
     for (std::size_t i=0;i<pixels.size();i+=4) {
-        pixels[i]=srgb[rgba[i+2]];pixels[i+1]=srgb[rgba[i+1]];pixels[i+2]=srgb[rgba[i]];pixels[i+3]=255;
+        pixels[i]=capture::SrgbByte(rgba[i+2]);pixels[i+1]=capture::SrgbByte(rgba[i+1]);
+        pixels[i+2]=capture::SrgbByte(rgba[i]);pixels[i+3]=255;
     }
     out.write(reinterpret_cast<const char*>(pixels.data()),static_cast<std::streamsize>(pixels.size()));
     out.close();

@@ -25,7 +25,7 @@ int main(int argc, char* argv[]) {
     std::optional<std::size_t> animation;
     std::optional<lv::CameraView> initialView;
     std::optional<int> targetFps;
-    lv::QualityProfile quality;
+    auto quality = lv::MakeDefaultQualityProfile();
     std::optional<std::string_view> environment;
     std::filesystem::path telemetryJson,telemetryCsv;
     for (int i = 1; i < argc; ++i) {

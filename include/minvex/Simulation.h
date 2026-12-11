@@ -39,7 +39,8 @@ struct NavigationBlock {
 enum class NavigationPathStatus { Found, InvalidStart, InvalidGoal, Unreachable };
 struct NavigationPath {
     NavigationPathStatus Status = NavigationPathStatus::Unreachable;
-    std::vector<Vec3> Waypoints; // Excludes the start unless a correction to its cell center is needed.
+    std::vector<Vec3> Waypoints; // Excludes the start. Ends at the exact goal XZ on the grid plane.
+    std::optional<NavigationBlock> Blockage; // Blocked endpoint or first solid hit on the direct segment if no route was found.
 };
 
 class NavigationGrid {

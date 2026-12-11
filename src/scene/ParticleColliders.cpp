@@ -48,7 +48,38 @@ bool Intersects(Bounds box, Vec3 start, Vec3 direction, float last) {
 
 void ParticleColliders::Prepare(const Scene& scene, const std::array<std::uint32_t, 2>& groups,
                                 ParticleUpdateStatistics* stats) {
-    auto items = scene.CollectRenderItems(&groups);
+    PrepareItems(scene,scene.CollectRenderItems(&groups),groups,stats,false);
+}
+
+void ParticleColliders::PrepareGround(const Scene& scene) {
+    std::vector<RenderItem> items;
+    for (const auto id:scene.order_) {
+        const auto& object=scene.GetObject(id);
+        if (!object.Visible || !object.Model || object.Model->Garment || !object.Model->Skins.empty() ||
+            object.Animation.NeedsEvaluation() || object.LeaderPose || !object.ParticleCollisionGroups ||
+            scene.cloths_.contains(id)) { continue; }
+        // Only use rigid hierarchy transforms. Following a bone here could
+        // ask the scene to solve the very pose that is querying the floor.
+        auto world=Mat4::Identity();
+        bool rigid=true;
+        for (auto parent=id;parent;parent=scene.GetObject(parent).Parent) {
+            const auto& node=scene.GetObject(parent);
+            if (!node.Visible || !node.AttachmentSocket.empty()) { rigid=false; break; }
+            world=node.LocalTransform.Matrix()*world;
+        }
+        if (!rigid) { continue; }
+        RenderItem item{};
+        item.Object=id;
+        item.Model=object.Model;
+        item.WorldTransform=world;
+        item.IsolatedPart=object.IsolatedPart;
+        items.push_back(std::move(item));
+    }
+    PrepareItems(scene,items,{~0u,~0u},nullptr,true);
+}
+
+void ParticleColliders::PrepareItems(const Scene& scene,std::span<const RenderItem> items,
+                                      const std::array<std::uint32_t,2>& groups,ParticleUpdateStatistics* stats,bool ground) {
     std::uint64_t signature = 14695981039346656037ull;
     const auto mix = [&](std::uint64_t value) { signature = (signature ^ value) * 1099511628211ull; };
     mix(groups[0]);
@@ -60,7 +91,8 @@ void ParticleColliders::Prepare(const Scene& scene, const std::array<std::uint32
         mix(item.Object);
         mix(scene.GetObject(item.Object).ParticleCollisionGroups);
         mix(reinterpret_cast<std::uintptr_t>(item.Model.get()));
-        for (const auto& part : item.Model->Parts) {
+        if (ground) { mix(item.IsolatedPart ? *item.IsolatedPart+1 : 0); }
+        for (const auto& part : ground ? item.VisibleParts() : std::span<const ModelPart>(item.Model->Parts)) {
             if (part.SkinIndex) { continue; }
             for (auto value : world(item, part).Elements) { mix(std::bit_cast<std::uint32_t>(value)); }
         }
@@ -79,12 +111,13 @@ void ParticleColliders::Prepare(const Scene& scene, const std::array<std::uint32
         const unsigned category = item.Model->Terrain ? 0u : 1u;
         const auto objectGroups = scene.GetObject(item.Object).ParticleCollisionGroups;
         next.models_.push_back(item.Model);
-        for (const auto& part : item.Model->Parts) {
+        for (const auto& part : ground ? item.VisibleParts() : std::span<const ModelPart>(item.Model->Parts)) {
             if (part.SkinIndex) { continue; }
             const auto transform = world(item, part);
             for (const auto& primitive : item.Model->Meshes.at(part.MeshIndex).Primitives) {
                 const auto& mesh = primitive.Geometry;
                 if (mesh.Indices.size() / 3 > MaxTriangles - next.triangles_.size()) {
+                    if (ground) { continue; }
                     throw std::length_error("Particle colliders exceed 1,048,576 rigid triangles.");
                 }
                 std::vector<Vec3> points;
@@ -132,7 +165,7 @@ std::size_t ParticleColliders::Build(std::size_t first, std::size_t last) {
 }
 
 std::optional<ParticleHit> ParticleColliders::Trace(Vec3 start, Vec3 end, ParticleColliderSource source,
-                                                   std::uint32_t groups, ParticleUpdateStatistics* stats) const noexcept {
+                                                   std::uint32_t groups, ParticleUpdateStatistics* stats,float minUp) const noexcept {
     if (stats) { ++stats->SegmentQueries; }
     if (nodes_.empty() || !ValidPoint(start) || !ValidPoint(end)) { return {}; }
     const auto direction = ParticleSubtract(end, start);
@@ -159,8 +192,10 @@ std::optional<ParticleHit> ParticleColliders::Trace(Vec3 start, Vec3 end, Partic
             const auto n = Cross(ab, ac);
             const auto length = std::hypot(n.X, n.Y, n.Z);
             if (!length) { continue; }
+            const auto normal=ParticleScale(n,(ParticleDot(direction,n) > 0 ? -1.0f : 1.0f)/length);
+            if (minUp>0 && normal.Y<minUp) { continue; }
             closest = t;
-            hit = ParticleHit{t, ParticleScale(n, (ParticleDot(direction,n) > 0 ? -1.0f : 1.0f) / length)};
+            hit = ParticleHit{t,normal};
         }
     };
     visit(visit, 0);

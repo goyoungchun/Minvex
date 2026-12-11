@@ -15,3 +15,11 @@ Source: https://sketchfab.com/3d-models/rigged-low-poly-male-female-figures-blen
 License: https://creativecommons.org/licenses/by/4.0/
 Minvex converted the rest meshes, packed the geometry and skin weights,
 reparented the feet for FK posing, and added parameterized proportions.
+
+The ten supplied wardrobe reference assets are distributed intact under
+examples/assets/garments. Their GLB files do not declare an author or a
+license. The Minvex license does not grant rights to those assets:
+black-ankle-boot.glb, black-hooded-cloak.glb, crewneck-sweatshirt.glb,
+denim-mini-skirt.glb, denim-shorts.glb, jogger-sweatpants.glb,
+leather-work-boot.glb, long-maxi-skirt.glb, low-poly-blue-polo-shirt.glb,
+and vintage-athletic-dress-uniform.glb.

@@ -70,6 +70,29 @@ void CheckNavigation() {
     corner.SetObstacle(2, {0, 1, 1, 1});
     Check(corner.FindPath(At(0.5f, 0.5f), At(2.5f, 2.5f), 0).Status == NavigationPathStatus::Unreachable,
           "A* cut through a diagonal corner.");
+
+    NavigationGrid narrow({12, 10, .5f, {}});
+    narrow.SetObstacle(1, {0, 3, 4, 4});
+    narrow.SetObstacle(2, {6, 3, 6, 4});
+    const auto entrance = At(2.5f, .75f), exit = At(2.5f, 4.25f);
+    for (float radius : {.24f, .26f, .31f}) {
+        const auto direct = narrow.FindPath(entrance, exit, radius);
+        Check(!narrow.Trace(entrance, exit, radius) && direct.Status == NavigationPathStatus::Found &&
+              direct.Waypoints.size() == 1 && Same(direct.Waypoints.back(), exit) && !direct.Blockage,
+              "Use a clear centerline across a two-cell corridor.");
+        const auto turn = narrow.FindPath(At(1.25f, .75f), At(3.75f, 4.25f), radius);
+        Check(turn.Status == NavigationPathStatus::Found && turn.Waypoints.size() > 1,
+              "Use the space between cell centers when turning into a narrow corridor.");
+        auto from = At(1.25f, .75f);
+        for (const auto to : turn.Waypoints) {
+            Check(!narrow.Trace(from, to, radius), "A turning route failed its footprint sweep.");
+            from = to;
+        }
+    }
+    const auto noClearance = narrow.FindPath(entrance, exit, .50f);
+    Check(noClearance.Status == NavigationPathStatus::Unreachable && noClearance.Blockage &&
+          noClearance.Blockage->Kind == NavigationBlockKind::Solid,
+          "A footprint touching both walls must not pass.");
 }
 
 void CheckBudgetAndRecovery() {
@@ -79,7 +102,7 @@ void CheckBudgetAndRecovery() {
     grid.SetObstacle(3, {7, 7, 1, 2});
     Simulation simulation(std::move(grid), {0.1, 3, 1});
     auto behavior = OneState(AgentAction::Move);
-    const auto start = At(2.5f, 2.5f), goal = At(13.5f, 2.5f);
+    const auto start = At(2.5f, 2.5f), goal = At(13.5f, 3.5f);
     const auto first = simulation.AddAgent(start, behavior);
     const auto second = simulation.AddAgent(start, behavior);
     simulation.SetGoal(first, goal);
@@ -88,7 +111,8 @@ void CheckBudgetAndRecovery() {
     Check(tick.SearchNodes == 3 && tick.SearchRequests == 1 && simulation.GetAgent(first).Status == AgentStatus::Planning &&
           simulation.GetAgent(second).Status == AgentStatus::Planning, "Search must yield at the global queue-pop budget.");
     Check(Same(simulation.GetAgent(first).Position, start), "Agent moved before a pending request finished.");
-    for (int i = 0; i < 20; ++i) {
+    for (int i = 0; i < 100 && (simulation.GetAgent(first).Status == AgentStatus::Planning ||
+                               simulation.GetAgent(second).Status == AgentStatus::Planning); ++i) {
         const auto budget = simulation.Step();
         Check(budget.SearchNodes <= 3 && budget.SearchRequests <= 1, "Search exceeded a tick budget.");
     }

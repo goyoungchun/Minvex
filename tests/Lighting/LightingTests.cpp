@@ -52,6 +52,66 @@ int main() {try {
     Check(lighting.Studio && lighting.RotationRadians==1 && lighting.Intensity==.75f,"studio settings round trip");
     Check(!restored.SetEnvironmentLighting({.Intensity=17,.Studio=true}) &&
         restored.GetScene().GetEnvironmentLighting().Intensity==.75f,"invalid environment edits retain previous values");
+    const auto oldSun = doc.GetScene().Sun.Direction;
+    Check(doc.SetAtmospherePreset(lv::AtmospherePreset::GoldenHour) && doc.Undo() &&
+          !doc.GetScene().GetAtmosphereSky() && Near(doc.GetScene().Sun.Direction.Y,oldSun.Y) &&
+          doc.Redo() && doc.GetScene().GetAtmosphereSky(),
+          "atmosphere and lighting preset changes are undone and redone together");
+    auto sky = *doc.GetScene().GetAtmosphereSky();
+    sky.MoonVisible = false;
+    sky.MoonDirection = {-.5f,.6f,.1f};
+    sky.Clouds.WindMetersPerSecond = {-3,17};
+    sky.Clouds.TimeSeconds = 420;
+    sky.Clouds.Mode = lv::CloudRenderMode::Skybox;
+    sky.Clouds.ShadowStrength = .59f;
+    sky.ReflectionIntensity = 1.4f;
+    Check(bool(doc.SetAtmosphereSky(sky)),"valid dynamic sky settings apply");
+    auto invalidSky = sky;
+    invalidSky.Clouds.ThicknessMeters = 0;
+    Check(!doc.SetAtmosphereSky(invalidSky),"the editor rejects out-of-range cloud dimensions");
+    const auto savedSky=doc.Save(file);
+    if (!savedSky) { throw std::runtime_error(savedSky.Error().Message); }
+    const auto reopenedSky=restored.Open(file);
+    if (!reopenedSky) { throw std::runtime_error(reopenedSky.Error().Message); }
+    const auto& loadedSky = restored.GetScene().GetAtmosphereSky();
+    Check(nlohmann::json::parse(Read(file))["version"]==28 &&
+          loadedSky && !loadedSky->MoonVisible && Near(loadedSky->MoonDirection.X,sky.MoonDirection.X) &&
+          Near(loadedSky->Clouds.ThicknessMeters,sky.Clouds.ThicknessMeters) &&
+          loadedSky->Clouds.WindMetersPerSecond == sky.Clouds.WindMetersPerSecond &&
+          Near(loadedSky->Clouds.TimeSeconds,sky.Clouds.TimeSeconds) &&
+          loadedSky->Clouds.Mode == lv::CloudRenderMode::Skybox &&
+          Near(loadedSky->Clouds.ShadowStrength,sky.Clouds.ShadowStrength) &&
+          Near(loadedSky->ReflectionIntensity,sky.ReflectionIntensity) &&
+          Near(restored.GetScene().Sun.Direction.Y,doc.GetScene().Sun.Direction.Y) &&
+          Near(restored.GetScene().Ambient.Intensity,doc.GetScene().Ambient.Intensity),
+          "Scene v28 restores skybox clouds, motion, reflections and direct lighting");
+    const auto advancedSky=restored.UpdateAnimations(2);
+    Check(advancedSky && Near(restored.GetScene().GetAtmosphereSky()->Clouds.TimeSeconds,422) && !restored.IsDirty(),
+          "preview animation advances clouds without editing the document");
+    auto v27=nlohmann::json::parse(Read(file));
+    v27["version"]=27;
+    v27["atmosphere"].erase("reflectionIntensity");
+    for (const auto* key : {"mode","animate","shadowStrength"}) { v27["atmosphere"]["clouds"].erase(key); }
+    Write(file,v27.dump());
+    const auto legacySky=lv::LoadScene(file,registry);
+    if (!legacySky) { throw std::runtime_error(legacySky.Error().Message); }
+    const auto& oldSky=legacySky.Value().World.GetAtmosphereSky().value();
+    Check(oldSky.ReflectionIntensity == 0 && oldSky.Clouds.ShadowStrength == 0 && !oldSky.Clouds.Animate &&
+          oldSky.Clouds.Mode == lv::CloudRenderMode::Volumetric,"v27 retains its authored static cloud appearance");
+    lv::EditorDocument lake;
+    lv::WaterSurface water;
+    water.Center={3,1,-2};
+    water.HalfSizeMeters={8,14};
+    water.ClarityMeters=2.4f;
+    Check(lake.SetWaterSurface(water) && lake.Undo() && !lake.GetScene().GetWaterSurface() && lake.Redo(),
+          "water plane creation supports Undo and Redo");
+    const auto lakeFile=path.File("lake.mvxscene.json");
+    if (const auto saved=lake.Save(lakeFile);!saved) {throw std::runtime_error(saved.Error().Message);}
+    const auto waterScene=lv::LoadScene(lakeFile,registry);
+    Check(waterScene && nlohmann::json::parse(Read(lakeFile))["version"]==29 &&
+        waterScene.Value().World.GetWaterSurface() && !waterScene.Value().World.GetAtmosphereSky() &&
+        Near(waterScene.Value().World.GetWaterSurface()->ClarityMeters,water.ClarityMeters),
+        "v29 can store an editable water plane in a Scene without atmosphere");
     const std::array<lv::Vec3,2> radiance{{{3,1,0},{1,2,1}}};
     auto environment=lv::MakeEnvironmentMap(2,1,radiance);
     Rejects([&]{(void)lv::MakeEnvironmentMap(1,2,radiance);},"invalid HDR panorama dimensions are rejected");

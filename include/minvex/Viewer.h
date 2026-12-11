@@ -63,7 +63,7 @@ struct ViewerOptions {
     bool AutoFrame = true;
     std::array<float, 4> ClearColor{0.035f, 0.045f, 0.065f, 1.0f};
     CameraControlOptions CameraControls;
-    QualityProfile Quality;
+    QualityProfile Quality=MakeDefaultQualityProfile();
     ViewerGpuPoolOptions GpuPools;
     bool AutoStudioLighting = true; // Apply the studio on the first GLB/glTF added to an empty Viewer.
 };

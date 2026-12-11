@@ -223,10 +223,13 @@ void Frame(void* user) noexcept {
         if (runtime.State.HotReload) {(void)runtime.Facade.PollHotReload(now);}
         runtime.Surface.SetUi(&runtime.State.Ui,dpi);
 #if defined(_WIN32)
-        if (!runtime.State.Options.VSync) {
-            // Wait inside the next native tick so a steady cap does not blit
-            // and present the cached swapchain for every timer wakeup.
-            auto remaining=runtime.Surface.SecondsUntilDue(now);
+        auto remaining=runtime.Surface.SecondsUntilDue(now);
+        // If the scene is due before the next native tick, presenting the
+        // cached frame now can delay its replacement by a whole refresh.
+        // Use the smoothed cadence, bounded in case of a long stall. For
+        // longer gaps keep pumping native ticks and presenting the cache.
+        const double nextTick=std::min(sapp_frame_duration(),.05);
+        if (!runtime.State.Options.VSync || remaining<=nextTick) {
             while (remaining>0 && !runtime.Stop()) {
                 if (!runtime.Wait.WaitForDeadline(std::min(remaining,.008))) {
                     SkipSceneFrame(runtime,std::chrono::milliseconds(0));
@@ -254,6 +257,8 @@ void Frame(void* user) noexcept {
         const ViewerFrameInfo info{runtime.Frames,std::isfinite(elapsed) ? std::clamp(elapsed,0.0,0.25) : 0.0,width,height};
         if (runtime.Options.AdvanceCameraEffects) { runtime.State.World.MainCamera.Effects.Advance(info.DeltaTimeSeconds); }
         if (runtime.Options.AdvanceAnimations) { runtime.State.World.UpdateAnimations(info.DeltaTimeSeconds); }
+        runtime.State.World.AdvanceAtmosphere(info.DeltaTimeSeconds);
+        runtime.State.World.AdvanceWater(info.DeltaTimeSeconds);
         if (runtime.Options.OnFrame) {
             ProfileScope profileCallback(FramePhase::Callback);
             try { runtime.Options.OnFrame(runtime.Facade,info); }

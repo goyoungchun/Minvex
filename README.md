@@ -18,12 +18,18 @@ Offers Standalone, Embedded, and Editor modes with Low, Medium, High, and Custom
 
 ## C++ 프로젝트에 연결
 
+원하는 결과와 가까운 예제가 있으면 빌드 타깃, 입력 파일, 첫 공개 헤더를 한 표에서 찾을 수 있습니다. [작업별 예제 찾기](docs/API.md#작업별-예제-찾기)
+
+여러 기능을 함께 쓰려면 실행 환경을 먼저 고르세요. 예를 들어 CPU 전용 SDK로 모델 여러 개를 한 장면에 저장한 뒤, 네이티브 SDK에서 같은 파일을 창으로 열거나 이미지로 캡처할 수 있습니다. 입력·애니메이션·효과를 연결하거나 앱의 GPU 타깃에서 장면을 재생하는 경로도 안내합니다. [기능을 조합하는 방법](docs/API.md#기능을-조합하는-방법)
+
 | 하려는 작업 | CMake 타깃 | 첫 헤더 |
 |---|---|---|
 | Minvex가 관리하는 창에 3D 표시 | `minvex::viewer` | `<minvex/Viewer.h>` |
 | 앱의 D3D11 또는 Metal 타깃에 렌더링 | `minvex::embedded` | `<minvex/EmbeddedRenderer.h>` |
 | 창 없이 모델 로드·검사 | `minvex::assets` | `<minvex/Asset.h>` |
-| 망토·티셔츠의 천 움직임 시뮬레이션 | `minvex::scene` | `<minvex/Scene.h>` |
+| 객체·카메라·변형·천 움직임 갱신 | `minvex::scene` | `<minvex/Scene.h>` |
+| 스켈레톤의 포즈와 애니메이션 평가 | `minvex::animation` | `<minvex/Animation.h>` |
+| 에이전트의 이동과 경로 탐색 | `minvex::simulation` (선택 컴포넌트) | `<minvex/Simulation.h>` |
 | 장면을 구성하고 저장·불러오기 | `minvex::scene_io` | `<minvex/SceneIO.h>` |
 
 ### 설치 SDK로 첫 장면 실행
@@ -82,6 +88,8 @@ macOS에서는 위 Ninja 구성에서 `MINVEX_QUICKSTART_BUILD_EXTRAS=ON`을 지
 
 #### 천 시뮬레이션 실행
 
+아래에서 `.\out\build\...`로 시작하는 명령은 **소스 저장소 루트**에서 실행합니다. 설치 SDK에서는 **Quick Start 디렉터리**에서 `windows-release-examples` 프리셋을 구성하고 원하는 타깃을 빌드합니다. 실행 파일은 `<sdk>/build/windows-release-examples`, 예제 입력은 Quick Start 기준 `../assets`에 있습니다.
+
 `minvex_cloth`는 마네킹에 고정한 망토가 몸의 움직임, 중력과 돌풍에 반응하는 예제입니다. **W**로 바람, **Space**로 마네킹 움직임을 전환하고 **R**로 망토를 초기화합니다. C++ SDK에서 의상 메시의 정점을 고정하고 천의 밀도·늘어남·휘어짐, 몸통 캡슐과 바닥을 설정할 수 있습니다. [천 시뮬레이션 API](docs/API.md#천-시뮬레이션)
 
 ```powershell
@@ -103,9 +111,22 @@ cmake --build --preset windows-release --target minvex_human_motion
 & .\out\build\windows-release\bin\minvex_human_motion.exe
 ```
 
+#### 의상 피팅 예제
+
+`minvex_wardrobe_fitting`에서 캐릭터 한 명의 성별·상의·하의·신발·액세서리를 버튼으로 바꿀 수 있습니다. 성별을 바꾸면 선택한 의상을 새 체형에 맞추고, 걷기·달리기·앉기 버튼에서는 옷과 신발이 동작을 따라갑니다. 로컬 인체 애니메이션 팩을 연결하면 해당 클립을 사용하며, 팩이 없어도 기본 동작을 재생할 수 있습니다.
+
+~~~powershell
+cmake --build --preset windows-release --target minvex_wardrobe_fitting
+& .\out\build\windows-release\bin\minvex_wardrobe_fitting.exe
+~~~
+
+Editor 시작 화면이나 **File → Examples → Wardrobe Fitting Sample**에서 초기 착장을 편집 가능한 장면으로 열 수 있습니다. 버튼을 사용한 착장 교체와 동작 재생은 Quick Start 실행 파일에서 체험할 수 있습니다. [Editor에서 여는 의상 피팅 씬](examples/assets/WardrobeFitting.mvxscene.json) · [예제 코드](examples/QuickStart/WardrobeFitting.cpp)
+
 #### 후디와 와이드진 착장 실행
 
-현재 소스의 `minvex_wardrobe`는 남녀 프리셋에 원본 GLB 후디와 와이드진을 M으로 맞춰 입힌 상태에서 시작합니다. 예제와 Editor는 함께 제공되는 의상·액세서리 GLB 13종의 표면, UV와 재질을 사용합니다. 원단은 경량 메시로 시뮬레이션하고 그 움직임을 원본 메시 표면에 전달합니다. **Run**, **Sit**, **Step 1/60 s**로 움직임을 살펴보고, 같은 카메라에서 **Pattern**, **Pose**, **Cloth**를 비교합니다. **Inspect contact**는 재생을 멈추고 인체 관통 깊이와 의상 삼각형 교차 수를 표시합니다. [착장 Quick Start](docs/API.md#후디와-와이드진-quick-start)
+체형 맞춤 상의는 어깨 경사와 겨드랑이 단면을 따라 재단합니다. 슬림핏 티셔츠는 배 표면을 따라 여유를 줄입니다. 하이힐을 신으면 걷기·달리기·앉기 동작에도 굽과 앞창을 기준으로 경사면이나 계단에 발목과 무릎을 맞춥니다. `minvex_wardrobe`와 `--showcase`의 기본 재생은 빠른 접촉 미리보기를 사용합니다. 렌더 삼각형까지 검사하려면 `--precise`를 붙입니다. [의상 설정과 적용 범위](docs/API.md)
+
+현재 소스의 `minvex_wardrobe`는 남녀 프리셋에 원본 GLB 후디와 와이드진을 M으로 맞춰 입힌 상태에서 시작합니다. 카탈로그 검수 예제와 Editor는 함께 제공되는 의상·액세서리 GLB 23종의 표면, UV와 재질을 사용합니다. 원단은 경량 메시로 시뮬레이션하고 그 움직임을 원본 메시 표면에 전달합니다. 달리기·앉기 동작은 인체 클립 **Slow Run**과 **Stand To Sit**을 사용합니다. 기본 인체에는 로컬 FBX 팩을 연결하세요. 클립이 없으면 기본 자세에서 착장을 확인할 수 있습니다. **Run**, **Sit**, **Step 1/60 s**로 움직임을 살펴보고, 같은 카메라에서 **Pattern**, **Pose**, **Cloth**를 비교합니다. **Inspect contact**는 재생을 멈추고 인체 관통 깊이와 의상 삼각형 교차 수를 표시합니다. [착장 Quick Start](docs/API.md#후디와-와이드진-quick-start)
 
 Editor에서 호환 리그가 있는 인체를 가져온 뒤 **Add garment**로 원본 의상을 입힐 수 있습니다. **Model**에서 다른 호환 인체로 바꾸면 같은 의상을 새 체형에 맞춥니다. Quick Start에는 `--bodies left.glb right.glb`로 인체 두 개를 지정할 수 있습니다. [가져온 인체 요구사항](docs/API.md#의상-제작-및-피팅)
 
@@ -117,6 +138,8 @@ cmake --build --preset windows-release --target minvex_wardrobe
 
 캐주얼·스포츠·외출복을 남녀 착용자에게 입혀 비교하려면 `minvex_wardrobe --showcase`를 실행합니다. 처음에는 크루넥·슬림핏 티셔츠와 운동용 반바지를 입은 두 착용자가 같은 시점에 걷고, 이어서 다른 착장으로 전환됩니다. 화면에서 착장, 걷기·달리기·앉기, 정면·사선·옆면을 선택하고 현재 자세의 인체 관통을 확인할 수 있습니다. `--bodies left.glb right.glb`는 이 모드에서도 사용할 수 있습니다.
 
+착장과 착석 예제는 손을 얹을 때 노출된 무릎이나 그 위에 놓인 천을 찾아 [팔의 목표](docs/API.md#런타임-두-뼈-ik)를 정합니다. 이어서 [전신 충돌 회피 IK](docs/API.md#전신-충돌-회피-ik)로 몸의 다른 부위와 등록한 장애물의 겹침을 줄인 뒤 옷을 계산합니다. 운동복의 앉기 동작을 측정하려면 로컬 애니메이션 팩을 지정하고 `minvex_wardrobe --benchmark sit sport`를 실행하세요. 동작은 `run`·`sit`, 상하의 조합은 `street`·`sport`·`dress` 중에서 고를 수 있습니다.
+
 이 소스에서 빌드한 SDK는 설치된 Quick Start에 `minvex_wardrobe`와 정면·측면 기준 캡처를 포함합니다. Windows에서는 `windows-release-examples` 프리셋을, macOS에서는 전체 예제 옵션을 사용합니다.
 
 #### 스마트 팩토리 시뮬레이션
@@ -125,9 +148,15 @@ cmake --build --preset windows-release --target minvex_wardrobe
 
 설치 SDK의 [Quick Start](#설치-sdk로-첫-장면-실행)에서 `minvex_factory` 타깃을 빌드하세요. C++ 앱에서는 CPU 전용 `minvex::simulation` 컴포넌트를 연결합니다. [시뮬레이션 API](docs/API.md#시뮬레이션-에이전트와-경로-탐색)
 
+#### 에이전트 착석과 의상 검수
+
+현재 소스의 `minvex_seated_agent`는 보행 경로와 착석 애니메이션을 고정 틱으로 갱신합니다. 같은 장면 치수에서 벽과 이동 장애물을 만들고, 좌판을 천의 박스 충돌체로 사용합니다. `MINVEX_HUMAN_ANIMATION_DIR`에 로컬 **Walking** 및 **Stand To Sit** FBX 팩을 지정한 뒤 실행하세요. 화면에서 **Space**를 눌러 현재 자세를 멈추고 접촉 위치를 확인합니다. `--exercise`는 화면 없이 S·L의 보행, 무릎 굽힘, 착석에서 접촉 깊이와 위치, 상하의 교차, 좌판 접촉과 천의 안정화 여부를 CSV로 기록합니다. [예제와 합격 기준](docs/API.md#에이전트-착석과-의상-검수)
+
 #### 지형 측량·적재 미리보기
 
-현재 소스의 Quick Start 전체 예제에 `minvex_survey`와 `minvex_load_planning`이 포함됩니다. 측량 예제에서 **Shift+클릭**으로 두 점을 측정하고, **O**로 원근·직교를 바꾸고, **C**로 등고선을 표시합니다. 인자를 생략하면 산악 지형을 생성합니다. 적재 예제의 **Preview gravity**를 누르면 팔레트 가장자리에 걸친 상자가 기울고 떨어지는 과정이 청록색 윤곽으로 재생됩니다. 재생 후 **Apply result**를 눌러야 상자의 위치와 회전이 배치에 반영됩니다. **Discard**로 미리보기를 닫거나 상자를 드래그·방향키로 옮겨 새로 검사할 수 있습니다. 이 예제는 선택형 `minvex::physics` 컴포넌트를 사용합니다.
+현재 소스의 `minvex_survey`를 인자 없이 열면 낮 하늘 아래 고산 지형과 등고선이 보입니다. **O**로 전체 지형을 위에서 보고 **Shift+클릭**으로 두 점을 선택하세요. Editor에서 바로 편집할 수 있는 Scene 파일과 실제 첫 화면은 API 문서에 있습니다. CSV를 전달하면 원본 표고를 측량하며, `SurveySlope.csv --exercise`의 기준 거리는 수평 5m, 표고 차 +12m, 직선 13m입니다. [측량 씬 파일과 미리보기](docs/API.md#지형-격자와-측량)
+
+`minvex_load_planning`은 선택형 `minvex::physics` 컴포넌트를 사용합니다. 적재 예제의 **Preview gravity**를 누르면 팔레트 가장자리에 걸친 상자가 기울고 떨어지는 과정이 청록색 윤곽으로 재생됩니다. 재생 후 **Apply result**를 눌러야 상자의 위치와 회전이 배치에 반영됩니다. **Discard**로 미리보기를 닫거나 상자를 드래그·방향키로 옮겨 새로 검사할 수 있습니다.
 
 ```powershell
 cmake --preset windows-release
@@ -138,10 +167,30 @@ cmake --build --preset windows-release --target minvex_survey minvex_load_planni
 
 Editor의 **Window → Terrain**에서 평면 생성, 산악 프리셋, 브러시, CSV·PNG 가져오기, 등고선과 표고 측정을 사용할 수 있습니다. 지형은 Scene 파일에 함께 저장됩니다. [지형 API](docs/API.md#지형-격자와-측량) · [상자 물리](docs/API.md#상자-받침과-중력-미리보기)
 
+#### 텍스처를 입힌 지형 초안
+
+**Window → Terrain**에서 **Woodland**, **Desert**, **Alpine**을 선택하고 **Create textured draft**를 누르면 지형과 재질 배치를 함께 만듭니다. 기존 평면이나 CSV·높이 PNG로 가져온 지형에는 **Surface layers → Apply selected surface preset**으로 재질만 적용할 수 있습니다.
+
+- **Automatic weights**에서 높이, 경사, 패치 크기와 시드를 조정한 뒤 **Generate weights**를 눌러 재질을 다시 배치합니다.
+- **Layer channel**에서 RGBA 채널을 선택합니다. 기본 패턴 여섯 개와 사용자 PNG를 사용할 수 있고, 레이어마다 틴트, 반복 크기와 거칠기를 조절합니다. 경사에 배치되는 B 레이어는 삼면 투영으로 가파른 면의 텍스처 늘어짐을 줄입니다. 거칠기 차이는 PBR을 켜면 확인할 수 있습니다.
+- **Anti-tiling**은 레이어별로 타일의 회전과 위치를 섞어 반복 무늬를 줄입니다. 패턴마다 생성된 노멀맵의 강도를 **Normal strength**로 조절하거나 **Import normal PNG**로 교체할 수 있습니다.
+- **Paint selected layer**로 뷰포트에서 길이나 암반 경계를 칠하거나 **Import RGBA weights**로 배치도를 가져옵니다. Scene은 배치도, 사용자 타일, 노멀맵과 반복 완화 설정을 함께 저장합니다. [지형 표면 API](docs/API.md#지형-표면과-splatmap)
+
+#### 야외 하늘과 날씨
+
+**Inspector → Atmosphere Sky**에서 **Day**, **Golden hour**, **Night**를 선택하면 하늘과 장면 조명을 함께 설정할 수 있습니다. 태양의 방향은 **Directional Light**에서, 달의 위치·크기·위상과 별 밝기는 **Moon and stars**에서 조절합니다. **Volumetric clouds**에서 바람, 지면 그림자와 렌더 모드를 편집합니다. **Auto**는 Low에서 Skybox 구름을 사용합니다. **Sky reflections**는 물이나 금속처럼 반사가 잘 보이는 PBR 표면에 현재 하늘을 반영합니다. 하늘과 조명은 Scene에 함께 저장됩니다. [대기와 구름 API](docs/API.md#구형-대기와-볼류메트릭-구름)
+
+#### 고산 호수 시작 장면
+
+Alpine Lake 시작 묶음에는 전망대와 얕은 물가의 Scene, 편집할 수 있는 지형 레이어, 에셋과 High·Low 품질 설정이 들어 있습니다. 설치 SDK에서는 `share/minvex/examples/SceneStarters/AlpineLake.zip`을 풀어 Editor의 **Open Scene**으로 엽니다. **Inspector → Water Surface**에서 수면 높이, 물결, 투명도와 수심 색을 조절합니다. [시작 묶음과 수면 API](docs/API.md#수면)
+
 #### Editor에서 장면 편집과 측정
 
 - **Hierarchy**에서 빈 자식 객체를 만들거나, 가져온 에셋을 객체 위로 드래그해 자식으로 배치합니다. **Inspector → Model**에서 기존 객체의 모델을 교체하거나 분리할 수 있습니다.
 - **Viewport → Surface Measure**에서 두 점을 클릭하면 모델 표면의 월드 좌표와 두 점 사이의 직선 거리·수평 거리·높이 차이가 표시됩니다. `F`는 선택 객체, `Shift+F`는 전체 장면을 화면에 맞춥니다.
+- **Window → Box Physics**에서 선택 객체를 상자 콜라이더로 추가한 뒤 받침을 검사하거나 중력과 회전을 미리 봅니다. **Apply transforms**를 누르면 장면에 반영되며, Undo 한 번으로 되돌릴 수 있습니다. 이 패널은 상자 물리 옵션을 켠 빌드에서 제공됩니다.
+- **Terrain → Edit grid sample**에서 행과 열을 지정해 한 지점의 표고를 편집합니다. **Inspector → Materials**에서는 불투명·알파 마스크·알파 블렌딩을 설정합니다.
+- **UI Designer → + Number**로 숫자 입력 필드를 추가하고 초기값·허용 범위·단위를 설정합니다. **Interact with UI in viewport**를 켜면 화면에서 직접 값을 입력해 확인할 수 있습니다.
 
 #### GLB 조립·검사
 
@@ -192,9 +241,6 @@ Editor의 **Window → Terrain**에서 평면 생성, 산악 프리셋, 브러�
 ```
 
 같은 체형의 두 인체에 서로 다른 사이즈의 후디와 와이드진을 입힙니다. 서기·앉기·걷기 자세에서 인체 관통 깊이와 의상끼리 교차한 위치를 표시합니다. `--output`은 고정 시점에서 자세별 BMP와 수치를 담은 `fit-review.csv`를 저장합니다. `--body female`로 체형을, `--pose seated`처럼 자세 하나를 선택할 수 있습니다. [피팅 검수 API](docs/API.md#의상-피팅-검수)
-- **Window → Box Physics**에서 선택 객체를 상자 콜라이더로 추가한 뒤 받침을 검사하거나 중력과 회전을 미리 봅니다. **Apply transforms**를 누르면 장면에 반영되며, Undo 한 번으로 되돌릴 수 있습니다. 이 패널은 상자 물리 옵션을 켠 빌드에서 제공됩니다.
-- **Terrain → Edit grid sample**에서 행과 열을 지정해 한 지점의 표고를 편집합니다. **Inspector → Materials**에서는 불투명·알파 마스크·알파 블렌딩을 설정합니다.
-- **UI Designer → + Number**로 숫자 입력 필드를 추가하고 초기값·허용 범위·단위를 설정합니다. **Interact with UI in viewport**를 켜면 화면에서 직접 값을 입력해 확인할 수 있습니다.
 
 #### Standalone·Embedded·Editor에서 같은 장면 열기
 
@@ -252,7 +298,7 @@ cmake --build --preset windows-release --parallel 4
 
 C++ SDK의 시네마틱 카메라는 비네트, 레터박스, 페이드 인·아웃, 카메라 흔들림, 조리개와 연동되는 플레어를 제공합니다. 네이티브 렌더러의 원근 Lit 뷰에서 수동 초점과 EV100 노출, 화면 중앙 깊이를 사용하는 자동 초점을 선택할 수 있습니다. Editor의 **Camera → Cinematic**에서 렌즈 설정을 편집하고 장면에 저장합니다. [시네마틱 카메라 API](docs/API.md#시네마틱-카메라)
 
-PBR은 Low·Medium에서 기본으로 꺼지고 High에서 켜집니다. Editor 품질 설정의 **PBR materials**나 C++의 `QualityOverrides::Pbr`로 조절할 수 있습니다. 예제 장면에는 금속·거칠기 차이, 면적광 하이라이트, 발광 스트립, 오클루전이 적용된 바닥 틈새가 있습니다. [PBR 재질 API](docs/API.md#pbr-material)
+Editor와 네이티브 뷰어의 시작 품질은 PBR, PCF 그림자, 2× MSAA, FXAA, 4× 비등방성 필터를 요청합니다. 장치 한도에 따른 적용 결과는 **Quality Settings**에서 볼 수 있습니다. **FXAA**는 HDR과 별도로 켜고 끌 수 있습니다. 계단이 남는 장면은 **Render scale**을 1×보다 높여 슈퍼샘플링을 적용할 수 있습니다. 2×에 필요한 렌더 높이와 메모리 예산을 확보하세요. [품질과 안티앨리어싱 API](docs/API.md#렌더링-안티앨리어싱)
 
 ### macOS
 **macOS 14.0+ 대상 Apple Silicon arm64 · CMake 3.24+, Xcode Command Line Tools, Ninja**
@@ -272,6 +318,10 @@ cmake --install out/build/windows-release --config Release --prefix out/sdk-nati
 
 macOS에서는 `out/build/macos-release`를 사용합니다. 설치한 SDK의 `out/sdk-native`를 `CMAKE_PREFIX_PATH`에 지정합니다.
 
+### 로컬 테스트
+
+`ctest --preset windows-release` 또는 `ctest --preset macos-release`로 CPU 계약을 검사합니다. 구성할 때 `MINVEX_ENABLE_RENDER_SMOKE_TEST=ON`을 지정하면 에디터·뷰어 실행과 GPU 픽셀 검사를 추가합니다. 개별 예제와 상세 데스크톱 진단은 `MINVEX_ENABLE_EXTENDED_TESTS=ON`을 함께 지정해 실행합니다.
+
 ## 분야별 지원 기능
 
 | 분야                       | 현재 지원 기능                                                                                                                                                |
@@ -284,7 +334,7 @@ macOS에서는 `out/build/macos-release`를 사용합니다. 설치한 SDK의 `o
 | **PBR**                  | Metallic/Roughness, HDR 발광, 앰비언트 오클루전, HDR 환경 조명과 내장 스튜디오, 품질별 직접광 PBR |
 | **Camera**               | Perspective/Orthographic, Orbit·Pan·Zoom, 자동 Focus, Standalone Viewer·Editor Bounds Picking                                                             |
 | **화면 UI**                | 텍스트·버튼·패널·숫자 입력, 시스템/Font 폴더 폰트, 계층·Row/Column/Grid 자동 배치·Fixed/Fill/Hug·scroll/clip, 리치텍스트, UI Undo/Redo, 상태별 디자인, UI Designer·별도 UI 파일                      |
-| **Skeleton·Pose**        | Bone Transform, Reference/Full/Partial Pose, Override, Pose 저장·불러오기, Shared Skeleton·Leader Pose 의상/파츠 동기화                                              |
+| **Skeleton·Pose**        | Bone Transform, Reference/Full/Partial Pose, Override, 런타임 두 뼈 IK와 전신 충돌 회피 IK, Pose 저장·불러오기, Shared Skeleton·Leader Pose 의상/파츠 동기화                                              |
 | **Animation**            | Clip 재생·정지·반복·역재생, 속도·시간 제어, Pose Blending·채널 마스크, Blend1D/Blend2D, Additive Animation·Joint Mask, Animation Event, Clip Cross-fade, Timeline Scrubbing |
 | **Particles**            | 이벤트·서브 이미터, 평면·지형·메시 충돌, Sprite·Mesh·Ribbon·Beam, PNG 플립북, GPU 스프라이트 모션, 모듈 그래프와 Editor 미리보기 |
 | **실행 방식**                | Standalone Viewer, Embedded Runtime, Editor                                                                                                             |
@@ -302,7 +352,17 @@ Editor의 **Window → Particles**에서 객체에 효과를 만들고, 이미�
 
 Editor의 **Hierarchy → + Human**에서 남성·여성 기본 인체 모델을 추가합니다. **Inspector → Body measurements**에서 키, 몸무게, 가슴·허리·엉덩이 둘레, 팔다리와 몸통 길이 등 13개 치수를 조절할 수 있습니다. C++에서는 `minvex::assets`의 `MakeHumanModel()`로 생성하며, 장면에는 모델의 프리셋과 입력 치수가 저장됩니다. [기본 인체 모델 API](docs/API.md#기본-인체-모델) · [원본 모델 및 라이선스](NOTICE)
 
-인체를 선택하고 **Inspector → Add garment**에서 상의, 하의, 신발, 모자·안경·헤드폰·가방을 입힐 수 있습니다. Minvex는 기본 13종의 메시를 생성합니다. 원단 패턴에는 솔기·시보리·주름과 반복 텍스처가, 신발과 액세서리에는 부품 형상과 재질색이 포함됩니다. **Garment fitting**에서 고정 패턴과 체형 맞춤을 선택하고 요청한 신발 길이와 적용된 길이를 확인할 수 있습니다. 원단 미리보기는 정착 상태와 인체 관통 위치를 표시합니다. 제작한 의상은 **Add garment → Fit imported asset**에서 입힌 뒤 **Show source alignment**로 기준 인체와 정렬된 패턴, 고정점 및 충돌 캡슐을 함께 확인할 수 있습니다. [의상 제작 및 피팅 API](docs/API.md#의상-제작-및-피팅)
+인체를 선택하고 **Inspector → Add garment**에서 상의, 하의, 신발, 모자·안경·헤드폰·가방을 입힐 수 있습니다. Minvex는 기본 13종의 메시를 생성합니다. 원단 패턴에는 솔기·시보리·주름과 반복 텍스처가, 신발과 액세서리에는 부품 형상과 재질색이 포함됩니다. **Garment fitting**에서 고정 패턴과 체형 맞춤을 선택하고 요청한 신발 길이와 적용된 길이를 확인할 수 있습니다. 원단 미리보기는 정착 상태와 인체 관통 위치를 표시합니다.
+
+외부 정적 의상 GLB를 Assets로 가져온 뒤 **Add garment → Fit imported asset → Pattern**에서 형태에 맞는 패턴과 원본 파일을 선택하세요. 예를 들어 **Pleated skirt**는 스커트의 비율에 따라 길이와 밑단 폭을 맞추고, **Leather sneakers**는 한 짝으로 만든 부츠를 양발에 맞춥니다. 기준 인체에 미리 정렬한 의상은 **Custom garment**를 선택하고 **Show source alignment**로 정렬된 패턴, 고정점과 충돌 캡슐을 확인할 수 있습니다. [의상 제작 및 피팅 API](docs/API.md#의상-제작-및-피팅)
+
+반소매 원피스는 **Dress**, 후드 달린 긴 망토는 **Hooded cloak**, 조거 같은 긴 바지는 **Wide-leg jeans**로 적용할 수 있습니다. GLB에서 정적 WebP 텍스처를 읽으며, 원피스나 망토가 포함된 장면은 v31로 저장합니다. 긴 의상과 높은 부츠는 겹쳐 입힐 때 동작 중 접촉을 확인하세요.
+
+**Add garment**에는 조거, 앵클부츠, 워크부츠, 데님 하의 등 23종의 기본 제공 GLB가 있습니다. [착장 기준 씬](examples/assets/WardrobeReference.mvxscene.json)을 열면 원피스와 망토를 포함한 여섯 착장을 서 있는 자세에서 비교할 수 있습니다. 각 착장의 실루엣, 발목과 밑단의 위치, 신발과 의상의 겹침을 확인하세요. [기준 캡처](examples/QuickStart/reference/wardrobe-fitting.png)
+
+착장 기준 뷰어에서 **Walk**를 누르면 여섯 착장이 제자리에서 걷고, **Stand**를 누르면 처음의 자세를 복원합니다. 데님 미니스커트는 밀착 원단 설정을 사용하며 검정 하이힐과 함께 배치됩니다.
+
+체형에 맞는 청치마에는 **Pleated skirt** 패턴과 **Fabric fit → Body-hugging**을 선택합니다. 허리부터 밑단까지 착용자의 단면에 맞춰 여유를 줄이고 움직일 때도 원단이 몸을 가깝게 따라갑니다. 원래 패턴의 퍼지는 실루엣을 유지하려면 **Standard**를 사용합니다.
 
 ## 실행 요구사항
 

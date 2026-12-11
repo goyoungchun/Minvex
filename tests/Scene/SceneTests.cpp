@@ -258,6 +258,16 @@ void TestCloth() {
     Check(contact->WorldBounds.Min.Y >= .2579f &&
           std::hypot(corner[0]-1.6f,corner[1]-.5f,corner[2]) >= .2579f,
           "unpinned cloth respects the floor and capsule thickness");
+    scene.ResetCloth(sheet);
+    lv::ClothEnvironment seat;
+    seat.Boxes.push_back({{1,.30f,-.5f},{3,.60f,1.5f}});
+    scene.SetClothEnvironment(sheet,seat);
+    auto invalidSeat=seat;
+    invalidSeat.Boxes.front().Min.Y=.60f;
+    test::Rejects([&] { scene.SetClothEnvironment(sheet,invalidSeat); }, "a flat box is rejected");
+    run(45,1.0/60);
+    Check(scene.GetClothSurface(sheet)->WorldBounds.Min.Y >= .6079f,
+          "a box top supports falling cloth and retains the configured thickness after a rejected update");
     scene.SetModel(sheet, model);
     Check(!scene.GetClothSurface(sheet), "model replacement releases the original topology binding");
 

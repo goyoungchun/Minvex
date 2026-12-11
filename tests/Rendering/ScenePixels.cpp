@@ -256,6 +256,31 @@ void RunQuality() {
     Target destination;sg_pass pass{};pass.attachments.colors[0]=destination.ColorView;pass.attachments.depth_stencil=destination.DepthView;
     sg_begin_pass(pass);surface.Present();sg_end_pass();sg_commit();
     Check(ReadImage(destination.Color,Size,Size) == bright,"fullscreen presentation preserves image orientation and pixels");
+    auto filtered=profile;filtered.Overrides.Fxaa=true;
+    Require(bool(surface.ApplyQuality(filtered,scene,Size,Size)),"Cannot enable LDR FXAA without HDR.");
+    surface.Render(scene,now+=1,true,{0,0,0,1});sg_commit();
+    const auto fxaaPixels=ReadImage(surface.ColorImage(),Size,Size);
+    const auto newCoverage=[&](const auto& pixels) {
+        std::size_t added=0;
+        for (std::size_t i=0;i<pixels.size();++i) {
+            added+=bright[i][0]<3 && pixels[i][0]>3 && pixels[i][0]<245;
+        }
+        return added;
+    };
+    Check(!surface.Quality().Effective->PostProcessing && surface.Quality().Effective->Fxaa && newCoverage(fxaaPixels)>15 &&
+          fxaaPixels[0]==bright[0] && fxaaPixels[64*Size+64]==bright[64*Size+64],"LDR FXAA adds coverage along edges while preserving flat pixels");
+    const auto fxaaCost=lv::EstimateQualityResources(filtered,surface.Quality().Capabilities,scene,Size,Size).Value();
+    Check(fxaaCost.Cost.RenderTargetBytes==surface.Telemetry(lv::detail::RenderClockSeconds()).Resident.RenderTargetBytes,
+          "the independent FXAA target is included in the actual and estimated render-target bytes");
+    auto supersampled=profile;supersampled.Overrides.Resolution=lv::ResolutionMode::Relative;
+    supersampled.Overrides.ResolutionScale=2;
+    Require(bool(surface.ApplyQuality(supersampled,scene,Size,Size)),"Cannot enable 2x supersampling.");
+    surface.Render(scene,now+=1,true,{0,0,0,1});sg_commit();
+    sg_begin_pass(pass);surface.Present();sg_end_pass();sg_commit();
+    Check(surface.Width()==Size*2 && surface.Height()==Size*2 && newCoverage(ReadImage(destination.Color,Size,Size))>10,
+          "2x render scale resolves extra scene samples into smooth viewport pixels");
+    Require(bool(surface.ApplyQuality(profile,scene,Size,Size)),"Cannot restore quality after antialiasing checks.");
+    surface.Render(scene,now+=1,true,{0,0,0,1});sg_commit();
     const auto originalImage=surface.ColorImage().id;const auto originalRequest=surface.Quality().Requested;
     auto invalid=profile;invalid.Overrides.ShadowBlockerSamples=0;
     Check(!surface.ApplyQuality(invalid,scene,Size,Size) && surface.ColorImage().id == originalImage && surface.Quality().Requested == originalRequest,"capability rejection preserves the previous GPU target and request");
@@ -389,7 +414,7 @@ void RunEnhancements() {
     scene.RemoveObject(casterId);scene.Sun.Intensity=0;scene.Sun.Ambient=3;p.Overrides.Shadow=lv::ShadowMode::Off;p.Overrides.PostProcessing=false;apply();auto clipped=render();p.Overrides.PostProcessing=true;apply();auto hdr=render();
     Check(clipped[64*Size+64][0] == 255 && hdr[64*Size+64][0] > 175 && hdr[64*Size+64][0] < 210,"RGBA16F scene and Reinhard post processing preserve and tone-map HDR light energy");
     auto shared=std::make_shared<lv::ModelAsset>(*model);shared->Materials[0].BaseColorTexture=0;scene.SetModel(object,shared);p.Overrides.Shadow=lv::ShadowMode::Pcf;apply();(void)render();
-    auto estimate=lv::EstimateQualityResources(p,surface.Quality().Capabilities,scene,Size,Size);auto measured=surface.Telemetry(lv::detail::RenderClockSeconds());Check(estimate && estimate.Value().Cost.TotalBytes == measured.Resident.TotalBytes && surface.Stats().ResidentImages == 2 && measured.Resident.TextureBytes == 12,"combined shadow/HDR and shared sRGB/linear image accounting agrees with renderer allocations");
+    auto estimate=lv::EstimateQualityResources(p,surface.Quality().Capabilities,scene,Size,Size);auto measured=surface.Telemetry(lv::detail::RenderClockSeconds());Check(estimate && estimate.Value().Cost.TotalBytes == measured.Resident.TotalBytes && surface.Stats().ResidentImages == 2 && measured.Resident.TextureBytes == 16,"combined shadow/HDR and shared sRGB/linear image accounting agrees with renderer allocations");
 }
 void RunDebug() {
     lv::AssetRegistry assets;auto model=std::make_shared<lv::ModelAsset>(*assets.LoadModel(Fixture("Sparse.gltf")));

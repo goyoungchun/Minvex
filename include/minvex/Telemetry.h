@@ -40,6 +40,8 @@ struct QualityEstimate {
     QualityState Quality;
     ResourceCost Cost;
     int LocalShadowFaces=0,LocalShadowResolution=0; // Allocation layout included in Cost.RenderTargetBytes.
+    int SkyReflectionWidth=0; // Width of the live 2:1 reflection attachment, or zero.
+    std::uint64_t WaterRenderTargetBytes=0; // Water attachments included in Cost.RenderTargetBytes.
     std::uint64_t AssetSignature = 0; // Process-local asset/material and light allocation identity; not persistent.
     // Additional allocation and logical transient peak while old resources remain alive.
     std::uint64_t ReusedBytes = 0, AdditionalBytes = 0, TemporaryPeakBytes = 0;

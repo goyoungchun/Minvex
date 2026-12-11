@@ -50,7 +50,12 @@ try {
         const check = (condition, message) => {if (!condition) throw Error(message);};
         const expect = async (code, work) => {try {await work();} catch (error) {check(error instanceof MinvexError && error.code === code, `Expected ${code}: ${error.code} ${error.message}`);return;}throw Error(`Missing ${code}`);};
         const canvas = document.querySelector('canvas');
-        window.viewer = await createViewer({canvas, autoStart: false, quality: {preset:'medium', shadow:'off', targetFps:0, pbr:true}});
+        window.viewer = await createViewer({canvas, autoStart: false});
+        const startup = viewer.quality;
+        check(startup.pbr && startup.fxaa && !startup.postProcessing && startup.shadow===0 && startup.adjustments.some(({field}) => field==='shadow'),
+          'Default Web quality retains PBR and LDR FXAA and reports unavailable shadows');
+        viewer.render();
+        viewer.setQuality({preset:'medium', shadow:'off', targetFps:0, pbr:true});
         window.check = check;window.expect = expect;
         const gl = canvas.getContext('webgl2');check(gl, 'WebGL2 context');
         window.pixels = () => {viewer.render();const data=new Uint8Array(canvas.width*canvas.height*4);gl.readPixels(0,0,canvas.width,canvas.height,gl.RGBA,gl.UNSIGNED_BYTE,data);const code=gl.getError();check(code===gl.NO_ERROR,`WebGL readback error ${code.toString(16)}`);return data;};

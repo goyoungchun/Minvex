@@ -45,7 +45,21 @@ Vec3 ShoeUpper::Project(Vec3 point,float gap) const {
         const float along=1+plane.X*sx+plane.Z*sz;
         if (along>0) { lift=std::min(lift,depth/along); }
     }
-    return World.TransformPoint({p.X+sx*lift,p.Y+lift,p.Z+sz*lift});
+    Vec3 projected{p.X+sx*lift,p.Y+lift,p.Z+sz*lift};
+    // In a tall shaft the short exit is often through the sidewall.
+    // Raising the cuff over the rim folds it back across the moving shin.
+    if (Box.Max.Y-Box.Min.Y>.18f) {
+        float distance=lift*std::hypot(1.f,sx,sz);
+        for (const auto& plane:Planes) {
+            if (plane.X*dx+plane.Z*dz<=0) { continue; }
+            const float length=std::hypot(1.f,plane.X,plane.Z);
+            const float depth=(plane.Height+gap*length-p.Y-plane.X*p.X-plane.Z*p.Z)/length;
+            if (depth>=distance) { continue; }
+            distance=depth;
+            projected={p.X+plane.X*depth/length,p.Y+depth/length,p.Z+plane.Z*depth/length};
+        }
+    }
+    return World.TransformPoint(projected);
 }
 
 double WaistContact::Slope(double forward) { return .42+.68*std::max(0.,forward); }
@@ -53,8 +67,13 @@ double WaistContact::Slope(double forward) { return .42+.68*std::max(0.,forward)
 
 void WaistContact::CoverPanel(LapPoint a,LapPoint b,LapPoint c) {
     // Unwrap at the back seam before interpolating across a coarse panel.
-    b.Angle=a.Angle+std::remainder(b.Angle-a.Angle,double(LapSectors));
-    c.Angle=a.Angle+std::remainder(c.Angle-a.Angle,double(LapSectors));
+    const auto wrap=[](double d) {
+        // Input angles span one turn. At exactly half a turn keep the
+        // original sign, as in remainder(d, LapSectors).
+        return d>LapSectors*.5 ? d-LapSectors : d<-LapSectors*.5 ? d+LapSectors : d;
+    };
+    b.Angle=a.Angle+wrap(b.Angle-a.Angle);
+    c.Angle=a.Angle+wrap(c.Angle-a.Angle);
     const auto bx=b.Angle-a.Angle,by=b.Row-a.Row,cx=c.Angle-a.Angle,cy=c.Row-a.Row;
     const auto det=bx*cy-by*cx;
     if (std::abs(det)<1e-8 || std::abs(b.Angle-c.Angle)>LapSectors*.5) { return; }
@@ -73,36 +92,21 @@ void WaistContact::CoverPanel(LapPoint a,LapPoint b,LapPoint c) {
     }
 }
 
-void WaistContact::FitLap(const ClothSurface& inner,std::span<const std::uint32_t> indices) {
-    Lap.resize(LapRows);
-    for (auto& ring:Lap) { ring.fill(-1); }
-    std::vector<LapPoint> points;
-    points.reserve(inner.Vertices.size());
-    for (const auto& v:inner.Vertices) {
-        const auto d=ToVector(ToPoint(v.Position))-Frame.Center;
-        const double y=d.Dot(Frame.Up);
-        const auto radial=d-Frame.Up*y;
-        const auto r=radial.Length();
-        const auto h=(y-r*Slope(radial.Dot(Front)/std::max(r,MinLength)))/Frame.Scale;
-        const auto angle=Sector(d)*LapSectors/Sectors;
-        points.push_back({angle-.5,(h+.65)/LapStep-.5,r});
-        const auto row=static_cast<int>(std::floor((h+.65)/LapStep));
-        if (row<0 || row>=LapRows) { continue; }
-        const int sector=static_cast<int>(angle)%LapSectors;
-        Lap[row][sector]=std::max(Lap[row][sector],r);
-    }
+void WaistContact::FitLap(std::span<const LapPoint> points,std::span<const std::uint32_t> indices) {
     for (std::size_t i=0;i<indices.size();i+=3) {
         CoverPanel(points[indices[i]],points[indices[i+1]],points[indices[i+2]]);
     }
-    const auto samples=Lap;
+    auto samples=Lap;
     for (int row=0;row<LapRows;++row) {
         for (int i=0;i<LapSectors;++i) {
-            for (int dy=-1;dy<=1;++dy) {
-                if (row+dy<0 || row+dy>=LapRows) { continue; }
-                for (int x=-1;x<=1;++x) {
-                    Lap[row][i]=std::max(Lap[row][i],samples[row+dy][(i+x+LapSectors)%LapSectors]);
-                }
-            }
+            samples[row][i]=std::max({Lap[row][i],Lap[row][(i+1)%LapSectors],Lap[row][(i+LapSectors-1)%LapSectors]});
+        }
+    }
+    for (int row=0;row<LapRows;++row) {
+        const auto& before=samples[std::max(row-1,0)];
+        const auto& after=samples[std::min(row+1,LapRows-1)];
+        for (int i=0;i<LapSectors;++i) {
+            Lap[row][i]=std::max({before[i],samples[row][i],after[i]});
         }
     }
 }
@@ -117,18 +121,36 @@ WaistContact::WaistContact(const ClothSurface& inner,std::span<const std::uint32
     // Store only supports above the query height: a flared hem or a calf
     // well below a shirt must not determine the width of its waistband.
     Base=std::numeric_limits<double>::max();
-    double top=-Base;
+    Top=-Base;
     for (const auto& v:inner.Vertices) {
         const auto y=(ToVector(ToPoint(v.Position))-Frame.Center).Dot(Frame.Up);
-        Base=std::min(Base,y); top=std::max(top,y);
+        Base=std::min(Base,y); Top=std::max(Top,y);
     }
-    Step=std::max(.002,(top-Base)/(Rows-1));
+    Step=std::max(.002,(Top-Base)/(Rows-1));
+    std::vector<LapPoint> points;
+    if (Settling()) {
+        points.reserve(inner.Vertices.size());
+        Lap.resize(LapRows);
+        for (auto& ring:Lap) { ring.fill(-1); }
+    }
     for (auto& row:Sections) { for (auto& sector:row) { sector.fill(-1e10); } }
     for (const auto& v:inner.Vertices) {
         const auto d=ToVector(ToPoint(v.Position))-Frame.Center;
         const double y=d.Dot(Frame.Up),r=(d-Frame.Up*y).Length();
         const int row=std::clamp(static_cast<int>((y-Base)/Step),0,Rows-1);
-        auto& section=Sections[row][static_cast<int>(Sector(d))%Sectors];
+        const double u=Sector(d);
+        if (!Lap.empty()) {
+            const auto radial=d-Frame.Up*y;
+            const auto h=(y-r*Slope(radial.Dot(Front)/std::max(r,MinLength)))/Frame.Scale;
+            const auto angle=u*LapSectors/Sectors;
+            points.push_back({angle-.5,(h+.65)/LapStep-.5,r});
+            const int lapRow=static_cast<int>(std::floor((h+.65)/LapStep));
+            if (lapRow>=0 && lapRow<LapRows) {
+                auto& radius=Lap[lapRow][static_cast<int>(angle)%LapSectors];
+                radius=std::max(radius,r);
+            }
+        }
+        auto& section=Sections[row][static_cast<int>(u)%Sectors];
         for (unsigned j=0;j<Normals.size();++j) {
             section[j]=std::max(section[j],r*Normals[j][0]+y*Normals[j][1]);
         }
@@ -150,13 +172,30 @@ WaistContact::WaistContact(const ClothSurface& inner,std::span<const std::uint32
             if (Sections[row][i][0]<0) { Sections[row][i]=Sections[row-1][i]; }
         }
     }
-    if (Settling()) { FitLap(inner,indices); }
+    if (!Lap.empty()) { FitLap(points,indices); }
+}
+
+Vec3 WaistContact::Outward(Vec3 point) const {
+    const auto d=ToVector(point)-Frame.Center;
+    const auto radial=d-Frame.Up*d.Dot(Frame.Up);
+    const auto along=radial*(1/std::max(radial.Length(),MinLength));
+    const auto direction=along+Frame.Up*std::lerp(.25,Slope(along.Dot(Front)),Frame.Seated);
+    return ToPoint((direction*(1/direction.Length())).Array());
 }
 
 Vec3 WaistContact::Project(Vec3 point,double hem,Vec3 guide) const {
+    // Lap drape belongs to the torso hem. Sleeves at the same world
+    // height use ordinary layer contact and keep following the arm.
+    if (hem<=0) { return point; }
     auto p=ToVector(point);
     const double weight=hem*Frame.Seated;
     if (!Contains(Region,p) && !(weight>0 && Contains(Region,ToVector(guide)))) { return point; }
+    // Above the actual inner rim there is no waistband support. Fade the
+    // projected radial clearance there so it cannot inflate the abdomen.
+    const double height=(p-Frame.Center).Dot(Frame.Up);
+    const double padding=std::max(.008*Frame.Scale,Gap);
+    const auto supportWeight=std::clamp((Top+2*padding-height)/padding,0.0,1.0);
+    if (supportWeight<=0 && weight<=0) { return point; }
     if (weight>0) {
         // Use the panel's own skinned position to limit which part of the
         // lap it samples when a body contact displaces one corner far away.
@@ -184,13 +223,10 @@ Vec3 WaistContact::Project(Vec3 point,double hem,Vec3 guide) const {
         if (depth<=0) { move=0; break; }
         move=std::min(move,depth/(nx+.75*ny));
     }
-    const auto cleared=p+(radial*(1/r)+Frame.Up*.75)*move;
+    const auto cleared=p+(radial*(1/r)+Frame.Up*.75)*(move*supportWeight*std::min(1.,3*hem));
     if (Lap.empty() || weight<=0) { return ToPoint(cleared.Array()); }
     const auto slope=Slope(radial.Dot(Front)/r);
     const auto drop=.029*Frame.Scale;
-    const auto levelLap=((y-drop-r*slope)/Frame.Scale+.65)/LapStep-.5;
-    if (levelLap<0 || levelLap>=LapRows-1) { return ToPoint(cleared.Array()); }
-    const int lower=static_cast<int>(levelLap);
     const auto angle=u*LapSectors/Sectors-.5;
     const int start=static_cast<int>(std::floor(angle));
     const auto sample=[&](int row,int sector) {
@@ -201,10 +237,17 @@ Vec3 WaistContact::Project(Vec3 point,double hem,Vec3 guide) const {
     const auto radius=[&](int row) {
         return std::lerp(sample(row,start),sample(row,start+1),angle-start);
     };
+    // Sample the lap at the blended height. Blending two already projected
+    // positions can cut straight through a fold as the knees rise.
+    const auto base=cleared+(p-Frame.Up*drop-cleared)*weight;
+    const auto along=radial*(1/r);
+    const auto baseRadius=(base-Frame.Center).Dot(along);
+    const auto levelLap=(((base-Frame.Center).Dot(Frame.Up)-baseRadius*slope)/Frame.Scale+.65)/LapStep-.5;
+    if (levelLap<0 || levelLap>=LapRows-1) { return ToPoint(cleared.Array()); }
+    const int lower=static_cast<int>(levelLap);
     const auto support=std::lerp(radius(lower),radius(lower+1),levelLap-lower);
-    const auto shift=std::max(support-r,-.085*Frame.Scale);
-    const auto target=p-Frame.Up*drop+(radial*(1/r)+Frame.Up*slope)*shift;
-    return ToPoint((cleared+(target-cleared)*weight).Array());
+    const auto shift=std::max(support-baseRadius,std::max(support-r,-.085*Frame.Scale)*weight);
+    return ToPoint((base+(along+Frame.Up*slope)*shift).Array());
 }
 
 } // namespace lv::detail::cloth

@@ -215,7 +215,23 @@ void Persistence() {
 }
 }
 int main(int argc, char** argv) {
-    try { if (argc == 2 && std::string_view(argv[1]) == "sockets") { Sockets(); } else if (argc == 2 && std::string_view(argv[1]) == "leader") { Leader(); } else if (argc == 2 && std::string_view(argv[1]) == "persistence") { Persistence(); } else if (argc == 2 && std::string_view(argv[1]) == "motion") { Motion(); } else { Check(false, "select an equipment issue test"); } }
-    catch (const std::exception& error) { Check(false, error.what()); }
+    const auto run = [](auto check) {
+        try { check(); }
+        catch (const std::exception& error) { Check(false, error.what()); }
+    };
+    if (argc == 1) {
+        run(Sockets);
+        run(Leader);
+        run(Persistence);
+        run(Motion);
+    } else {
+        const auto mode = std::string_view(argv[1]);
+        if (argc != 2) { Check(false,"select one equipment check"); }
+        else if (mode == "sockets") { run(Sockets); }
+        else if (mode == "leader") { run(Leader); }
+        else if (mode == "persistence") { run(Persistence); }
+        else if (mode == "motion") { run(Motion); }
+        else { Check(false,"unknown equipment check"); }
+    }
     return Finish();
 }

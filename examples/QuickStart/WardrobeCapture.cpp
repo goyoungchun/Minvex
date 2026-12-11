@@ -1,10 +1,10 @@
 #include "NativeReadback.h"
+#include "DisplayCapture.h"
 #include "WardrobeScene.h"
 #include <minvex/SceneIO.h>
 
 #include <cstdio>
 #include <filesystem>
-#include <fstream>
 
 namespace {
 template<class T> T Require(lv::Result<T> result) {
@@ -13,16 +13,7 @@ template<class T> T Require(lv::Result<T> result) {
 }
 
 void SaveFrame(const std::filesystem::path& path, const std::vector<std::uint8_t>& rgba) {
-    std::ofstream file(path,std::ios::binary);
-    file << "P6\n" << wardrobe::Width << ' ' << wardrobe::Height << "\n255\n";
-    std::vector<std::uint8_t> rgb;
-    rgb.reserve(rgba.size()/4*3);
-    for (std::size_t i = 0; i < rgba.size(); i += 4) {
-        rgb.insert(rgb.end(),rgba.begin()+i,rgba.begin()+i+3);
-    }
-    file.write(reinterpret_cast<const char*>(rgb.data()),static_cast<std::streamsize>(rgb.size()));
-    file.close();
-    if (!file) { throw std::runtime_error("Could not write the wardrobe reference frame."); }
+    capture::SavePpm(path, wardrobe::Width, wardrobe::Height, rgba);
 }
 
 const lv::MeshData& Geometry(const lv::ModelAsset& model) {
@@ -95,11 +86,11 @@ void ReportFootbed(const lv::Scene& scene,lv::ObjectId wearer,lv::ObjectId heels
 int Capture(std::string_view option,const std::filesystem::path& sources,std::array<lv::ModelHandle,2> bodies) {
     capture::NativeReadback target(wardrobe::Width,wardrobe::Height,true);
     lv::EmbeddedRenderer renderer;
-    auto quality=lv::MakeQualityProfile(lv::QualityPreset::Medium);
-    quality.Overrides.Pbr=true;
-    quality.Overrides.Shadow=lv::ShadowMode::Off;
-    quality.AllowFallback=true;
-    Require(renderer.Initialize(target.Context(),{quality}));
+    lv::EmbeddedOptions options;
+    options.Quality.Overrides.Pbr=true;
+    options.Quality.Overrides.Shadow=lv::ShadowMode::Off;
+    options.Quality.AllowFallback=true;
+    Require(renderer.Initialize(target.Context(),options));
     lv::Scene scene;
     wardrobe::Wardrobe outfit(scene,sources,std::move(bodies));
     scene.Sun.Intensity=1.32f;
@@ -122,13 +113,19 @@ int Capture(std::string_view option,const std::filesystem::path& sources,std::ar
             scene.SetVisible(avatar.Body,false);
             for (const auto id : avatar.Garments) { scene.SetVisible(id,false); }
         }
-        for (unsigned i = 0; i < static_cast<unsigned>(lv::GarmentStyle::Custom); ++i) {
-            auto spec=outfit.Spec(static_cast<lv::GarmentStyle>(i));
+        lv::AssetRegistry catalogAssets;
+        const auto catalogEntries=lv::GarmentCatalog();
+        for (std::size_t i=0;i<catalogEntries.size();++i) {
+            const auto& entry=catalogEntries[i];
+            lv::GarmentSpec spec;
+            spec.Style=entry.Style;
             if ((bend && lv::GetGarmentRegion(spec.Style)!=lv::GarmentRegion::UpperBody) ||
                 (heelsOnly && spec.Style!=lv::GarmentStyle::HighHeel)) { continue; }
+            spec.Source=catalogAssets.LoadModel(sources/entry.Filename);
             spec.Fit.SimulateCloth=!tPose;
             const bool female = spec.Style == lv::GarmentStyle::FittedTee || spec.Style == lv::GarmentStyle::PleatedSkirt ||
-                                spec.Style == lv::GarmentStyle::HighHeel || spec.Style == lv::GarmentStyle::Handbag;
+                                spec.Style == lv::GarmentStyle::HighHeel || spec.Style == lv::GarmentStyle::Handbag ||
+                                spec.Style == lv::GarmentStyle::Dress;
             const auto& avatar = outfit.Avatars()[female ? 1 : 0];
             wardrobe::ResetBody(scene,avatar);
             const auto garment = scene.WearGarment(avatar.Body,spec);
@@ -140,7 +137,7 @@ int Capture(std::string_view option,const std::filesystem::path& sources,std::ar
                     outfit.Pose(wardrobe::Motion::Run,seconds);
                     scene.UpdateCloth(wardrobe::FrameSeconds);
                 }
-            } else if (!tPose) { outfit.Pose(wardrobe::Motion::Run,0); }
+            } else if (!tPose && !heelsOnly) { outfit.Pose(wardrobe::Motion::Run,0); }
             const auto [low,high] = scene.GetModelBounds(garment);
             auto camera = wardrobe::ThreeQuarterCamera();
             camera.Target = scene.GetWorldTransform(garment).TransformPoint({(low.X+high.X)*.5f,(low.Y+high.Y)*.5f,(low.Z+high.Z)*.5f});
@@ -150,7 +147,7 @@ int Capture(std::string_view option,const std::filesystem::path& sources,std::ar
             scene.MainCamera = camera;
             SaveFrame("garment-"+std::to_string(i)+".ppm",render());
             const auto report=scene.InspectGarmentContact(garment);
-            std::printf("%s | %zu of %zu samples | %.2f mm\n",lv::GarmentName(spec.Style),
+            std::printf("%s | %zu of %zu samples | %.2f mm\n",entry.Name,
                         report.Penetrations.size(),report.SampleCount,report.MaxDepth*1000);
             if (report.MaxDepth>.015f) {
                 const auto peak=std::ranges::max_element(report.Penetrations,{},&lv::GarmentPenetration::Depth);
@@ -164,7 +161,8 @@ int Capture(std::string_view option,const std::filesystem::path& sources,std::ar
                 camera.Position={camera.Target.X+3.6f,camera.Target.Y+.10f,camera.Target.Z};
                 scene.MainCamera=camera;
                 SaveFrame("heels-side.ppm",render());
-                ReportFootbed(scene,avatar.Body,garment);
+                // The insole probes are vertical rays in the standing frame.
+                if (heelsOnly || tPose) { ReportFootbed(scene,avatar.Body,garment); }
                 if (heelsOnly) {
                     lv::Scene fitting;
                     const auto wearer=fitting.AddModel(scene.GetObject(avatar.Body).Model,avatar.Station);
@@ -180,7 +178,7 @@ int Capture(std::string_view option,const std::filesystem::path& sources,std::ar
             scene.SetVisible(avatar.Body,false);
         }
         Require(renderer.Shutdown());
-        std::puts(heelsOnly ? "Saved the standing heel fitting" : bend ? "Saved the bent-arm tops" : "Saved 13 source garment reference frames");
+        std::puts(heelsOnly ? "Saved the standing heel fitting" : bend ? "Saved the bent-arm tops" : "Saved the catalog garment frames");
         return 0;
     }
     if (option == "--compare") {

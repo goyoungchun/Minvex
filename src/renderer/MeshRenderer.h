@@ -45,6 +45,11 @@ struct ShadowSampling {
 struct MeshLighting {
     ShaderVec4 Section{};
     sg_view NormalTexture{};sg_sampler NormalSampler{};
+    sg_view TerrainWeights{};
+    sg_sampler TerrainWeightSampler{};
+    std::array<sg_view,3> TerrainTiles{};
+    sg_view TerrainNormals{};
+    ShaderVec4 TerrainScaleX{},TerrainScaleZ{},TerrainRoughness{},TerrainProjection{},TerrainNormalStrength{},TerrainVariation{};
     std::span<const PointLight> Points;
     std::span<const SpotLight> Spots;
     std::span<const RectLight> Rects;
@@ -62,6 +67,9 @@ struct MeshLighting {
     float EnvironmentRotation=0, EnvironmentIntensity=0, EnvironmentScale=1;
     float EnvironmentMaxLod=0;
     bool EnvironmentLdr=false;
+    float SkyReflectionMode=0; // 1 linear, 2 sqrt-encoded LDR.
+    ShaderVec4 CloudLayer{}, CloudField{}, CloudOptions{};
+    ShaderVec4 ReflectionClip{};
     Vec3 Eye{},ViewDirection{0,0,1};
     sg_view MetallicRoughnessTexture{};sg_sampler MetallicRoughnessSampler{};
     sg_view EmissiveTexture{},OcclusionTexture{};

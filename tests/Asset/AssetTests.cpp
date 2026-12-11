@@ -80,6 +80,37 @@ void TestImports() {
     Check(registry.Size() == 0 && gltf->Meshes.size() == 1, "existing handles survive clearing the registry");
 }
 
+void TestWebpTextures() {
+    TemporaryDirectory temp;
+    auto source=nlohmann::json::parse(Read(Fixture("SharedBox.gltf")));
+    source["extensionsUsed"]={"EXT_texture_webp"};
+    source["textures"][0]["extensions"]["EXT_texture_webp"]["source"]=1;
+    source["images"].push_back({{"uri","data:image/webp;base64,UklGRiIAAABXRUJQVlA4TBYAAAAvAQAAEA8wKPcIP4XMA/+jBRWI6H8A"}});
+    lv::AssetRegistry assets;
+    const auto check=[&](const auto& document,const char* filename) {
+        const auto path=temp.File(filename);
+        Write(path,document.dump());
+        const auto model=assets.LoadModel(path);
+        Check(model->Materials[0].BaseColorTexture==0 && model->Textures[0].ImageIndex==1,
+              "WebP texture uses the extension source index");
+        Check(model->Images[1].Width==2 && model->Images[1].Height==1 &&
+              model->Images[1].Rgba==std::vector<std::uint8_t>{30,40,50,255,255,40,70,128},
+              "lossless WebP preserves RGBA and alpha");
+    };
+    check(source,"optional-webp.gltf");
+    source["textures"][0].erase("source");
+    source["extensionsRequired"]={"EXT_texture_webp"};
+    check(source,"required-webp.gltf");
+    lv::ImportSettings limited;
+    limited.MaxImageDimension=1;
+    ImportRejects([&]{ assets.LoadModel(temp.File("required-webp.gltf"),limited); },
+                  lv::ImportErrorCode::ResourceLimit,"WebP respects the image dimension limit");
+    source["images"][1]["uri"]="data:image/webp;base64,AAAA";
+    const auto corrupt=temp.File("invalid-webp.gltf");
+    Write(corrupt,source.dump());
+    ImportRejects([&]{ assets.LoadModel(corrupt); },lv::ImportErrorCode::InvalidData,"corrupt WebP fails import");
+}
+
 void TestFailuresAndLimits() {
     TemporaryDirectory temp;
     const auto json = Read(Fixture("SharedBox.gltf"));
@@ -257,7 +288,7 @@ void TestMorphInputs() {
 int main(int argc,char** argv) {
     try {
         if (argc>1 && std::string_view(argv[1]) == "--compatibility") {TestCompatibility();return Finish();}
-        TestImports();TestFailuresAndLimits();TestLargeIndices();TestCompatibility();TestPbr();TestMorphInputs();
+        TestImports();TestWebpTextures();TestFailuresAndLimits();TestLargeIndices();TestCompatibility();TestPbr();TestMorphInputs();
         {
             TemporaryDirectory temp;const auto file=temp.File("reimport.gltf");const auto source=Read(Fixture("SharedBox.gltf"));Write(file,source);
             lv::AssetRegistry registry;const auto old=registry.LoadModel(file);Write(file,source+"\n");const auto fresh=registry.ReimportModel(old->Id);

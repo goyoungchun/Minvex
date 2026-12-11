@@ -73,7 +73,7 @@ Bounds Scene::GetModelBounds(ObjectId id) const {
             return bounds;
         }
     }
-    return object.LeaderPose || HighHeelLift(object) || (GarmentWearer(object) && !object.Model->Skins.empty()) ?
+    return object.LeaderPose || WornHeels(object) || (GarmentWearer(object) && !object.Model->Skins.empty()) ?
         object.Animation.GetBounds(EvaluatePose(id)) : object.Animation.GetBounds();
 }
 

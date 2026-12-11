@@ -24,14 +24,14 @@ int TextureLimit(TextureQuality q) {
 }
 }
 bool QualityOverrides::Empty() const noexcept {
-    return !Resolution && !ResolutionScale && !FixedWidth && !FixedHeight && !MaxRenderHeight && !TargetFps && !MsaaSamples && !Textures && !Anisotropy && !Lighting && !FrustumCulling && !OnDemand && !Shadow && !ShadowResolution && !ShadowSourceAngle && !ShadowBlockerSamples && !ShadowFilterSamples && !ShadowMaxFilterRadius && !ShadowDepthBias && !ShadowSlopeBias && !Lod && !LodBias && !PostProcessing && !Instancing && !Compression && !Pbr;
+    return !Resolution && !ResolutionScale && !FixedWidth && !FixedHeight && !MaxRenderHeight && !TargetFps && !MsaaSamples && !Textures && !Anisotropy && !Lighting && !FrustumCulling && !OnDemand && !Shadow && !ShadowResolution && !ShadowSourceAngle && !ShadowBlockerSamples && !ShadowFilterSamples && !ShadowMaxFilterRadius && !ShadowDepthBias && !ShadowSlopeBias && !Lod && !LodBias && !PostProcessing && !Fxaa && !Instancing && !Compression && !Pbr;
 }
 RenderSettings QualityPresetSettings(QualityPreset preset) {
     RenderSettings s;
     switch (preset) {
     case QualityPreset::Low: s.MaxRenderHeight=720; s.TargetFps=30; s.Textures=TextureQuality::Low; s.OnDemand=OnDemandMode::Auto;s.Lod=true;break;
     case QualityPreset::Medium: s.Lighting=LightingMode::Advanced;s.Shadow=ShadowMode::Basic;s.Lod=true;break;
-    case QualityPreset::High: s.MaxRenderHeight=2160; s.MsaaSamples=4; s.Textures=TextureQuality::High; s.Anisotropy=8;s.Lighting=LightingMode::Advanced;s.Shadow=ShadowMode::Pcf;s.ShadowResolution=2048;s.PostProcessing=true;s.Pbr=true;break;
+    case QualityPreset::High: s.MaxRenderHeight=2160; s.MsaaSamples=4; s.Textures=TextureQuality::High; s.Anisotropy=8;s.Lighting=LightingMode::Advanced;s.Shadow=ShadowMode::Pcf;s.ShadowResolution=2048;s.PostProcessing=true;s.Fxaa=true;s.Pbr=true;break;
     default: throw std::invalid_argument("Invalid base quality preset.");
     }
     s.MaxTextureSize=TextureLimit(s.Textures); return s;
@@ -39,6 +39,17 @@ RenderSettings QualityPresetSettings(QualityPreset preset) {
 QualityProfile MakeQualityProfile(QualityPreset preset) {
     (void)QualityPresetSettings(preset); QualityProfile p; p.Base=preset;
     p.Name=preset == QualityPreset::Low ? "Low" : preset == QualityPreset::High ? "High" : "Medium"; return p;
+}
+QualityProfile MakeDefaultQualityProfile() {
+    QualityProfile profile;
+    profile.Overrides.Pbr=true;
+    profile.Overrides.Shadow=ShadowMode::Pcf;
+    profile.Overrides.MsaaSamples=2;
+    profile.Overrides.Fxaa=true;
+    profile.Overrides.Anisotropy=4;
+    profile.Overrides.Compression=TextureCompression::None;
+    profile.AllowFallback=true;
+    return profile;
 }
 Result<RenderSettings> ExpandQuality(const QualityProfile& p) {
     try {
@@ -52,8 +63,10 @@ Result<RenderSettings> ExpandQuality(const QualityProfile& p) {
         LV_OVERRIDE(ShadowSourceAngle) LV_OVERRIDE(ShadowBlockerSamples) LV_OVERRIDE(ShadowFilterSamples)
         LV_OVERRIDE(ShadowMaxFilterRadius) LV_OVERRIDE(ShadowDepthBias) LV_OVERRIDE(ShadowSlopeBias)
 #undef LV_OVERRIDE
+        // Profiles written before the independent FXAA switch bundled it with HDR.
+        s.Fxaa=o.Fxaa.value_or(s.PostProcessing);
         Require(s.Resolution == ResolutionMode::Relative || s.Resolution == ResolutionMode::Fixed,"Invalid resolution mode.");
-        Require(std::isfinite(s.ResolutionScale) && s.ResolutionScale >= .5f && s.ResolutionScale <= 1,"Resolution scale must be in [0.5,1].");
+        Require(std::isfinite(s.ResolutionScale) && s.ResolutionScale >= .5f && s.ResolutionScale <= 2,"Resolution scale must be in [0.5,2].");
         Require(s.FixedWidth > 0 && s.FixedWidth <= 16384 && s.FixedHeight > 0 && s.FixedHeight <= 16384 && s.MaxRenderHeight > 0 && s.MaxRenderHeight <= 16384,"Render dimensions must be in [1,16384].");
         Require(s.TargetFps >= 0 && s.TargetFps <= 240,"Target FPS must be 0 (unlimited) or 1..240.");
         Require(s.MsaaSamples == 1 || s.MsaaSamples == 2 || s.MsaaSamples == 4 || s.MsaaSamples == 8,"MSAA samples must be 1,2,4,8.");
@@ -87,7 +100,7 @@ Result<QualityState> ResolveQuality(const QualityProfile& p,const QualityCapabil
         if (!adjust(s.Pbr && (!caps.PbrLighting || s.Lighting!=LightingMode::Advanced),"pbr","PBR requires supported Advanced lighting; using Basic material shading.",[&]{s.Pbr=false;})) {return unsupported("PBR requires supported Advanced lighting.");}
         if (!adjust(s.Shadow != ShadowMode::Off && !caps.ShadowMapping,"shadow","Shadow format support is unavailable; disabled.",[&]{s.Shadow=ShadowMode::Off;})) {return unsupported("Shadow render/sample formats are unavailable.");}
         if (!adjust(s.Shadow != ShadowMode::Off && s.ShadowResolution > caps.MaxRenderSize,"shadowResolution","Shadow size clamped to supported power of two.",[&]{while (s.ShadowResolution > 512 && s.ShadowResolution > caps.MaxRenderSize) {s.ShadowResolution/=2;}if (s.ShadowResolution > caps.MaxRenderSize) {s.Shadow=ShadowMode::Off;}})) {return unsupported("Shadow map exceeds the device extent limit.");}
-        if (!adjust(s.PostProcessing && !caps.HdrPostProcessing,"postProcessing","HDR render/filter formats are unavailable; disabled.",[&]{s.PostProcessing=false;})) {return unsupported("HDR post processing is unavailable.");}
+        if (!adjust(s.PostProcessing && !caps.HdrPostProcessing,"postProcessing","HDR render/filter formats are unavailable; disabled.",[&]{s.PostProcessing=false;s.Fxaa=p.Overrides.Fxaa.value_or(false);})) {return unsupported("HDR post processing is unavailable.");}
         if (s.Compression == TextureCompression::Auto) {s.Compression=caps.Bc3Textures ? TextureCompression::Bc3:TextureCompression::None;}
         if (!adjust(s.Compression == TextureCompression::Bc3 && !caps.Bc3Textures,"textureCompression","BC3 sampling unavailable; using RGBA8.",[&]{s.Compression=TextureCompression::None;})) {return unsupported("BC3 texture sampling is unavailable.");}
         const auto sampleMask=[&]{return s.PostProcessing ? caps.HdrSampleCounts:caps.SampleCounts;};
@@ -95,7 +108,11 @@ Result<QualityState> ResolveQuality(const QualityProfile& p,const QualityCapabil
         if (!adjust(s.Anisotropy > caps.MaxAnisotropy,"anisotropy","Clamped to the device's anisotropy limit.",[&]{s.Anisotropy=caps.MaxAnisotropy;})) { return unsupported("Requested anisotropy exceeds the device limit."); }
         if (!adjust(s.MaxTextureSize > caps.MaxTextureSize,"maxTextureSize","Texture size capped by the device.",[&]{s.MaxTextureSize=caps.MaxTextureSize;})) { return unsupported("Texture quality exceeds the device limit."); }
         double w=s.FixedWidth,h=s.FixedHeight;
-        if (s.Resolution == ResolutionMode::Relative) { const double scale=std::min(1.0,double(s.MaxRenderHeight)/height)*s.ResolutionScale; w=width*scale;h=height*scale; }
+        if (s.Resolution == ResolutionMode::Relative) {
+            const double limit=double(s.MaxRenderHeight)/height;
+            const double scale=s.ResolutionScale>1 ? std::min(double(s.ResolutionScale),limit) : std::min(1.0,limit)*s.ResolutionScale;
+            w=width*scale;h=height*scale;
+        }
         auto dimensions=[&]{state.RenderWidth=std::max(1,static_cast<int>(std::floor(w)));state.RenderHeight=std::max(1,static_cast<int>(std::floor(h)));}; dimensions();
         if (!adjust(w > caps.MaxRenderSize || h > caps.MaxRenderSize,"renderSize","Render extent reduced to the device limit.",[&]{const double scale=caps.MaxRenderSize/std::max(w,h);w*=scale;h*=scale;dimensions();})) { return unsupported("Render extent exceeds the device limit."); }
         const auto bytes=[&]{return RenderTargetBytes(s,state.RenderWidth,state.RenderHeight);};
@@ -104,10 +121,14 @@ Result<QualityState> ResolveQuality(const QualityProfile& p,const QualityCapabil
             while (s.MsaaSamples > 1 && bytes() > caps.RenderTargetBudgetBytes) { s.MsaaSamples/=2; while (s.MsaaSamples > 1 && !(sampleMask()&(1u<<s.MsaaSamples))) {s.MsaaSamples/=2;} }
             while (s.Shadow != ShadowMode::Off && s.ShadowResolution > 512 && bytes() > caps.RenderTargetBudgetBytes) {s.ShadowResolution/=2;}
             if (s.Shadow != ShadowMode::Off && bytes() > caps.RenderTargetBudgetBytes) {s.Shadow=ShadowMode::Off;}
-            if (s.PostProcessing && RenderTargetBytes(s,1,1) > caps.RenderTargetBudgetBytes) {s.PostProcessing=false;}
+            if (s.PostProcessing && RenderTargetBytes(s,1,1) > caps.RenderTargetBudgetBytes) {
+                s.PostProcessing=false;
+                s.Fxaa=p.Overrides.Fxaa.value_or(false);
+            }
+            if (s.Fxaa && !s.PostProcessing && bytes()>caps.RenderTargetBudgetBytes) {s.Fxaa=false;}
             if (bytes() > caps.RenderTargetBudgetBytes) {const double scale=std::sqrt(double(caps.RenderTargetBudgetBytes)/double(bytes()));w=state.RenderWidth*scale;h=state.RenderHeight*scale;dimensions();}
             while (bytes() > caps.RenderTargetBudgetBytes) {if (state.RenderWidth >= state.RenderHeight && state.RenderWidth > 1) {--state.RenderWidth;}else if (state.RenderHeight > 1) {--state.RenderHeight;}else {break;}}
-            state.Adjustments.push_back({"renderBudget","MSAA/shadow/post-processing/extent reduced to the configured attachment budget."});
+            state.Adjustments.push_back({"renderBudget","MSAA, shadows, post filters or render extent reduced to the attachment budget."});
         }
         if (s.Resolution == ResolutionMode::Fixed) { s.FixedWidth=state.RenderWidth;s.FixedHeight=state.RenderHeight; }
         state.Effective=s; return Result<QualityState>::Success(std::move(state));
@@ -117,7 +138,7 @@ std::uint64_t RenderTargetBytes(const RenderSettings& s,int width,int height) {
     Require(width > 0 && height > 0 && width <= 65536 && height <= 65536 && (s.MsaaSamples == 1 || s.MsaaSamples == 2 || s.MsaaSamples == 4 || s.MsaaSamples == 8),"Invalid render target extent/sample count.");
     Require(s.Shadow == ShadowMode::Off || ((s.Shadow == ShadowMode::Basic || s.Shadow == ShadowMode::Pcf || s.Shadow == ShadowMode::Pcss) && (s.ShadowResolution == 512 || s.ShadowResolution == 1024 || s.ShadowResolution == 2048 || s.ShadowResolution == 4096)),"Invalid shadow target settings.");
     const std::uint64_t color=s.PostProcessing ? 8:4;
-    return std::uint64_t(width)*height*((color+4)*s.MsaaSamples+(s.MsaaSamples > 1 ? color:0)+(s.PostProcessing ? 4:0))+(s.Shadow != ShadowMode::Off ? std::uint64_t(s.ShadowResolution)*s.ShadowResolution*8:0);
+    return std::uint64_t(width)*height*((color+4)*s.MsaaSamples+(s.MsaaSamples > 1 ? color:0)+(s.PostProcessing || s.Fxaa ? 4:0))+(s.Shadow != ShadowMode::Off ? std::uint64_t(s.ShadowResolution)*s.ShadowResolution*8:0);
 }
 bool IntersectsFrustum(const Bounds& b,const Mat4& world,const Mat4& vp) {
     Require(std::isfinite(b.Min.X) && std::isfinite(b.Min.Y) && std::isfinite(b.Min.Z) && std::isfinite(b.Max.X) && std::isfinite(b.Max.Y) && std::isfinite(b.Max.Z) && b.Min.X <= b.Max.X && b.Min.Y <= b.Max.Y && b.Min.Z <= b.Max.Z,"Invalid culling bounds.");

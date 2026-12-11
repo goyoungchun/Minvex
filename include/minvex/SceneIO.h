@@ -7,8 +7,8 @@
 
 namespace lv {
 
-// Writes v13 through v22 according to the features in use. Fitted garments use v22.
-// Reads v1..22, including external model references and embedded terrain, human and garment recipes.
+// Writes the Scene version required by its features. Dress and HoodedCloak use v31.
+// Reads v1..30, including external model references and embedded terrain, human and garment recipes.
 // Runtime ObjectId/AssetId values are remapped when opening an archive.
 struct SceneArchive {
     Scene World;

@@ -8,9 +8,29 @@
 #endif
 
 #include <algorithm>
+#include <numeric>
 
 using namespace test;
 namespace {
+void GeometryNormals() {
+    lv::TerrainGrid grid({6,5,2.5,1.25});
+    for (std::size_t z=0;z<5;++z) {
+        for (std::size_t x=0;x<6;++x) {grid.SetHeight(x,z,.42*(x*2.5)-.31*(z*1.25));}
+    }
+    const auto plane=grid.MakeMesh();
+    const double length=std::hypot(.42,1.,.31);
+    Check(std::ranges::all_of(plane.Vertices,[&](const lv::Vertex& vertex) {
+        const auto& n=vertex.Normal;
+        return Near(n[0],-.42/length) && Near(n[1],1/length) && Near(n[2],.31/length) &&
+            Near(std::hypot(n[0],n[1],n[2]),1);
+    }),"terrain normals match the metric height derivative on unequal X/Z spacing including boundaries");
+    grid.SetHeight(2,2,grid.Heights()[14]+2);
+    const auto edited=grid.MakeMesh();
+    Check(edited.Vertices[13].Normal!=plane.Vertices[13].Normal &&
+        edited.Vertices[15].Normal!=plane.Vertices[15].Normal &&
+        edited.Vertices[0].Normal==plane.Vertices[0].Normal,
+        "remeshing a sculpted height updates adjacent gradients and preserves distant normals");
+}
 void PresetAndBrush() {
     lv::TerrainGrid grid({33,25,1.5,2,{3500000,7200000,1000}});
     const lv::MountainPreset settings{28,0.75,17};
@@ -136,6 +156,91 @@ void TerrainDocument() {
     Check(Near(reopened.GetScene().GetMaterial(loaded,0).RoughnessFactor,0.7f),"terrain edits and archives preserve material override");
 }
 
+void TerrainSurfaceContract() {
+    const lv::TerrainLayout layout{33,33,1,1,{3500000,7200000,1000}};
+    const lv::MountainPreset relief{12,.48,17};
+    auto grid = lv::MakeTerrainDraft(layout,lv::TerrainSurfacePreset::Alpine,relief);
+    const auto same = lv::MakeTerrainDraft(layout,lv::TerrainSurfacePreset::Alpine,relief);
+    const auto desert = lv::MakeTerrainDraft(layout,lv::TerrainSurfacePreset::Desert,relief);
+    const auto normalized = [](const auto& texel) { return std::accumulate(texel.begin(),texel.end(),0u)==255; };
+    const auto& weights = grid.Surface()->Splat.Weights;
+    Check(weights == same.Surface()->Splat.Weights && std::ranges::all_of(weights,normalized),
+          "draft weights are deterministic and normalized");
+    Check(std::ranges::any_of(weights,[](auto texel) { return texel[2]>0; }) &&
+          std::ranges::any_of(weights,[](auto texel) { return texel[3]>0; }),"alpine draft has rock slopes and snowy elevation");
+    Check(!std::ranges::equal(desert.Heights(),grid.Heights()) && desert.Surface()->Layers[0].Pattern==lv::TerrainTile::Sand,
+          "desert draft changes the landform and material palette");
+
+    const lv::TerrainSplatTexel base{255,0,0,0}, blue{0,0,255,0};
+    const auto temp=test::TemporaryDirectory{};
+    const auto pngPath=temp.File("Weights.png");
+    constexpr unsigned char png[]{
+        0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0x00,0x00,0x00,0x0d,0x49,0x48,0x44,0x52,
+        0x00,0x00,0x00,0x02,0x00,0x00,0x00,0x02,0x08,0x06,0x00,0x00,0x00,0x72,0xb6,0x0d,
+        0x24,0x00,0x00,0x00,0x14,0x49,0x44,0x41,0x54,0x78,0x9c,0x63,0x60,0x00,0x01,0x26,
+        0x46,0x06,0x86,0xff,0x60,0x16,0xc3,0x7f,0x00,0x09,0x2c,0x02,0x02,0x97,0x58,0xaa,
+        0xf7,0x00,0x00,0x00,0x00,0x49,0x45,0x4e,0x44,0xae,0x42,0x60,0x82};
+    Write(pngPath,std::string(reinterpret_cast<const char*>(png),sizeof png));
+    grid.SetSplatMap(lv::LoadTerrainSplatMap(pngPath));
+    Check(grid.Surface()->Splat.Weights[0]==base && grid.Surface()->Splat.Weights[1]==lv::TerrainSplatTexel{0,170,85,0},
+          "empty mask pixels use layer R and authored weights preserve their ratios");
+    Check(grid.Surface()->Splat.Weights[3]==lv::TerrainSplatTexel{0,0,0,255} &&
+          lv::LoadTerrainTile(pngPath)->Rgba.back()==255,"PNG imports preserve row order and the fourth channel");
+    const auto original = lv::MakeTerrainModel(grid);
+    Check(!grid.ApplyPaint({2,-16,-16,4,1}) && grid.ApplyPaint({2,8,8,5,1}),"paint affects the brush footprint only");
+    Check(grid.Surface()->Splat.Weights[0]==blue && grid.Surface()->Splat.Weights[1]==lv::TerrainSplatTexel{0,170,85,0} &&
+          std::ranges::equal(grid.Heights(),original->Terrain->Heights()),"paint preserves distant pixels and all heights");
+    Check(original->Terrain->Surface()->Splat.Weights[0]==base,"paint preserves the published snapshot");
+
+    auto layer = grid.Surface()->Layers[2];
+    layer.TileMeters=1.75f;
+    layer.Image=std::make_shared<const lv::ImageAsset>(lv::ImageAsset{2,2,{65,82,90,255,65,82,90,255,65,82,90,255,65,82,90,255}});
+    layer.NormalImage=std::make_shared<const lv::ImageAsset>(lv::ImageAsset{2,2,{128,128,255,255,120,140,250,255,128,128,255,255,128,128,255,255}});
+    layer.NormalStrength=.9f;
+    layer.Variation=.63f;
+    grid.SetSurfaceLayer(2,layer);
+    const auto model = lv::MakeTerrainModel(grid);
+    Check(model->Images.size()==5 && model->Images[0].Rgba[2]==255 &&
+          model->Images[1].Rgba.size()==128*128*4 && model->Textures[0].WrapU==lv::TextureWrap::ClampToEdge &&
+          model->Textures[1].WrapU==lv::TextureWrap::Repeat,"mesh snapshot carries raw weights and repeatable material tiles");
+
+    lv::EditorDocument doc;
+    const auto id=doc.CreateTerrain(*original->Terrain).Value();
+    doc.SetTerrain(id,grid).Value();
+    doc.Undo().Value();
+    Check(doc.GetScene().GetObject(id).Model->Terrain->Surface()->Splat.Weights[0]==base,"undo restores the material weights");
+    doc.Redo().Value();
+    const auto path=temp.File("Textured.mvxscene.json");
+    doc.Save(path).Value();
+    lv::EditorDocument reopened;
+    reopened.Open(path).Value();
+    const auto& saved=*reopened.GetScene().GetObject(reopened.GetScene().ObjectIds().at(0)).Model->Terrain->Surface();
+    Check(saved.Splat.Weights==grid.Surface()->Splat.Weights && saved.Layers[2].TileMeters==1.75f &&
+          saved.Layers[2].Image->Rgba==layer.Image->Rgba,"Scene round-trips painted weights, layer settings, and original tile pixels");
+    Check(saved.Layers[2].NormalImage && saved.Layers[2].NormalImage->Rgba==layer.NormalImage->Rgba &&
+          saved.Layers[2].NormalStrength==layer.NormalStrength && saved.Layers[2].Variation==layer.Variation &&
+          Read(path).find("\"version\": 26")!=std::string::npos,"Scene v26 preserves the authored linear normal and variation");
+
+    auto legacySurface=*grid.Surface();
+    for (auto& old:legacySurface.Layers) {old.NormalImage.reset();old.NormalStrength=old.Variation=0;}
+    grid.SetSurface(std::move(legacySurface));
+    doc.SetTerrain(id,grid).Value();
+    doc.Save(path).Value();
+    reopened.Open(path).Value();
+    const auto& old=*reopened.GetScene().GetObject(reopened.GetScene().ObjectIds().at(0)).Model->Terrain->Surface();
+    Check(!old.Layers[2].NormalImage && old.Layers[2].NormalStrength==0 && old.Layers[2].Variation==0 &&
+          Read(path).find("\"version\": 25")!=std::string::npos,"Scene v25 remains readable with its original sampling defaults");
+    layer.NormalImage=std::make_shared<lv::ImageAsset>(lv::ImageAsset{320,2,std::vector<std::uint8_t>(320*2*4,128)});
+    grid.SetSurfaceLayer(2,layer);
+    doc.SetTerrain(id,grid).Value();
+    doc.Save(path).Value();
+    reopened.Open(path).Value();
+    const auto& large=*reopened.GetScene().GetObject(reopened.GetScene().ObjectIds().at(0)).Model->Terrain->Surface();
+    Check(large.Layers[2].NormalImage && large.Layers[2].NormalImage->Width==320 &&
+        large.Layers[2].NormalImage->Rgba==layer.NormalImage->Rgba &&
+        Read(path).find("\"version\": 29")!=std::string::npos,"v29 round-trips a larger tile without a water surface");
+}
+
 #if MINVEX_TEST_BOX_PHYSICS
 void BoxPhysics() {
     const std::array<lv::PhysicsBox,5> boxes{{
@@ -162,9 +267,11 @@ void BoxPhysics() {
 
 int main() {
     try {
+        GeometryNormals();
         PresetAndBrush();
         ImportsAndPicking();
         TerrainDocument();
+        TerrainSurfaceContract();
 #if MINVEX_TEST_BOX_PHYSICS
         BoxPhysics();
 #endif

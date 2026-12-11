@@ -10,6 +10,14 @@
 namespace lv::detail {
 
 class ParticleRenderer;
+enum class SceneColorPhase { All, Opaque, Transparent, Reflection };
+
+struct SkyReflectionSampling {
+    sg_view View{};
+    sg_sampler Sampler{};
+    bool Encoded = false;
+    int MipLevels = 1;
+};
 
 struct SceneRenderStats {
     std::size_t ResidentModels = 0;
@@ -40,7 +48,8 @@ public:
     void Prepare(const Scene& scene, std::vector<RenderItem> items, const Camera& camera);
     std::span<const RenderItem> Items() const noexcept { return items_; }
     void Draw(const Scene& scene, float aspect,const ShadowSampling& shadow={});
-    void Draw(const Scene& scene, const Camera& camera, float aspect, const ShadowSampling& shadow);
+    void Draw(const Scene& scene, const Camera& camera, float aspect, const ShadowSampling& shadow,
+              const SkyReflectionSampling& sky = {},SceneColorPhase phase=SceneColorPhase::All,float clipY=0);
     void DrawShadow(const Scene& scene,const Mat4& lightViewProjection,ShaderVec4 radial={},bool append=false);
     void ResetShadowStatistics() noexcept {stats_.LastShadowDrawCalls=stats_.LastShadowTriangles=stats_.LastLocalShadowDrawCalls=stats_.LastLocalShadowTriangles=0;}
     void SetLocalShadowStatistics(std::uint64_t calls,std::uint64_t triangles) noexcept {stats_.LastLocalShadowDrawCalls=calls;stats_.LastLocalShadowTriangles=triangles;}
@@ -54,6 +63,7 @@ public:
     std::span<const ParticleEmitterDebugInfo> ParticleDiagnostics() const noexcept;
     const std::vector<ObjectInstancingDebugInfo>& InstancingDiagnostics() const noexcept {return instancingDiagnostics_;}
     void SetViewport(float aspect,int height) noexcept {aspect_=aspect;height_=height;viewportKnown_=true;}
+    bool NeedsSkyReflection() const noexcept { return needsSkyReflection_; }
 
 private:
     struct GpuModel;
@@ -66,6 +76,7 @@ private:
     std::unique_ptr<ParticleRenderer> particles_;
     std::vector<RenderItem> items_; // One pose/world snapshot shared by every pass of this frame.
     bool extendedLighting_=false, pbrPipeline_=false;
+    bool needsSkyReflection_=false;
     std::unordered_map<const ModelAsset*, std::unique_ptr<GpuModel>> models_;
     std::unordered_map<ObjectId, std::unique_ptr<ClothStream>> clothStreams_;
     std::vector<Vertex> clothUpload_;
@@ -80,7 +91,9 @@ private:
     float aspect_=1;int height_=720;bool viewportKnown_=false;
     void PrepareBatches(const Camera& camera);
     unsigned Lod(const Camera& camera,const Bounds& bounds,const Mat4& world,std::size_t levels) const;
-    void DrawImpl(const Scene& scene,const Camera& camera,const Mat4& viewProjection,bool shadowPass,const ShadowSampling& shadow,ShaderVec4 radial={});
+    void DrawImpl(const Scene& scene,const Camera& camera,const Mat4& viewProjection,bool shadowPass,
+                  const ShadowSampling& shadow,ShaderVec4 radial={},const SkyReflectionSampling& sky={},
+                  SceneColorPhase phase=SceneColorPhase::All,float clipY=0);
 };
 
 } // namespace lv::detail

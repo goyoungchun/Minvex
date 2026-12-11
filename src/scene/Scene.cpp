@@ -211,6 +211,95 @@ void Scene::SetEnvironmentLighting(EnvironmentLighting lighting) {
     environmentLighting_ = std::move(lighting);
 }
 
+void AtmosphereSky::Validate() const {
+    const auto inRange = [](float value, float low, float high) { return value >= low && value <= high; };
+    const auto moonLength = std::hypot(double(MoonDirection.X), double(MoonDirection.Y), double(MoonDirection.Z));
+    if (!inRange(GroundLevelMeters, -1e6f, 1e6f) || !inRange(Haze, 0, 1) ||
+        !inRange(Exposure, .05f, 8) || !std::isfinite(moonLength) || moonLength == 0 ||
+        !inRange(MoonAngularDiameterDegrees, .1f, 6) || !inRange(MoonPhase, 0, 1) ||
+        !inRange(StarsIntensity, 0, 2) || !inRange(ReflectionIntensity, 0, 4)) {
+        throw std::invalid_argument("Invalid atmosphere exposure, ground level, haze, Moon or stars.");
+    }
+    if (!inRange(Clouds.Coverage, 0, 1) || !inRange(Clouds.Density, 0, 3) ||
+        !inRange(Clouds.BaseHeightMeters, 40, 15000) || !inRange(Clouds.ThicknessMeters, 100, 8000) ||
+        !inRange(Clouds.ScaleMeters, 50, 20000) || !inRange(Clouds.WindMetersPerSecond[0], -60, 60) ||
+        !inRange(Clouds.WindMetersPerSecond[1], -60, 60) || !inRange(Clouds.TimeSeconds, 0, 86400) ||
+        !inRange(Clouds.ShadowStrength, 0, 1) ||
+        (Clouds.Mode != CloudRenderMode::Auto && Clouds.Mode != CloudRenderMode::Skybox &&
+         Clouds.Mode != CloudRenderMode::Volumetric)) {
+        throw std::invalid_argument("Invalid volumetric cloud coverage, density, layer geometry, wind or time.");
+    }
+}
+
+void Scene::SetAtmosphereSky(std::optional<AtmosphereSky> sky) {
+    if (sky) { sky->Validate(); }
+    atmosphereSky_ = std::move(sky);
+}
+
+void Scene::SetAtmospherePreset(AtmospherePreset preset) {
+    AtmosphereSky sky;
+    switch (preset) {
+    case AtmospherePreset::Day:
+        Sun = {{.38f, -.57f, .73f}, {1, .95f, .86f}, 2.1f, .18f};
+        Ambient = {{.54f, .68f, 1}, .21f};
+        break;
+    case AtmospherePreset::GoldenHour:
+        Sun = {{.56f, -.105f, .82f}, {1, .61f, .33f}, 1.65f, .15f};
+        Ambient = {{.61f, .68f, 1}, .16f};
+        sky.Haze = .42f;
+        sky.Clouds.Coverage = .44f;
+        break;
+    case AtmospherePreset::Night:
+        Sun = {{-.33f, .39f, -.86f}, {1, .83f, .64f}, 0, .025f};
+        Ambient = {{.38f, .52f, 1}, .07f};
+        sky.MoonAngularDiameterDegrees = 1.1f;
+        sky.Clouds.Coverage = .32f;
+        sky.StarsIntensity = 1;
+        break;
+    default:
+        throw std::invalid_argument("Unknown atmosphere preset.");
+    }
+    SetAtmosphereSky(sky);
+}
+
+void Scene::AdvanceAtmosphere(double deltaSeconds) {
+    if (!std::isfinite(deltaSeconds) || deltaSeconds < 0) {
+        throw std::invalid_argument("The atmosphere step must be finite and nonnegative.");
+    }
+    if (!atmosphereSky_ || deltaSeconds == 0) { return; }
+    auto& cloud = atmosphereSky_->Clouds;
+    if (cloud.Animate && cloud.Coverage > 0 && cloud.Density > 0 &&
+        (cloud.WindMetersPerSecond[0] != 0 || cloud.WindMetersPerSecond[1] != 0)) {
+        cloud.TimeSeconds = static_cast<float>(std::fmod(cloud.TimeSeconds + deltaSeconds,86400.0));
+    }
+}
+
+void WaterSurface::Validate() const {
+    const auto range=[](float v,float low,float high) {return v>=low && v<=high;};
+    const auto vector=[&](Vec3 v,float low,float high) {
+        return range(v.X,low,high) && range(v.Y,low,high) && range(v.Z,low,high);
+    };
+    if (!vector(Center,-1e6f,1e6f) || !range(HalfSizeMeters[0],.1f,10000) || !range(HalfSizeMeters[1],.1f,10000) ||
+        !vector(ShallowColor,0,1) || !vector(DeepColor,0,1) || !range(ClarityMeters,.1f,100) ||
+        !range(RippleStrength,0,1) || !range(TimeSeconds,0,1024)) {
+        throw std::invalid_argument("Invalid water surface size, position, color, clarity or ripple settings.");
+    }
+}
+
+void Scene::SetWaterSurface(std::optional<WaterSurface> water) {
+    if (water) { water->Validate(); }
+    water_=std::move(water);
+}
+
+void Scene::AdvanceWater(double deltaSeconds) {
+    if (!std::isfinite(deltaSeconds) || deltaSeconds<0) {
+        throw std::invalid_argument("The water step must be finite and nonnegative.");
+    }
+    if (water_ && water_->Animate && water_->RippleStrength>0 && deltaSeconds>0) {
+        water_->TimeSeconds=static_cast<float>(std::fmod(water_->TimeSeconds+deltaSeconds,1024.0));
+    }
+}
+
 void Scene::SetParent(ObjectId id, ObjectId parent) {
     const auto& object = GetObject(id);
     if (object.Model && object.Model->Garment && parent && GetObject(parent).Model != object.Model->Garment->Body) {
@@ -317,6 +406,7 @@ void Scene::SetModel(ObjectId id, ModelHandle model) {
         child.IsolatedPart.reset();
         child.Animation=std::move(refit.Player);
     }
+    if (nextCloths) { UpdateClothImpl(0,nullptr,id); }
 }
 void Scene::SetHumanMeasurements(ObjectId id, const HumanMeasurements& measurements) {
     (void)GetObject(id);
@@ -378,6 +468,7 @@ void Scene::SetHumanMeasurements(ObjectId id, const HumanMeasurements& measureme
         child.IsolatedPart.reset();
         child.Animation = std::move(worn.Animation);
     }
+    if (!garments.empty()) { UpdateClothImpl(0,nullptr,id); }
 }
 
 ObjectId Scene::GarmentWearer(const SceneObject& object) const {
@@ -385,7 +476,25 @@ ObjectId Scene::GarmentWearer(const SceneObject& object) const {
     return GetObject(object.Parent).Model == object.Model->Garment->Body ? object.Parent : NoObject;
 }
 ObjectId Scene::WearGarment(ObjectId human,const GarmentSpec& spec) {
-    return AddModel(MakeGarmentModel(GetObject(human).Model,spec),{},human);
+    const auto model=MakeGarmentModel(GetObject(human).Model,spec);
+    const auto previousHeels=WornHeels(GetObject(human));
+    const auto id=AddModel(model,{},human);
+    try {
+        const bool changedStance=previousHeels!=WornHeels(GetObject(human));
+        if (changedStance) {
+            for (const auto other:order_) {
+                const auto& worn=GetObject(other);
+                if (cloths_.contains(other) && GarmentWearer(worn)==human && worn.Model->Garment->SimulationMesh) {
+                    ResetCloth(other);
+                }
+            }
+        }
+        const bool footwear=GetGarmentRegion(spec.Style)==GarmentRegion::Footwear;
+        if (changedStance || model->Garment->SimulationMesh || (footwear && HasCloth())) {
+            UpdateClothImpl(0,nullptr,human);
+        }
+    } catch (...) { RemoveObject(id); throw; }
+    return id;
 }
 void Scene::SetGarment(ObjectId id,const GarmentSpec& spec) {
     const auto& object = GetObject(id);
@@ -400,6 +509,7 @@ void Scene::SetGarment(ObjectId id,const GarmentSpec& spec) {
     SetModel(id,std::move(model));
     objects_.at(id).Name.swap(name);
     objects_.at(id).MaterialOverrides.swap(materials);
+    if (const auto wearer=GarmentWearer(GetObject(id))) { UpdateClothImpl(0,nullptr,wearer); }
 }
 const MaterialAsset& Scene::GetMaterial(ObjectId id,std::size_t index) const {
     const auto& object=GetObject(id);if (!object.Model || index>=object.Model->Materials.size()) {throw std::invalid_argument("Material index does not belong to the model instance.");}
@@ -553,7 +663,7 @@ std::vector<RenderItem> Scene::CollectRenderItems(const std::array<std::uint32_t
         if (object.Model && object.Animation.Model() != object.Model) { throw std::invalid_argument("Scene-owned player was rebound; use Scene::SetModel."); }
         if (state.Visible && object.Model) {
             auto cloth = cloths_.empty() ? nullptr : GetClothSurface(id);
-            const auto pose = !cloth && (object.LeaderPose || object.Animation.NeedsEvaluation() || GarmentWearer(object) || HighHeelLift(object))
+            const auto pose = !cloth && (object.LeaderPose || object.Animation.NeedsEvaluation() || GarmentWearer(object) || WornHeels(object))
                 ? ResolvePose(id, poses) : nullptr;
             result.push_back({id, object.Model, state.World,&object.Animation,&object.MaterialOverrides,pose,std::move(cloth),object.IsolatedPart});
         }

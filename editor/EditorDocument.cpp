@@ -36,6 +36,8 @@ std::unique_ptr<EditorDocument::Snapshot> EditorDocument::Capture() const {
     auto s=std::make_unique<Snapshot>();s->Registry=registry_;s->Library=library_;s->Selection=selection_;s->Revision=revision_;
     s->World.objects_=world_.objects_;s->World.userKeys_=world_.userKeys_;s->World.order_=world_.order_;s->World.MainCamera=world_.MainCamera;s->World.Sun=world_.Sun;s->World.Ambient=world_.Ambient;s->World.LocalShadowResolution=world_.LocalShadowResolution;s->World.PointLights=world_.PointLights;s->World.SpotLights=world_.SpotLights;s->World.RectLights=world_.RectLights;
     s->World.panorama_=world_.panorama_;
+    s->World.atmosphereSky_=world_.atmosphereSky_;
+    s->World.water_=world_.water_;
     s->World.environmentLighting_=world_.environmentLighting_;
     s->World.sectionPlane_=world_.sectionPlane_;
     world_.CopyParticleEffectsTo(s->World);
@@ -180,7 +182,16 @@ Result<void> EditorDocument::SetTerrain(ObjectId object, const TerrainGrid& grid
         const auto& previous = world_.GetObject(object);
         if (!previous.Model || !previous.Model->Terrain) { throw std::invalid_argument("Select an editable terrain object."); }
         auto overrides = previous.MaterialOverrides;
-        world_.SetModel(object,MakeTerrainModel(grid));
+        const auto model = MakeTerrainModel(grid);
+        for (auto& entry : overrides) {
+            auto& material = entry.second;
+            for (auto map : {&MaterialAsset::BaseColorTexture,&MaterialAsset::NormalTexture,
+                             &MaterialAsset::MetallicRoughnessTexture,&MaterialAsset::EmissiveTexture,&MaterialAsset::OcclusionTexture}) {
+                auto& index = material.*map;
+                if (index && *index >= model->Textures.size()) { index.reset(); }
+            }
+        }
+        world_.SetModel(object,model);
         world_.objects_.at(object).MaterialOverrides.swap(overrides);
         MarkChanged();
     });
@@ -309,6 +320,15 @@ Result<void> EditorDocument::SetAmbientLight(const AmbientLight& light) {return 
 Result<void> EditorDocument::SetEnvironmentLighting(EnvironmentLighting lighting) {
     return Change([&] {world_.SetEnvironmentLighting(std::move(lighting));MarkChanged();});
 }
+Result<void> EditorDocument::SetAtmosphereSky(std::optional<AtmosphereSky> sky) {
+    return Change([&] { world_.SetAtmosphereSky(std::move(sky)); MarkChanged(); });
+}
+Result<void> EditorDocument::SetAtmospherePreset(AtmospherePreset preset) {
+    return Change([&] { world_.SetAtmospherePreset(preset); MarkChanged(); });
+}
+Result<void> EditorDocument::SetWaterSurface(std::optional<WaterSurface> water) {
+    return Change([&] { world_.SetWaterSurface(std::move(water)); MarkChanged(); });
+}
 Result<void> EditorDocument::SetLocalShadowResolution(int resolution) {return Change([&] {Scene candidate;candidate.LocalShadowResolution=resolution;candidate.ValidateLighting();world_.LocalShadowResolution=resolution;MarkChanged();});}
 Result<void> EditorDocument::SetLocalLights(std::vector<PointLight> points,std::vector<SpotLight> spots,std::vector<RectLight> rects) {
     return Change([&] {Scene candidate;candidate.PointLights=std::move(points);candidate.SpotLights=std::move(spots);candidate.RectLights=std::move(rects);candidate.ValidateLighting();world_.PointLights=std::move(candidate.PointLights);world_.SpotLights=std::move(candidate.SpotLights);world_.RectLights=std::move(candidate.RectLights);MarkChanged();});
@@ -343,7 +363,9 @@ Result<void> EditorDocument::ClearJointPose(ObjectId object, JointId joint) { re
 Result<void> EditorDocument::ClearPoseOverrides(ObjectId object) { return ChangeAnimation(object,[](auto& p) { p.ClearOverrides(); }); }
 Result<void> EditorDocument::ResetPose(ObjectId object) { return ChangeAnimation(object,[](auto& p) { p.ResetPose(); }); }
 Result<void> EditorDocument::ApplyPose(ObjectId object, const PoseAsset& pose) { return ChangeAnimation(object,[&](auto& p) { p.ApplyPose(pose); }); }
-Result<void> EditorDocument::UpdateAnimations(double deltaSeconds) { return Edit([&] { world_.UpdateAnimations(deltaSeconds); }); }
+Result<void> EditorDocument::UpdateAnimations(double deltaSeconds) {
+    return Edit([&] { world_.UpdateAnimations(deltaSeconds); world_.AdvanceAtmosphere(deltaSeconds); world_.AdvanceWater(deltaSeconds); });
+}
 Result<void> EditorDocument::SavePoseFile(ObjectId object, const std::filesystem::path& path, bool overridesOnly) const {
     auto captured = Edit([&] {
         const auto& instance = world_.GetObject(object);

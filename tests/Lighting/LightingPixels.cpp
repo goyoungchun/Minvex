@@ -1,5 +1,6 @@
 #include "TestHarness.h"
 #include "GraphicsTestTarget.h"
+#include <minvex/Terrain.h>
 #include <algorithm>
 #include <cstring>
 #include <numeric>
@@ -26,6 +27,112 @@ auto Floor(float half=3){lv::MeshData m;for(auto p:std::array<std::array<float,3
 std::uint64_t Energy(const std::vector<std::uint8_t>& p){std::uint64_t n=0;for(std::size_t i=0;i<p.size();i+=4){n+=p[i]+p[i+1]+p[i+2];}return n;}
 std::size_t Changed(const auto& a,const auto& b){std::size_t n=0;for(std::size_t i=0;i<a.size();i+=4){n+=std::abs(int(a[i])-int(b[i]))+std::abs(int(a[i+1])-int(b[i+1]))+std::abs(int(a[i+2])-int(b[i+2]))>20;}return n;}
 #include "LightingCoverage.h"
+void TerrainSplatPixels() {
+    Host h(96,64);
+    auto& camera=h.Scene.MainCamera;
+    camera.Position={2,7,2};
+    camera.Target={2,0,2};
+    camera.Up={0,0,-1};
+    camera.OrthographicHeight=4;
+    lv::TerrainGrid grid({3,3,2,2});
+    auto surface=lv::MakeTerrainSurface(lv::TerrainSurfacePreset::Woodland,4,2);
+    constexpr std::array<lv::TerrainSplatTexel,4> bands{{{255,0,0,0},{0,128,127,0},{0,0,0,255},{0,255,0,0}}};
+    constexpr std::array<std::array<std::uint8_t,4>,4> colors{{{255,0,0,0},{0,255,0,0},{0,0,255,0},{255,255,255,0}}};
+    for (std::size_t i=0;i<bands.size();++i) {
+        surface.Splat.Weights[i]=surface.Splat.Weights[i+4]=bands[i];
+        std::vector<std::uint8_t> pixels;
+        for (int j=0;j<4;++j) { pixels.insert(pixels.end(),colors[i].begin(),colors[i].end()); }
+        surface.Layers[i].Image=std::make_shared<const lv::ImageAsset>(lv::ImageAsset{2,2,std::move(pixels)});
+        surface.Layers[i].Variation=surface.Layers[i].NormalStrength=0;
+    }
+    grid.SetSurface(std::move(surface));
+    const auto id=h.Scene.AddModel(lv::MakeTerrainModel(grid));
+    auto material=h.Scene.GetMaterial(id,0);
+    material.Unlit=true;
+    h.Scene.SetMaterial(id,0,material);
+    h.Render();
+    const auto pixels=h.Pixels();
+    const auto at=[&](int x) {return pixels.data()+4*(32*96+x);};
+    const auto red=at(23),mix=at(40),white=at(56),green=at(72);
+    Check(red[0]>245 && red[1]<10 && red[2]<10 && green[0]<15 && green[1]>245 && green[2]<15,
+          "terrain renders painted R and G as different tiles");
+    Check(mix[0]<16 && std::abs(int(mix[1])-128)<16 && std::abs(int(mix[2])-127)<16,
+          "terrain blends linear G/B mask weights");
+    Check(white[0]>225 && white[1]>225 && white[2]>225,"the mask alpha channel paints the fourth opaque tile");
+    const auto telemetry=h.Renderer.GetTelemetry().Value();
+    const auto estimate=lv::EstimateQualityResources(h.Quality,telemetry.Quality.Capabilities,h.Scene,h.W,h.H).Value();
+    Check(estimate.Cost.TextureBytes==telemetry.Resident.TextureBytes && telemetry.Resident.TextureBytes>4,
+          "terrain weight and tile residency are included in the texture budget");
+
+    constexpr std::array<double,9> rise{0,6,12,0,6,12,0,6,12};
+    lv::TerrainGrid cliff({3,3,2,2},rise);
+    surface=lv::MakeTerrainSurface(lv::TerrainSurfacePreset::Woodland,2,2);
+    std::ranges::fill(surface.Splat.Weights,lv::TerrainSplatTexel{0,0,255,0});
+    surface.Layers[2].TileMeters=4;
+    surface.Layers[2].Variation=0;
+    surface.Layers[2].Image=std::make_shared<const lv::ImageAsset>(lv::ImageAsset{
+        2,2,{255,0,0,255,255,0,0,255,0,0,255,255,0,0,255,255}});
+    cliff.SetSurface(std::move(surface));
+    h.Scene.SetModel(id,lv::MakeTerrainModel(cliff));
+    h.Scene.SetMaterial(id,0,material);
+    camera.Position.Y=20;
+    h.Render();
+    const auto ramp=h.Pixels();
+    const auto low=4*(32*96+21),high=4*(32*96+31);
+    Check(ramp[low]>215 && ramp[low+2]<40 && ramp[high]<40 && ramp[high+2]>215,
+          "the cliff tile repeats by local height on a steep face");
+
+    const auto tile=[](std::array<std::uint8_t,4> a,std::array<std::uint8_t,4> b) {
+        std::vector<std::uint8_t> data;
+        for (const auto& color:{a,b,a,b}) {data.insert(data.end(),color.begin(),color.end());}
+        return std::make_shared<const lv::ImageAsset>(lv::ImageAsset{2,2,std::move(data)});
+    };
+    surface=lv::MakeTerrainSurface(lv::TerrainSurfacePreset::Woodland,2,2);
+    for (auto& layer:surface.Layers) {layer.Variation=layer.NormalStrength=0;}
+    surface.Layers[0].TileMeters=1;
+    surface.Layers[0].Image=tile({24,24,24,255},{255,255,255,255});
+    camera.Position.Y=7;
+    const auto renderSurface=[&](bool unlit) {
+        grid.SetSurface(surface);
+        h.Scene.SetModel(id,lv::MakeTerrainModel(grid));
+        material.Unlit=unlit;
+        h.Scene.SetMaterial(id,0,material);
+        h.Render();
+        return h.Pixels();
+    };
+    const auto repeating=renderSurface(true);
+    surface.Layers[0].Variation=1;
+    const auto varied=renderSurface(true);
+    const auto periodicDifference=[](const auto& image) {
+        int difference=0;
+        for (int y=4;y<60;++y) {
+            for (int x=19;x<58;++x) {difference+=std::abs(int(image[4*(y*96+x)])-int(image[4*(y*96+x+16)]));}
+        }
+        return difference;
+    };
+    Check(periodicDifference(repeating)<180 && periodicDifference(varied)>10000,
+          "anti-tiling breaks one-metre repetition at the same local positions");
+
+    surface.Splat.Weights={{255,0,0,0},{0,255,0,0},{255,0,0,0},{0,255,0,0}};
+    surface.Layers[0].Variation=0;
+    surface.Layers[0].Image=surface.Layers[1].Image=tile({255,255,255,255},{255,255,255,255});
+    surface.Layers[0].NormalImage=tile({230,128,204,255},{230,128,204,255});
+    surface.Layers[1].NormalImage=tile({24,128,204,255},{24,128,204,255});
+    h.Scene.Sun.Direction={-.9f,-.42f,0};
+    h.Scene.Sun.Intensity=1;
+    h.Quality.Overrides.Shadow=lv::ShadowMode::Off;
+    h.Renderer.SetQuality(h.Quality,h.Scene).Value();
+    const auto flat=renderSurface(false);
+    surface.Layers[0].NormalStrength=surface.Layers[1].NormalStrength=1;
+    const auto relief=renderSurface(false);
+    const auto left=4*(32*96+23),right=4*(32*96+72);
+    Check(std::abs(int(flat[left])-flat[right])<=2 && relief[left]>flat[left]+45 && relief[right]+45<flat[right],
+          "the splat blends separate linear normal maps with opposite directions under the same light");
+    const auto normalTelemetry=h.Renderer.GetTelemetry().Value();
+    const auto normalEstimate=lv::EstimateQualityResources(h.Quality,normalTelemetry.Quality.Capabilities,h.Scene,h.W,h.H).Value();
+    Check(h.Resource("Terrain layer normals").Bytes==80 && normalTelemetry.Resident.TextureBytes==normalEstimate.Cost.TextureBytes,
+          "the normal texture array and its mip levels match the resource budget");
+}
 void SectionAndIsolationPixels() {
     Host h(96,64);
     h.Quality.Overrides.OnDemand=lv::OnDemandMode::On;
@@ -127,6 +234,193 @@ void EnvironmentLightingPixels() {
     Check(h.Pixels()[center]<5,"disabling the environment removes its lighting");
 }
 
+void AtmospherePixels() {
+    Host h(240,160);
+    h.Quality.Overrides.OnDemand = lv::OnDemandMode::On;
+    h.Scene.SetAtmospherePreset(lv::AtmospherePreset::Day);
+    auto& camera = h.Scene.MainCamera;
+    camera.Position = {0,12,0};
+    camera.Target = {0,12.3f,-1};
+    camera.Projection = lv::CameraProjection::Perspective;
+    h.Scene.Sun.Direction = {0,-.3f,1};
+    auto sky = *h.Scene.GetAtmosphereSky();
+    sky.Clouds.Coverage = 0;
+    h.Scene.SetAtmosphereSky(sky);
+    h.Renderer.SetQuality(h.Quality, h.Scene).Value();
+    h.Render(false);
+    constexpr auto center = 4*(80*240+120);
+    const auto sun = h.Pixels();
+    sky.SunVisible = false;
+    h.Scene.SetAtmosphereSky(sky);
+    Check(h.Render(false).SceneRendered,"changing the Sun disc invalidates On-Demand");
+    const auto clearDay = h.Pixels();
+    const auto offSun = 4*(55*240+13);
+    Check(sun[center] > clearDay[center]+70 && clearDay[offSun+2] > clearDay[offSun],
+          "the sun disc follows the directional light against a blue scattering sky");
+    sky.Clouds.Coverage = .75f;
+    h.Scene.SetAtmosphereSky(sky);
+    h.Render(false);
+    const auto cloudy = h.Pixels();
+    Check(Changed(clearDay,cloudy)>500,"volumetric clouds alter a region of the clear sky");
+    Check(!h.Render(false).SceneRendered,"static atmosphere reuses the On-Demand frame");
+    sky.Clouds.TimeSeconds = 850;
+    h.Scene.SetAtmosphereSky(sky);
+    Check(h.Render(false).SceneRendered && Changed(cloudy,h.Pixels())>500,"clouds advect with wind and host time");
+    h.Scene.SetAtmospherePreset(lv::AtmospherePreset::Night);
+    sky = *h.Scene.GetAtmosphereSky();
+    sky.Clouds.Coverage = 0;
+    sky.MoonDirection = {0,.3f,-1};
+    sky.MoonAngularDiameterDegrees = 4;
+    sky.MoonPhase = 1;
+    h.Scene.SetAtmosphereSky(sky);
+    h.Render(false);
+    const auto full = h.Pixels();
+    sky.MoonPhase = 0;
+    h.Scene.SetAtmosphereSky(sky);
+    h.Render(false);
+    Check(full[center+2] > h.Pixels()[center+2]+80 && Energy(h.Pixels()) < Energy(clearDay)/3,
+          "moon phase changes the disc luminance against a dark night sky");
+}
+void LiveSkyPixels() {
+    Host h(160,120);
+    h.Quality.Overrides.OnDemand = lv::OnDemandMode::On;
+    h.Quality.Overrides.Shadow = lv::ShadowMode::Off;
+    h.Scene.SetAtmospherePreset(lv::AtmospherePreset::Day);
+    h.Scene.Sun.Direction = {.18f,-.74f,-.86f};
+    h.Scene.Sun.Intensity = .72f;
+    h.Scene.Sun.Ambient = .03f;
+    h.Scene.Ambient.Intensity = 0;
+    auto sky = *h.Scene.GetAtmosphereSky();
+    sky.Clouds.Coverage = .72f;
+    sky.Clouds.Density = 1.4f;
+    sky.Clouds.BaseHeightMeters = 58;
+    sky.Clouds.ThicknessMeters = 120;
+    sky.Clouds.ScaleMeters = 55;
+    sky.Clouds.ShadowStrength = 0;
+    sky.ReflectionIntensity = 0;
+    h.Scene.SetAtmosphereSky(sky);
+    const auto receiver=h.Scene.AddModel(Floor(.9f));
+    h.Renderer.SetQuality(h.Quality,h.Scene).Value();
+    h.Render(false);
+    const auto bright=h.Pixels();
+    const auto skybox=h.Renderer.GetRenderDebugInfo().Value();
+    Check(std::ranges::any_of(skybox.Passes,[](const auto& pass) {
+        return pass.Name=="Environment" && pass.Pipeline.find("skybox")!=std::string::npos;
+    }),"Low Auto selects the skybox cloud layer");
+    constexpr auto center=4*(60*160+80);
+    sky.Clouds.ShadowStrength=1;
+    h.Scene.SetAtmosphereSky(sky);
+    Check(h.Render(false).SceneRendered,"cloud visibility invalidates the cached frame");
+    const auto shadow=h.Pixels();
+    int darkest=shadow[center],lightest=shadow[center];
+    bool advanced=false;
+    for (int i=0;i<8;++i) {
+        h.Scene.AdvanceAtmosphere(7);
+        advanced |= h.Render(false).SceneRendered;
+        const int pixel=h.Pixels()[center];
+        darkest=std::min(darkest,pixel);
+        lightest=std::max(lightest,pixel);
+    }
+    Check(advanced && bright[center]-darkest>22 && lightest-darkest>15,
+          "animated world-space cloud shadows move on a lit surface independently of mesh shadow maps");
+
+    auto& camera=h.Scene.MainCamera;
+    camera.Position={0,-1.32f,6};
+    camera.Target={0,0,0};
+    auto metal=h.Scene.GetMaterial(receiver,0);
+    metal.Shading=lv::ShadingModel::Pbr;
+    metal.MetallicFactor=1;
+    metal.RoughnessFactor=.046f;
+    h.Scene.SetMaterial(receiver,0,metal);
+    h.Scene.SetAtmospherePreset(lv::AtmospherePreset::Night);
+    sky=*h.Scene.GetAtmosphereSky();
+    sky.Clouds.Coverage=0;
+    sky.MoonDirection={0,.22f,1};
+    sky.MoonAngularDiameterDegrees=4;
+    sky.MoonPhase=1;
+    h.Scene.SetAtmosphereSky(sky);
+    h.Render(false);
+    const auto full=h.Pixels();
+    h.Render();
+    const auto cached=h.Renderer.GetRenderDebugInfo().Value();
+    Check(std::ranges::any_of(cached.Passes,[](const auto& pass) {
+        return pass.Name=="Sky reflection" && pass.DrawCalls==0;
+    }),"a static sky probe reuses its rendered radiance");
+    sky.MoonPhase=0;
+    h.Scene.SetAtmosphereSky(sky);
+    Check(h.Render(false).SceneRendered && full[center+2]>h.Pixels()[center+2]+45,
+          "polished metal reflects the current celestial disc through the LDR probe on Low");
+    const auto telemetry=h.Renderer.GetTelemetry().Value();
+    const auto estimate=lv::EstimateQualityResources(h.Quality,telemetry.Quality.Capabilities,h.Scene,h.W,h.H).Value();
+    Check(estimate.SkyReflectionWidth==128 && estimate.Cost.RenderTargetBytes==telemetry.Resident.RenderTargetBytes &&
+          lv::EstimateQualityResources(h.Quality,telemetry.Quality.Capabilities,h.Scene,h.W,h.H,&estimate).Value().AdditionalBytes==0,
+          "reflection attachment residency and reuse match the quality estimate");
+}
+void WaterPixels() {
+    Host h(200,146);
+    h.Quality.Overrides.MsaaSamples=2;
+    h.Quality.AllowFallback=true;
+    h.Quality.Overrides.OnDemand=lv::OnDemandMode::On;
+    auto& camera=h.Scene.MainCamera;
+    camera.Position={0,1.42f,6};
+    camera.Target={0,.12f,0};
+    camera.Projection=lv::CameraProjection::Perspective;
+    lv::Transform transform;
+    transform.Position={0,1.05f,-2};
+    const auto wall=h.Scene.AddModel(Floor(.92f),transform);
+    auto red=h.Scene.GetMaterial(wall,0);
+    red.Unlit=true;
+    red.BaseColor={.95f,.04f,.024f,1};
+    h.Scene.SetMaterial(wall,0,red);
+    transform.Position={0,-.15f,0};
+    transform.Rotation={.70710678f,0,0,.70710678f};
+    const auto bed=h.Scene.AddModel(Floor(6),transform);
+    auto bottom=h.Scene.GetMaterial(bed,0);
+    bottom.Unlit=true;
+    bottom.BaseColor={.52f,.42f,.23f,1};
+    h.Scene.SetMaterial(bed,0,bottom);
+    lv::WaterSurface water;
+    water.HalfSizeMeters={4,4};
+    water.ClarityMeters=1.8f;
+    water.RippleStrength=.5f;
+    h.Scene.SetWaterSurface(water);
+    h.Renderer.SetQuality(h.Quality,h.Scene).Value();
+    h.Render(false);
+    const auto earlier=h.Pixels();
+    h.Scene.SetVisible(wall,false);
+    h.Render(false);
+    const auto shallow=h.Pixels();
+    h.Scene.SetWaterSurface(std::nullopt);
+    h.Render(false);
+    const auto withoutWall=h.Pixels();
+    h.Scene.SetVisible(wall,true);
+    h.Render(false);
+    const auto withoutWater=h.Pixels();
+    int reflected=0;
+    for (int y=64;y<144;++y) {
+        for (int x=48;x<152;++x) {
+            const auto i=4*(y*200+x);
+            reflected+=earlier[i]>shallow[i]+13 && std::abs(int(withoutWall[i])-int(withoutWater[i]))<=3;
+        }
+    }
+    Check(reflected>50,"a reflected object reaches water pixels below the visible geometry");
+    h.Scene.SetVisible(wall,false);
+    water.TimeSeconds=2;
+    h.Scene.SetWaterSurface(water);
+    Check(h.Render(false).SceneRendered,"water animation invalidates the cached frame");
+    transform.Position.Y=-3.2f;
+    h.Scene.SetTransform(bed,transform);
+    h.Render(false);
+    const auto deep=h.Pixels();
+    constexpr auto sample=4*(110*200+145);
+    Check(deep[sample]<shallow[sample]-20 && Changed(deep,shallow)>500,
+        "deeper water absorbs the underlying scene color");
+    const auto stats=h.Renderer.GetTelemetry().Value();
+    const auto estimate=lv::EstimateQualityResources(h.Quality,stats.Quality.Capabilities,h.Scene,h.W,h.H).Value();
+    Check(estimate.WaterRenderTargetBytes>0 && estimate.Cost.RenderTargetBytes==stats.Resident.RenderTargetBytes &&
+          lv::EstimateQualityResources(h.Quality,stats.Quality.Capabilities,h.Scene,h.W,h.H,&estimate).Value().AdditionalBytes==0,
+          "planar reflection, opaque copy and depth are included in residency and reuse");
+}
 void PanoramaAndTransparentMeshes() {
     Host h(96,64);
     constexpr auto center = 4 * (32 * 96 + 48);
@@ -274,6 +568,6 @@ int RunLightingPixels(int argc,char** argv){try{if(argc==2&&std::string_view(arg
     h.Scene.RectLights[0].Width=.2f;h.Render();Check(Energy(h.Pixels())<Energy(area),"rectangle dimensions affect integrated energy");h.Scene.RectLights[0]=rect;h.Quality.Overrides.Pbr=true;auto material=h.Scene.GetMaterial(floor,0);material.Shading=lv::ShadingModel::Pbr;material.MetallicFactor=.8f;material.RoughnessFactor=.15f;h.Scene.SetMaterial(floor,0,material);h.Renderer.SetQuality(h.Quality,h.Scene).Value();h.Render();const auto glossy=h.Pixels();Check(Energy(glossy)>100000,"LTC GGX specular and diffuse paths render in PBR");material.RoughnessFactor=.8f;h.Scene.SetMaterial(floor,0,material);h.Render();Check(Changed(glossy,h.Pixels())>100,"LTC GGX lookup responds to material roughness");Check(h.Resource("Rect LTC matrix").Bytes==64*64*8,"rectangle lookup textures use binary16 coefficients");
     h.Quality.Overrides.OnDemand=lv::OnDemandMode::On;h.Renderer.SetQuality(h.Quality,h.Scene).Value();h.Render(false);Check(!h.Render(false).SceneRendered,"unchanged lighting keeps the On-Demand image");h.Scene.Ambient.Intensity=.1f;Check(h.Render(false).SceneRendered,"ambient edits invalidate On-Demand");h.Scene.RectLights[0].Position.X+=.5f;Check(h.Render(false).SceneRendered,"rectangle edits invalidate On-Demand");h.Scene.PointLights={point};h.Render(false);h.Scene.PointLights[0].Shadow.Enabled=true;Check(h.Render(false).SceneRendered,"local shadow enable invalidates On-Demand");
     CasterVariants(h);}
-    PointFaceBoundaries();PcssAndHdr();PanoramaAndTransparentMeshes();EnvironmentLightingPixels();SectionAndIsolationPixels();
+    PointFaceBoundaries();PcssAndHdr();PanoramaAndTransparentMeshes();EnvironmentLightingPixels();AtmospherePixels();LiveSkyPixels();WaterPixels();SectionAndIsolationPixels();TerrainSplatPixels();
 }catch(const std::exception& e){Check(false,e.what());}return Finish();}
 int main(int argc,char** argv){return GraphicsScope([&]{return RunLightingPixels(argc,argv);});}

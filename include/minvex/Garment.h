@@ -7,9 +7,13 @@ namespace lv {
 
 enum class GarmentStyle {
     BaseballCap, WideLegJeans, Hoodie, Sneaker, PleatedSkirt, GymShorts,
-    FittedTee, CrewNeckTee, Handbag, HighHeel, Headphones, Eyeglasses, DressShirt, Custom
+    FittedTee, CrewNeckTee, Handbag, HighHeel, Headphones, Eyeglasses, DressShirt, Custom,
+    Dress, HoodedCloak
 };
 enum class GarmentRegion { UpperBody, LowerBody, Footwear, Head, Hand };
+// BodyHugging requires FollowBody and an upper or lower body garment.
+// It grades against the wearer's surface and limits fabric slack.
+enum class GarmentFabric { Standard, BodyHugging };
 
 struct GarmentFit {
     float Size = 0; // -1, 0, 1, 2, 3 are S, M, L, XL, XXL. Fractional values interpolate.
@@ -17,13 +21,18 @@ struct GarmentFit {
     float WidthPercent = 100, LengthPercent = 100; // Additional pattern dimensions, 75 to 135%.
     bool FollowBody = true; // Refit the pattern. False uses the reference dimensions and places it on the wearer.
     bool SimulateCloth = true; // Built-in fabric styles and compatible custom meshes.
+    // Enable the simulated cloth's skinned pose guide independently of pattern fitting.
+    // An unset value inherits FollowBody for compatibility with previous recipes.
+    std::optional<bool> FollowPose;
+    GarmentFabric Fabric = GarmentFabric::Standard;
     bool operator==(const GarmentFit&) const = default;
 };
 
 struct GarmentSpec {
     GarmentStyle Style = GarmentStyle::CrewNeckTee;
     GarmentFit Fit;
-    // Custom: one aligned static primitive in metres. A named style fits one static catalog mesh to that style.
+    // Custom: one aligned static primitive in metres. A named style fits a matching
+    // static mesh (+Y up, +Z forward) using the source shape and the selected pattern.
     ModelHandle Source;
     HumanPreset ReferenceBody = HumanPreset::Male;
     GarmentRegion Region = GarmentRegion::UpperBody;
@@ -89,14 +98,26 @@ struct GarmentData {
     float FittedShoeLengthMm = 0; // Exterior length, including body and material clearance.
     GarmentFitReport FitReport;
     std::shared_ptr<const GarmentSimulationMesh> SimulationMesh; // Optional proxy. Pins then index its vertices.
-    float HeelLiftMeters = 0; // Standing pose lift for authored heels.
+    float HeelLiftMeters = 0; // Standing lift above the reference pose.
+    struct HeelSupport {
+        float PitchRadians = 0;
+        Bounds Extents; // Level shoe relative to its ankle, in model axes.
+    };
+    std::array<HeelSupport,2> Heels{}; // Left, right. Derived from the fitted soles.
 };
 
 const char* GarmentName(GarmentStyle style);
 GarmentRegion GetGarmentRegion(GarmentStyle style);
 bool IsFabricGarment(GarmentStyle style);
-// Filename of the supplied static GLB for a named style. Empty for Custom.
+// Filename of the supplied static GLB. Empty for styles without a catalog asset.
 const char* GarmentSourceFilename(GarmentStyle style);
+struct GarmentCatalogEntry {
+    const char* Name;
+    const char* Filename;
+    GarmentStyle Style;
+};
+// Bundled source assets and their fitting patterns. The returned list has static lifetime.
+std::span<const GarmentCatalogEntry> GarmentCatalog() noexcept;
 // Locates the shipped catalog near the executable or current directory. Empty when unavailable.
 std::filesystem::path FindGarmentSourceDirectory(const std::filesystem::path& executable = {});
 

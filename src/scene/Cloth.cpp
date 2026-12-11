@@ -1,6 +1,8 @@
 #include <minvex/Scene.h>
 #include <minvex/Garment.h>
 
+#include "ClothContact.h"
+#include "ClothWork.h"
 #include "GarmentBodySurface.h"
 #include "GarmentLayerContact.h"
 #include "HandbagDynamics.h"
@@ -57,8 +59,14 @@ void AddGarmentCapsules(std::vector<ClothCapsule>& capsules, const GarmentData& 
     }
 }
 
+struct BodySupport {
+    Vector Point, Normal;
+    double Correction = 0;
+};
+
 struct Particle {
     Vector Rest, Position, Previous, Velocity, Force, ContactNormal, ContactVelocity;
+    std::optional<BodySupport> Support;
     double InverseMass = 0;
     double DrapeWeight = 1;
 };
@@ -151,6 +159,15 @@ void SolveBend(Bend& bend, std::vector<Particle>& particles, double alpha, BendA
     }
 }
 
+void CollideBoxes(Particle& particle, std::span<const Bounds> boxes, double thickness) {
+    for (const auto& box : boxes) {
+        if (auto normal = ProjectBox(particle.Position,box,thickness)) {
+            particle.ContactNormal = *normal;
+            particle.ContactVelocity = {};
+        }
+    }
+}
+
 void Collide(Particle& particle, const ClothEnvironment& environment, double thickness) {
     for (const auto& capsule : environment.Capsules) {
         const auto start = ToVector(capsule.Start);
@@ -173,6 +190,7 @@ void Collide(Particle& particle, const ClothEnvironment& environment, double thi
         particle.ContactNormal = normal;
         particle.ContactVelocity = {};
     }
+    CollideBoxes(particle,environment.Boxes,thickness);
     if (environment.GroundHeight && particle.Position.Y < *environment.GroundHeight+thickness) {
         particle.Position.Y = *environment.GroundHeight+thickness;
         particle.ContactNormal = {0,1,0};
@@ -201,8 +219,31 @@ const MeshData& ClothMesh(const ModelHandle& model) {
 
 namespace detail {
 
+Vec3 ProjectOutsideShoes(Vec3 point,float gap,std::span<const ShoeUpper> feet,const GarmentContactSurface* body) {
+    for (const auto& foot:feet) {
+        const auto next=foot.Project(point,gap);
+        if (next.X==point.X && next.Y==point.Y && next.Z==point.Z) { continue; }
+        // A boot can overlap the other leg's collision bounds during a stride.
+        // Never pull clear fabric into that leg when resolving the shoe.
+        if (body) {
+            const auto newHit=body->Penetration(next,.12f,.001f);
+            if (newHit) {
+                const auto oldHit=body->Penetration(point,.12f,.001f);
+                if (!oldHit || newHit->Depth>oldHit->Depth) { continue; }
+            }
+        }
+        point=next;
+    }
+    return point;
+}
+
 struct ClothInstance {
-    struct WornShoes { ModelHandle Model; std::vector<ShoeUpper> Feet; };
+    struct WornShoes {
+        ModelHandle Model;
+        std::vector<ShoeUpper> Feet;
+        Mat4 World{};
+        std::optional<GarmentContactSurface> Surface;
+    };
     std::map<ObjectId,WornShoes> Shoes;
     ClothMaterial Material;
     ClothEnvironment Environment;
@@ -210,6 +251,7 @@ struct ClothInstance {
     std::vector<std::uint32_t> ParticleVertices;
     std::vector<Vec3> PinOverrides;
     std::vector<Vector> PreviousPins;
+    std::vector<Vector> PreviousGuide;
     std::vector<Particle> Particles;
     std::vector<Edge> Edges;
     std::vector<std::pair<std::uint32_t,std::uint32_t>> Boundaries;
@@ -225,13 +267,26 @@ struct ClothInstance {
     std::vector<float> HemWeights;
     std::vector<std::uint32_t> DenseNormalGroups;
     std::vector<Triangle> DenseTriangles;
-    struct SkirtEdge { std::uint32_t A,B; Vec3 Rest; float MoveA; };
-    std::vector<SkirtEdge> SkirtEdges;
-    struct SleeveJoint { std::size_t Index; Vec3 Shoulder, Forearm; };
+    std::vector<std::vector<std::uint32_t>> DenseIncidentFaces;
+    struct RenderEdge { std::uint32_t A,B; Vec3 Rest; float MoveA; bool Sleeve; double Limit=0; };
+    std::vector<RenderEdge> RenderEdges;
+    std::vector<StrainEdge> StrainEdges;
+    struct CachedLayer { ModelHandle Model; std::optional<GarmentContactSurface> Surface; };
+    std::map<ObjectId,CachedLayer> DenseLayerCache;
+    CachedLayer BodyCache;
+    struct SleeveJoint { std::size_t Index,Elbow; Vec3 Shoulder, Forearm; };
     std::array<SleeveJoint,2> SleeveJoints{};
+    struct ArmholeGuide { Triangle Corners{}; std::array<float,3> Weights{}; float Influence=0, Clearance=0; };
+    std::vector<ArmholeGuide> Armholes,AbdomenGuides;
+    std::vector<Triangle> ShoulderFaces;
+    std::vector<std::array<std::uint32_t,2>> ArmholeEdges;
+    float SleeveSupport=0;
+    ModelHandle GuideBody;
     bool TailoredUpper = false;
+    bool GuidedSleeves = false;
+    bool LongGarment = false;
+    bool CloseFit = false;
     bool Jeans = false;
-    bool Shorts = false;
     ClothMotion Motion;
     double Remainder = 0;
     bool Mirrored = false;
@@ -313,8 +368,12 @@ struct ClothInstance {
 
     void AttachRenderMesh(const ModelAsset& model,const Mat4& world) {
         RenderProxy=model.Garment->SimulationMesh;
-        TailoredUpper=GetGarmentRegion(model.Garment->Spec.Style)==GarmentRegion::UpperBody;
-        Shorts=model.Garment->Spec.Style==GarmentStyle::GymShorts;
+        const auto style=model.Garment->Spec.Style;
+        LongGarment=style==GarmentStyle::Dress || style==GarmentStyle::HoodedCloak;
+        TailoredUpper=GetGarmentRegion(style)==GarmentRegion::UpperBody && style!=GarmentStyle::HoodedCloak;
+        const auto& fit=model.Garment->Spec.Fit;
+        CloseFit=fit.Fabric==GarmentFabric::BodyHugging;
+        GuidedSleeves=TailoredUpper && fit.FollowPose.value_or(fit.FollowBody);
         if (TailoredUpper) {
             const auto& body=*model.Garment->Body;
             const auto& skin=body.Skins.front();
@@ -325,26 +384,112 @@ struct ClothInstance {
             };
             for (std::size_t i=0;i<SleeveJoints.size();++i) {
                 const auto a=joint(shoulders[i]),b=joint(forearms[i]);
-                SleeveJoints[i]={static_cast<std::size_t>(a),skin.InverseBindMatrices[a].InverseAffine().TransformPoint({}),
+                SleeveJoints[i]={static_cast<std::size_t>(a),static_cast<std::size_t>(b),skin.InverseBindMatrices[a].InverseAffine().TransformPoint({}),
                                  skin.InverseBindMatrices[b].InverseAffine().TransformPoint({})};
             }
         }
         const auto& render=model.Meshes[model.Parts.front().MeshIndex].Primitives.front().Geometry;
         DenseTemplate=render.Vertices;
+        if (GuidedSleeves) {
+            const auto width=fit.WidthPercent*.01f*(1+.075f*fit.Size);
+            SleeveSupport=fit.FollowBody ? .62f*std::clamp((1.15f-width)/.15f,0.f,1.f) : 0.f;
+            // In a closed armpit, nearest points in the *posed* mesh can
+            // switch from the ribs to the opposite side of the arm. Retain
+            // the wearer's actual rest triangle across that transition.
+            GuideBody=model.Garment->Body;
+            const GarmentContactSurface skin(*GuideBody,{},Mat4::Identity());
+            const bool fitAbdomen=fit.FollowBody && (style==GarmentStyle::FittedTee ||
+                style==GarmentStyle::CrewNeckTee || style==GarmentStyle::DressShirt);
+            const auto bellyJoint=FindSkeletonJoint(GuideBody->Skeleton,"Belly");
+            const auto& bodySkin=GuideBody->Skins.front();
+            const auto bellyIndex=std::ranges::find(bodySkin.Joints,bellyJoint)-bodySkin.Joints.begin();
+            const auto belly=bodySkin.InverseBindMatrices[bellyIndex].InverseAffine().TransformPoint({});
+            const float stature=GuideBody->ModelBounds.Max.Y-GuideBody->ModelBounds.Min.Y;
+            if (fitAbdomen) { AbdomenGuides.resize(DenseTemplate.size()); }
+            Armholes.resize(DenseTemplate.size());
+            for (std::size_t i=0;i<DenseTemplate.size();++i) {
+                const auto p=ToPoint(DenseTemplate[i].Position);
+                const auto& joint=SleeveJoints[p.X<0];
+                if (fitAbdomen && p.Z>belly.Z && std::abs(p.Y-belly.Y)<.105f*stature &&
+                    std::abs(p.X-belly.X)<.87f*std::abs(joint.Shoulder.X)) {
+                    if (const auto patch=skin.NearestPatch(p,.10f*stature); patch && patch->Normal.Z>.45f) {
+                        const auto taper=[](float u){u=std::clamp(u,0.f,1.f);return u*u*(3-2*u);};
+                        const float vertical=taper((.105f-std::abs(p.Y-belly.Y)/stature)/.049f);
+                        const float front=taper((patch->Normal.Z-.45f)/.30f);
+                        const float strength=std::clamp((1.16f-width)/.16f,0.f,1.f);
+                        const float gap=(style==GarmentStyle::FittedTee ? .006f :
+                            style==GarmentStyle::CrewNeckTee ? .008f : .012f)*stature/1.7f;
+                        AbdomenGuides[i]={patch->Triangle,patch->Weights,.97f*vertical*front*strength,gap};
+                    }
+                }
+                const auto armLength=std::max(.01f,std::abs(joint.Forearm.X-joint.Shoulder.X));
+                const auto reach=(std::abs(p.X)-std::abs(joint.Shoulder.X))/armLength;
+                const auto drop=(joint.Shoulder.Y-p.Y)/armLength;
+                const auto weight=std::clamp((reach+.4f)/.20f,0.f,1.f)*std::clamp((1.5f-reach)/.4f,0.f,1.f)*
+                    std::clamp((drop+.40f)/.35f,0.f,1.f)*std::clamp((1.1f-drop)/.4f,0.f,1.f);
+                if (weight==0) { continue; }
+                if (const auto hit=skin.NearestPatch(p,.12f)) {
+                    const auto height=DotVector(SubtractVector(p,hit->Surface),hit->Normal);
+                    // Keep a little of the seam's original thickness without
+                    // copying the wide rest gap into a closing joint.
+                    Armholes[i]={hit->Triangle,hit->Weights,weight,std::clamp(height,.0038f,.0045f)};
+                }
+            }
+        }
         std::map<std::array<float,3>,std::uint32_t> seams;
         DenseNormalGroups.reserve(DenseTemplate.size());
         for (std::uint32_t i=0;i<DenseTemplate.size();++i) {
             DenseNormalGroups.push_back(seams.try_emplace(DenseTemplate[i].Position,i).first->second);
         }
         DenseTriangles.reserve(render.Indices.size()/3);
+        DenseIncidentFaces.resize(DenseTemplate.size());
         for (std::size_t i=0;i<render.Indices.size();i+=3) {
             DenseTriangles.push_back({render.Indices[i],render.Indices[i+1],render.Indices[i+2]});
+            if (SleeveSupport>0) {
+                const auto [a,b,c]=DenseTriangles.back();
+                const Triangle roots{DenseNormalGroups[a],DenseNormalGroups[b],DenseNormalGroups[c]};
+                if (std::ranges::any_of(roots,[&](auto index){return Armholes[index].Influence>0;})) {
+                    ShoulderFaces.push_back(roots);
+                }
+            }
+            for (const auto corner:DenseTriangles.back()) {
+                DenseIncidentFaces[DenseNormalGroups[corner]].push_back(static_cast<std::uint32_t>(i/3));
+            }
         }
         if (RenderProxy->Attachments.size()!=DenseTemplate.size() || std::ranges::any_of(RenderProxy->Attachments,
                 [&](const auto& attachment){return attachment.Triangle>=Triangles.size();})) {
             throw std::invalid_argument("Invalid garment render bindings.");
         }
-        if (model.Garment->Spec.Style==GarmentStyle::PleatedSkirt) {
+        {
+            // Fitted sleeves have much less slack than a loose body panel.
+            // Identify them from the skin, including cuffs and split UV seams.
+            std::vector<bool> sleeve(DenseTemplate.size());
+            if (TailoredUpper) {
+                const auto& body=*model.Garment->Body;
+                const auto& skin=body.Skins.front();
+                std::vector<bool> arm(skin.Joints.size());
+                for (std::size_t i=0;i<arm.size();++i) {
+                    for (auto j=skin.Joints[i];j!=NoJoint;j=body.Skeleton.Joints[j].Parent) {
+                        if (j==skin.Joints[SleeveJoints[0].Index] || j==skin.Joints[SleeveJoints[1].Index]) {
+                            arm[i]=true;
+                            break;
+                        }
+                    }
+                }
+                for (std::size_t i=0;i<DenseTemplate.size();++i) {
+                    const auto& vertex=DenseTemplate[i];
+                    float weight=0;
+                    for (std::size_t j=0;j<vertex.Weights.size();++j) {
+                        if (vertex.Weights[j]>0 && arm[vertex.Joints[j]]) { weight+=vertex.Weights[j]; }
+                    }
+                    // Torso-side armhole vertices can carry almost entirely chest
+                    // weights. Keep them in the same strain solve as the sleeve.
+                    const auto shoulder=SleeveJoints[vertex.Position[0]<0].Shoulder;
+                    const bool armhole=std::abs(vertex.Position[0])>.7f*std::abs(shoulder.X) &&
+                        vertex.Position[1]>shoulder.Y-.20f;
+                    if (weight>.5f || armhole) { sleeve[DenseNormalGroups[i]]=true; }
+                }
+            }
             std::set<std::pair<std::uint32_t,std::uint32_t>> edges;
             for (const auto& tri:DenseTriangles) {
                 for (unsigned j=0;j<3;++j) {
@@ -363,9 +508,24 @@ struct ClothInstance {
             };
             for (const auto& [a,b]:edges) {
                 const auto ma=mobility(a),mb=mobility(b);
-                if (ma+mb<1e-6f) { continue; }
-                const auto rest=SubtractVector(ToPoint(DenseTemplate[b].Position),ToPoint(DenseTemplate[a].Position));
-                SkirtEdges.push_back({a,b,rest,ma/(ma+mb)});
+                if (!TailoredUpper && ma+mb<1e-6f) { continue; }
+                auto rest=SubtractVector(ToPoint(DenseTemplate[b].Position),ToPoint(DenseTemplate[a].Position));
+                if (SleeveSupport>0 && (Armholes[a].Influence || Armholes[b].Influence)) {
+                    // During transfer an edge can land on two different
+                    // panels across the armpit. Do not treat the resulting
+                    // span as slack available for further extension.
+                    const auto& joint=SleeveJoints[DenseTemplate[a].Position[0]<0];
+                    const auto span=.16f*std::abs(joint.Forearm.X-joint.Shoulder.X);
+                    const auto length=std::sqrt(DotVector(rest,rest));
+                    if (span>0 && length>span) { rest=ScaleVector(rest,span/length); }
+                }
+                // Pins constrain the simulation mesh. On the render mesh even
+                // two pinned neighbours may separate during contact projection.
+                const auto fraction=ma+mb<1e-6f ? .5f : ma/(ma+mb);
+                RenderEdges.push_back({a,b,rest,TailoredUpper ? std::clamp(fraction,.2f,.8f) : fraction,sleeve[a] || sleeve[b]});
+                if (SleeveSupport>0 && Armholes[a].Influence>0 && Armholes[b].Influence>0) {
+                    ArmholeEdges.push_back({a,b});
+                }
             }
         }
         const auto& mesh=RenderProxy->Geometry;
@@ -386,7 +546,7 @@ struct ClothInstance {
         return revision.fetch_add(1,std::memory_order_relaxed)+1;
     }
 
-    void StartInPose(const MeshData& mesh,std::span<const Mat4> palette,const Mat4& world) {
+    void StartInPose(const MeshData& mesh,std::span<const Mat4> palette,const Mat4& world,const ModelAsset& wearer) {
         for (std::size_t i=0;i<Particles.size();++i) {
             auto& particle=Particles[i];
             const auto position=world.TransformPoint(GarmentSkinPoint(mesh.Vertices[ParticleVertices[i]],palette));
@@ -394,13 +554,61 @@ struct ClothInstance {
             particle.Position=particle.Previous=ToVector(position);
         }
         for (std::size_t i=0;i<Pins.size();++i) { PreviousPins[i]=Particles[Pins[i]].Position; }
-        Publish(mesh,palette,world);
+        GarmentContactSurface body(wearer,palette,world);
+        body.PrepareDenseContact();
+        Publish(mesh,palette,world,&body);
+    }
+
+    void ClearShoulders(std::span<Vertex> vertices,const GarmentContactSurface& body,float scale) const {
+        // A coarse triangle may cut a rounded shoulder even when
+        // its corners are outside. Keep one fabric thickness after
+        // strain relaxation, before testing edges and interiors.
+        const float gap=1.4f*Material.Thickness*scale;
+        for (std::size_t i=0;i<vertices.size();++i) {
+            if (DenseNormalGroups[i]!=i || !Armholes[i].Influence) { continue; }
+            auto& v=vertices[i];
+            const auto p=ToPoint(v.Position);
+            if (const auto hit=body.NearestPatch(p,gap)) {
+                const auto delta=SubtractVector(p,hit->Surface);
+                const auto length=std::sqrt(DotVector(delta,delta));
+                if (length>1e-6f && DotVector(delta,hit->Normal)>0) {
+                    v.Position=ToVector(AddVector(hit->Surface,ScaleVector(delta,gap/length))).Array();
+                }
+            }
+        }
+        // The seven point samples can miss a narrow ridge between
+        // two corners. Test the actual shoulder triangles, limiting
+        // each pass to a single thickness at each welded vertex.
+        std::vector<Vec3> shifts(vertices.size());
+        for (int pass=0;pass<2;++pass) {
+            bool crossing=false;
+            for (const auto& [a,b,c]:ShoulderFaces) {
+                const auto point=[&](auto i){return ToPoint(vertices[i].Position);};
+                auto shift=body.SeparateOuterFace({point(a),point(b),point(c)},gap*.4f);
+                const auto length=std::sqrt(DotVector(shift,shift));
+                if (length<1e-6f) { continue; }
+                crossing=true;
+                shift=ScaleVector(shift,std::min(1.f,.7f*gap/length));
+                for (const auto i:{a,b,c}) {
+                    if (DotVector(shifts[i],shifts[i])<DotVector(shift,shift)) { shifts[i]=shift; }
+                }
+            }
+            if (!crossing) { break; }
+            for (std::size_t i=0;i<shifts.size();++i) {
+                auto& p=vertices[i].Position;
+                p=ToVector(AddVector(ToPoint(p),shifts[i])).Array();
+                shifts[i]={};
+            }
+        }
     }
 
     void PublishRenderMesh(std::span<const Mat4> palette,const Mat4& world,std::uint64_t revision,
-                           const GarmentContactSurface* body=nullptr,const detail::SkirtEnvelope* skirt=nullptr,std::span<const WaistContact> waists={},double* layerTime=nullptr) {
+                           const GarmentContactSurface* body=nullptr,const detail::SkirtEnvelope* skirt=nullptr,
+                           std::span<const WaistContact> waists={},double* layerTime=nullptr,
+                           std::span<const GarmentContactSurface> denseLayers={},bool refine=true) {
         const auto worldOrigin=world.TransformPoint({});
         const auto worldNormal=world.NormalMatrix();
+        const auto worldScale=MaxScale(world);
         std::vector<Mat4> worldPalette,normals;
         worldPalette.reserve(palette.size());
         normals.reserve(palette.size());
@@ -413,16 +621,21 @@ struct ClothInstance {
         dense->Revision=revision;
         dense->Mirrored=Mirrored;
         float maxDisplacement=0;
-        std::vector<std::uint8_t> corrected(dense->Vertices.size());
-        std::vector<Vec3> contactDirections(TailoredUpper && body ? dense->Vertices.size() : 0);
+        std::array<float,2> guideInfluence{SleeveSupport,SleeveSupport};
+        std::vector<Vec3> posedSkin;
+        if (GuideBody && !worldPalette.empty()) {
+            const auto& vertices=GuideBody->Meshes.front().Primitives.front().Geometry.Vertices;
+            posedSkin.reserve(vertices.size());
+            for (const auto& vertex:vertices) { posedSkin.push_back(GarmentSkinPoint(vertex,worldPalette)); }
+        }
         const auto clear=[&](Vec3 point,Vec3 normal,const BodyContact& contact) {
             const auto offset=SubtractVector(contact.Surface,point);
-            const auto sameSide=TailoredUpper && DotVector(offset,normal)<.4f*contact.Depth ?
+            const auto sameSide=TailoredUpper && contact.Depth>.008f && DotVector(offset,normal)<.4f*contact.Depth ?
                 body->OutermostDistance(point,normal,.085f) : 0;
             return sameSide>0 ? AddVector(point,ScaleVector(normal,sameSide+.0045f)) :
                 AddVector(contact.Surface,ScaleVector(offset,.0045f/contact.Depth));
         };
-        for (std::size_t i=0;i<dense->Vertices.size();++i) {
+        const auto fitVertex=[&](std::size_t i) {
             const auto& binding=RenderProxy->Attachments[i];
             const auto& [a,b,c]=Triangles[binding.Triangle];
             auto& v=dense->Vertices[i];
@@ -450,13 +663,63 @@ struct ClothInstance {
                 }
             }
             auto p=AddVector(anchor,skinned);
-            const auto before=p;
+            if (GuidedSleeves && !worldPalette.empty()) {
+                // Linear skinning shortens the radius in a bent elbow.
+                // Interpolate the two rotations around the joint and restore
+                // the panel's radius before looking for a skin contact.
+                const auto& sleeve=SleeveJoints[v.Position[0]<0];
+                const auto arm=SubtractVector(sleeve.Forearm,sleeve.Shoulder);
+                const auto pos=ToPoint(v.Position);
+                const auto t=DotVector(SubtractVector(pos,sleeve.Shoulder),arm)/std::max(DotVector(arm,arm),1e-8f);
+                if (t>.45f && t<1.55f) {
+                    const auto& upper=worldPalette[sleeve.Index];
+                    const auto& lower=worldPalette[sleeve.Elbow];
+                    const auto elbow=upper.TransformPoint(sleeve.Forearm);
+                    const auto upperRay=SubtractVector(upper.TransformPoint(pos),elbow);
+                    const auto lowerRay=SubtractVector(lower.TransformPoint(pos),elbow);
+                    const float blend=std::clamp((t-.65f)/.7f,0.f,1.f);
+                    const auto ray=AddVector(ScaleVector(upperRay,1-blend),ScaleVector(lowerRay,blend));
+                    const auto size=std::sqrt(DotVector(ray,ray));
+                    if (size>1e-5f) {
+                        const auto radius=std::sqrt(std::lerp(DotVector(upperRay,upperRay),DotVector(lowerRay,lowerRay),blend));
+                        const auto guide=AddVector(elbow,ScaleVector(ray,radius/size));
+                        const auto amount=std::clamp((.55f-std::abs(t-1))/.25f,0.f,1.f);
+                        p=AddVector(p,ScaleVector(SubtractVector(guide,p),amount*.85f));
+                    }
+                }
+            }
             const auto length=std::sqrt(DotVector(normal,normal));
-            if (skirt && body) {
-                p=skirt->Project(p);
-            } else if (body) {
+            if (const auto pressure=guideInfluence[v.Position[0]<0]; pressure>0 && !posedSkin.empty() && Armholes[i].Influence>0) {
+                const auto& bind=Armholes[i];
+                const auto first=posedSkin[bind.Corners[0]],second=posedSkin[bind.Corners[1]],third=posedSkin[bind.Corners[2]];
+                const auto base=BlendPoint(first,second,third,bind.Weights);
+                const auto n=(ToVector(second)-ToVector(first)).Cross(ToVector(third)-ToVector(first));
+                const auto size=n.Length();
+                if (size>1e-9f) {
+                    const double gap=(Mirrored ? -1.0 : 1.0)*bind.Clearance*worldScale;
+                    const auto guide=AddVector(base,ToPoint((n*(gap/size)).Array()));
+                    p=AddVector(p,ScaleVector(SubtractVector(guide,p),pressure*bind.Influence*.94f));
+                }
+            }
+            if (!AbdomenGuides.empty() && !posedSkin.empty() && AbdomenGuides[i].Influence>0) {
+                const auto& bind=AbdomenGuides[i];
+                const auto [first,second,third]=bind.Corners;
+                const auto base=BlendPoint(posedSkin[first],posedSkin[second],posedSkin[third],bind.Weights);
+                const auto edge=ToVector(posedSkin[second])-ToVector(posedSkin[first]);
+                auto outward=edge.Cross(ToVector(posedSkin[third])-ToVector(posedSkin[first]));
+                const auto area=outward.Length();
+                if (area>1e-9) {
+                    outward=outward*((Mirrored ? -1.0 : 1.0)/area);
+                    const auto excess=(ToVector(p)-ToVector(base)).Dot(outward)-bind.Clearance*worldScale;
+                    if (excess>0) {
+                        p=ToPoint((ToVector(p)-outward*(std::min(excess,.070*worldScale)*bind.Influence)).Array());
+                    }
+                }
+            }
+            if (skirt && body) { p=skirt->Project(p); }
+            if (const auto contact=body && (!skirt || LongGarment) ? body->Penetration(p,.16f,.00025f) : std::nullopt) {
                 auto outward=length>1e-10f ? ScaleVector(normal,1/length) : Vec3{};
-                if (!contactDirections.empty() && !worldPalette.empty()) {
+                if (TailoredUpper && !worldPalette.empty()) {
                     const auto rest=ToPoint(DenseTemplate[i].Position);
                     const auto& sleeve=SleeveJoints[rest.X<0];
                     const auto arm=SubtractVector(sleeve.Forearm,sleeve.Shoulder);
@@ -473,100 +736,141 @@ struct ClothInstance {
                         const auto radius=std::sqrt(DotVector(ray,ray));
                         if (radius>.011f) { outward=ScaleVector(ray,1/radius); }
                     }
-                    contactDirections[i]=outward;
                 }
-                if (const auto contact=body->Penetration(p,.16f,.00025f)) {
-                    p=clear(p,outward,*contact);
-                }
-            }
-            for (const auto& [id,shoes]:Shoes) {
-                for (const auto& foot:shoes.Feet) { p=foot.Project(p,.006f); }
+                p=clear(p,outward,*contact);
             }
             v.Position={p.X,p.Y,p.Z};
             if (length>1e-10f) { v.Normal={normal.X/length,normal.Y/length,normal.Z/length}; }
-            const auto delta=SubtractVector(p,before);
-            corrected[DenseNormalGroups[i]]|=DotVector(delta,delta)>.000002f;
-        }
-        if (body && (skirt || TailoredUpper || Shorts)) {
-            // Cloth can straddle a shoulder or knee with all three corners clear.
-            // Share the face contact across the connected render vertices instead
-            // of letting the face fold into a spike between separately moved corners.
-            for (int pass=0;pass<2;++pass) {
-                std::vector<Vec3> moves(dense->Vertices.size());
-                std::vector<unsigned> counts(dense->Vertices.size());
-                for (const auto& [a,b,c]:DenseTriangles) {
-                    const auto ga=DenseNormalGroups[a],gb=DenseNormalGroups[b],gc=DenseNormalGroups[c];
-                    const auto& va=dense->Vertices[a];
-                    const auto& vb=dense->Vertices[b];
-                    const auto& vc=dense->Vertices[c];
-                    const auto pa=ToPoint(va.Position),pb=ToPoint(vb.Position),pc=ToPoint(vc.Position);
-                    if (!corrected[ga] && !corrected[gb] && !corrected[gc]) {
-                        const auto longEdge=[&](auto i,auto j,Vec3 from,Vec3 to) {
-                            const auto edge=SubtractVector(from,to);
-                            const auto rest=SubtractVector(ToPoint(DenseTemplate[i].Position),ToPoint(DenseTemplate[j].Position));
-                            // Seated thighs can cross a broad panel even without stretching it.
-                            const auto threshold=Shorts ? .0004f : std::max(.0004f,4*DotVector(rest,rest));
-                            return DotVector(edge,edge)>=threshold;
-                        };
-                        if (!longEdge(a,b,pa,pb) && !longEdge(b,c,pb,pc) && !longEdge(c,a,pc,pa)) { continue; }
+        };
+        const auto solve=[&] {
+            constexpr std::size_t blockSize=512;
+            RunJobs((dense->Vertices.size()+blockSize-1)/blockSize,[&](std::size_t batch) {
+                const auto end=std::min(dense->Vertices.size(),(batch+1)*blockSize);
+                for (auto i=batch*blockSize;i<end;++i) { fitVertex(i); }
+            });
+            StrainEdges.clear();
+            if (skirt || (refine && body)) {
+                // Adjacent details can bind to different proxy panels and project
+                // onto opposite sides of a limb. Spread excessive strain over the
+                // welded edges before the final body and layer contact tests.
+                const double scale=worldScale;
+                // Projecting a skirt around both knees can move a neighbour back
+                // across a corrected edge. Continue while severe strain remains.
+                const int passes=skirt || TailoredUpper ? 8 : 4;
+                for (int pass=0;pass<passes;++pass) {
+                    bool changed=false;
+                    bool severe=false;
+                    for (auto& [a,b,rest,moveA,sleeve,limit]:RenderEdges) {
+                        const auto edge=ToVector(ToPoint(dense->Vertices[b].Position))-ToVector(ToPoint(dense->Vertices[a].Position));
+                        if (!pass) {
+                            const auto length=TransformNormal(world,ToVector(rest).Array()).Length();
+                            limit=skirt ? 1.28*length : sleeve ? 1.3*length+.002*scale : 2*length+.015*scale;
+                            if (TailoredUpper || (skirt && CloseFit)) { StrainEdges.push_back({a,b,moveA,1.45*length+.003*scale}); }
+                        }
+                        const auto squared=edge.Dot(edge);
+                        if (squared<=limit*limit || squared<1e-14) { continue; }
+                        severe|=squared>2.25*limit*limit;
+                        const auto correction=ToPoint((edge*(1-limit/std::sqrt(squared))).Array());
+                        const auto pa=AddVector(ToPoint(dense->Vertices[a].Position),ScaleVector(correction,moveA));
+                        const auto pb=SubtractVector(ToPoint(dense->Vertices[b].Position),ScaleVector(correction,1-moveA));
+                        dense->Vertices[a].Position=ToVector(skirt ? skirt->Project(pa) : pa).Array();
+                        dense->Vertices[b].Position=ToVector(skirt ? skirt->Project(pb) : pb).Array();
+                        changed=true;
                     }
-                    Vec3 worst;
-                    const auto n=contactDirections.empty() ? Vec3{} :
-                        AddVector(contactDirections[a],AddVector(contactDirections[b],contactDirections[c]));
-                    const auto dir=ScaleVector(n,1/std::sqrt(std::max(1e-8f,DotVector(n,n))));
-                    for (const auto point:{ScaleVector(AddVector(pa,AddVector(pb,pc)),1.f/3),
-                                          ScaleVector(AddVector(pa,pb),.5f),ScaleVector(AddVector(pb,pc),.5f),
-                                          ScaleVector(AddVector(pc,pa),.5f)}) {
-                        const auto contact=body->Penetration(point,.12f,.001f);
-                        if (!contact) { continue; }
-                        const auto target=skirt ? skirt->Project(point) : clear(point,dir,*contact);
-                        const auto offset=SubtractVector(target,point);
-                        if (DotVector(offset,offset)>DotVector(worst,worst)) { worst=offset; }
+                    if (!changed || (pass>=3 && !severe)) { break; }
+                }
+                if (!ArmholeEdges.empty() && !posedSkin.empty()) {
+                    // Smooth displacement over connected seam edges. Skin
+                    // contact below can still separate the two sides of a fold.
+                    std::vector<Vec3> correction(dense->Vertices.size());
+                    std::vector<unsigned> neighbours(dense->Vertices.size());
+                    const auto point=[&](auto i){return ToPoint(dense->Vertices[i].Position);};
+                    const auto anchor=[&](auto i) {
+                        const auto& bind=Armholes[i];
+                        const auto& [a,b,c]=bind.Corners;
+                        return BlendPoint(posedSkin[a],posedSkin[b],posedSkin[c],bind.Weights);
+                    };
+                    for (const auto& [a,b]:ArmholeEdges) {
+                        if (Armholes[a].Corners!=Armholes[b].Corners) { continue; }
+                        const auto change=SubtractVector(SubtractVector(point(a),anchor(a)),SubtractVector(point(b),anchor(b)));
+                        correction[a]=SubtractVector(correction[a],change);
+                        correction[b]=AddVector(correction[b],change);
+                        ++neighbours[a];
+                        ++neighbours[b];
                     }
-                    if (DotVector(worst,worst)==0) { continue; }
-                    for (const auto group:{ga,gb,gc}) {
-                        moves[group]=AddVector(moves[group],worst);
-                        ++counts[group];
+                    for (std::size_t i=0;i<neighbours.size();++i) {
+                        if (!neighbours[i]) { continue; }
+                        const auto delta=ScaleVector(correction[i],SleeveSupport*Armholes[i].Influence*.55f/neighbours[i]);
+                        const auto length=std::sqrt(DotVector(delta,delta));
+                        const auto move=ScaleVector(delta,std::min(1.f,.0015f*worldScale/std::max(1e-8f,length)));
+                        dense->Vertices[i].Position=ToVector(AddVector(point(i),move)).Array();
                     }
+                }
+                if (!ShoulderFaces.empty() && body && refine) {
+                    ClearShoulders(dense->Vertices,*body,static_cast<float>(scale));
                 }
                 for (std::size_t i=0;i<dense->Vertices.size();++i) {
-                    const auto group=DenseNormalGroups[i];
-                    if (counts[group]==0) { continue; }
-                    auto& v=dense->Vertices[i];
-                    const auto p=AddVector(ToPoint(v.Position),ScaleVector(moves[group],.85f/counts[group]));
-                    v.Position={p.X,p.Y,p.Z};
-                    corrected[group]=1;
+                    dense->Vertices[i].Position=dense->Vertices[DenseNormalGroups[i]].Position;
                 }
             }
-        }
-        if (skirt) {
-            // A detailed pleat can cross two coarse panel triangles. Distribute
-            // excess extension over its sewn edges after contact with the lap.
-            for (int pass=0;pass<4;++pass) {
-                for (const auto& [a,b,rest,moveA]:SkirtEdges) {
-                    const auto edge=ToVector(ToPoint(dense->Vertices[b].Position))-ToVector(ToPoint(dense->Vertices[a].Position));
-                    const auto limit=1.28*TransformNormal(world,ToVector(rest).Array()).Length();
-                    const auto squared=edge.Dot(edge);
-                    if (squared<=limit*limit || squared<1e-14) { continue; }
-                    const auto correction=ToPoint((edge*(1-limit/std::sqrt(squared))).Array());
-                    const auto pa=AddVector(ToPoint(dense->Vertices[a].Position),ScaleVector(correction,moveA));
-                    const auto pb=SubtractVector(ToPoint(dense->Vertices[b].Position),ScaleVector(correction,1-moveA));
-                    dense->Vertices[a].Position=ToVector(skirt->Project(pa)).Array();
-                    dense->Vertices[b].Position=ToVector(skirt->Project(pb)).Array();
+            for (const auto& waist:waists) {
+                const ContactTimer measure(layerTime);
+                RunJobs((dense->Vertices.size()+blockSize-1)/blockSize,[&](std::size_t batch) {
+                    const auto end=std::min(dense->Vertices.size(),(batch+1)*blockSize);
+                    for (auto i=batch*blockSize;i<end;++i) {
+                        auto& v=dense->Vertices[i];
+                        const auto hem=HemWeights.empty() ? 0 : HemWeights[i];
+                        const auto p=ToPoint(v.Position);
+                        const auto guide=hem>0 && waist.Settling() ? GarmentSkinPoint(DenseTemplate[i],worldPalette) : p;
+                        v.Position=ToVector(waist.Project(p,hem,guide)).Array();
+                    }
+                });
+            }
+            for (const auto& [id,shoes]:Shoes) {
+                for (auto& vertex:dense->Vertices) {
+                    const auto p=ProjectOutsideShoes(ToPoint(vertex.Position),.006f,shoes.Feet,body);
+                    vertex.Position={p.X,p.Y,p.Z};
                 }
             }
-            for (std::size_t i=0;i<dense->Vertices.size();++i) {
-                dense->Vertices[i].Position=dense->Vertices[DenseNormalGroups[i]].Position;
+            // Check the published geometry after every fitting guide has run.
+            const auto* renderBody=refine ? body : nullptr;
+            if (renderBody || !denseLayers.empty() || !Environment.Boxes.empty()) {
+                std::span<const Vertex> previous;
+                if (DenseSurface) { previous = DenseSurface->Vertices; }
+                ResolveClothMeshContacts(dense->Vertices,previous,DenseTriangles,DenseNormalGroups,
+                                         DenseIncidentFaces,Environment.Boxes,Material.Thickness,renderBody,denseLayers,
+                                         StrainEdges,waists,Shoes.size());
             }
-        }
-        for (const auto& waist:waists) {
-            const ContactTimer measure(layerTime);
-            for (std::size_t i=0;i<dense->Vertices.size();++i) {
-                auto& v=dense->Vertices[i];
-                const auto hem=HemWeights.empty() ? 0 : HemWeights[i];
-                const auto p=ToPoint(v.Position);
-                const auto guide=hem>0 && waist.Settling() ? GarmentSkinPoint(DenseTemplate[i],worldPalette) : p;
-                v.Position=ToVector(waist.Project(p,hem,guide)).Array();
+        };
+        solve();
+        if (GuideBody && !palette.empty() && body && refine) {
+            // A sleeve trapped between two skin surfaces may have several
+            // valid projections. Only retry a severely stretched armhole,
+            // keeping the least distorted contact-corrected result.
+            const auto excess=[&] {
+                std::array<double,2> peak{};
+                for (const auto& [a,b,moveA,limit]:StrainEdges) {
+                    if (!Armholes[a].Influence && !Armholes[b].Influence) { continue; }
+                    const auto delta=ToVector(ToPoint(dense->Vertices[a].Position))-ToVector(ToPoint(dense->Vertices[b].Position));
+                    auto& worst=peak[DenseTemplate[a].Position[0]<0];
+                    if (delta.Dot(delta)>(limit+worst)*(limit+worst)) { worst=delta.Length()-limit; }
+                }
+                return peak;
+            };
+            auto best=excess();
+            const auto& bounds=GuideBody->ModelBounds;
+            const auto threshold=.014*(bounds.Max.Y-bounds.Min.Y)*worldScale;
+            for (const float pressure:{1.f,.5f,.75f,0.f}) {
+                if (std::max(best[0],best[1])<=threshold) { break; }
+                auto saved=std::move(dense->Vertices);
+                dense->Vertices=DenseTemplate;
+                for (unsigned side=0;side<2;++side) {
+                    guideInfluence[side]=best[side]>threshold ? pressure : SleeveSupport;
+                }
+                solve();
+                const auto candidate=excess();
+                if (std::max(candidate[0],candidate[1])<std::max(best[0],best[1])) { best=candidate; }
+                else { dense->Vertices=std::move(saved); }
             }
         }
         for (std::size_t i=0;i<dense->Vertices.size();++i) {
@@ -602,7 +906,9 @@ struct ClothInstance {
     }
 
     void Publish(const MeshData& mesh,std::span<const Mat4> palette={},const Mat4& world=Mat4::Identity(),
-                 const GarmentContactSurface* body=nullptr,const detail::SkirtEnvelope* skirt=nullptr,std::span<const WaistContact> waists={},double* layerTime=nullptr) {
+                 const GarmentContactSurface* body=nullptr,const detail::SkirtEnvelope* skirt=nullptr,
+                 std::span<const WaistContact> waists={},double* layerTime=nullptr,
+                 std::span<const GarmentContactSurface> denseLayers={},bool refine=true) {
         Motion.PeakPublishedDisplacement = 0;
         if (!RenderProxy) {
             for (const auto& waist:waists) {
@@ -614,12 +920,13 @@ struct ClothInstance {
                     const auto point=ToPoint(p.Position.Array());
                     const auto guide=hem>0 && waist.Settling() ? world.TransformPoint(GarmentSkinPoint(mesh.Vertices[ParticleVertices[i]],palette)) : point;
                     p.Position=ToVector(waist.Project(point,hem,guide));
+                    CollideBoxes(p,Environment.Boxes,Material.Thickness);
                 }
             }
         }
         if ((RenderProxy || waists.empty()) && Surface && std::equal(VertexParticles.begin(), VertexParticles.end(), Surface->Vertices.begin(),
                 [&](std::uint32_t index, const Vertex& vertex) { return Particles[index].Position.Array() == vertex.Position; })) {
-            if (RenderProxy) { PublishRenderMesh(palette,world,NextRevision(),body,skirt,waists,layerTime); }
+            if (RenderProxy) { PublishRenderMesh(palette,world,NextRevision(),body,skirt,waists,layerTime,denseLayers,refine); }
             return;
         }
         auto next = std::make_shared<ClothSurface>();
@@ -650,12 +957,12 @@ struct ClothInstance {
         next->Mirrored = Mirrored;
         Motion.PeakPublishedDisplacement = static_cast<float>(std::sqrt(maximum));
         Surface = std::move(next);
-        if (RenderProxy) { PublishRenderMesh(palette,world,Surface->Revision,body,skirt,waists,layerTime); }
+        if (RenderProxy) { PublishRenderMesh(palette,world,Surface->Revision,body,skirt,waists,layerTime,denseLayers,refine); }
     }
 
     void Step(std::span<const Vector> targets, std::span<const Vector> guide,std::span<const Vector> guideNormals,
               std::span<const double> stretchTargets, std::span<const BendAngle> bendTargets, const ClothEnvironment& environment,
-              double tether, double progress) {
+              double tether, double progress,const GarmentContactSurface* fixedBody) {
         const auto wind = ToVector(Environment.WindVelocity);
         const auto gravity = ToVector(Environment.Gravity);
         const double attenuation = std::exp(-Material.Damping*StepSeconds);
@@ -664,6 +971,15 @@ struct ClothInstance {
             particle.Previous = particle.Position;
             particle.ContactNormal = {};
             particle.ContactVelocity = {};
+            particle.Support.reset();
+            if (fixedBody && particle.InverseMass!=0) {
+                constexpr float band=.025f;
+                if (const auto contact=fixedBody->ContactWithOuterLayer(ToPoint(particle.Position.Array()),band)) {
+                    const auto normal=ToVector(contact->Normal);
+                    const auto support=ToVector(contact->Surface)-normal*(band-Material.Thickness);
+                    particle.Support.emplace(support,normal);
+                }
+            }
         }
         for (std::size_t i = 0; i < Pins.size(); ++i) {
             auto& p = Particles[Pins[i]];
@@ -700,7 +1016,7 @@ struct ClothInstance {
         const double bend = Material.BendCompliance/(StepSeconds*StepSeconds);
         for (auto& edge : Edges) { edge.Lambda = 0; }
         for (auto& hinge : Bends) { hinge.Lambda = 0; }
-        const bool hasColliders = environment.GroundHeight || !environment.Capsules.empty();
+        const bool hasColliders = environment.GroundHeight || !environment.Capsules.empty() || !environment.Boxes.empty();
         for (unsigned i = 0; i < Material.SolverIterations; ++i) {
             for (std::size_t j = 0; j < Edges.size(); ++j) {
                 SolveStretch(Edges[j],Particles,stretch,stretchTargets.empty() ? Edges[j].RestLength : stretchTargets[j]);
@@ -724,6 +1040,19 @@ struct ClothInstance {
                     }
                 }
                 if (hasColliders) { Collide(particle,environment,Material.Thickness); }
+                if (particle.Support) {
+                    auto& support=*particle.Support;
+                    const auto& normal=support.Normal;
+                    const auto offset=particle.Position-support.Point;
+                    const auto height=offset.Dot(normal);
+                    const auto tangent=offset-normal*height;
+                    if (height<0 && tangent.Dot(tangent)<.0016) {
+                        particle.Position=particle.Position-normal*height;
+                        support.Correction-=height;
+                        particle.ContactNormal=normal;
+                        particle.ContactVelocity={};
+                    }
+                }
             }
         }
     }
@@ -770,23 +1099,21 @@ struct ClothInstance {
         }
     }
 
-    void SolveShoes() {
+    void SolveShoes(const GarmentContactSurface* body) {
         for (const auto& [id,shoes]:Shoes) {
-            for (const auto& foot:shoes.Feet) {
-                for (auto& p:Particles) {
-                    if (p.InverseMass==0) { continue; }
-                    const auto point=ToPoint(p.Position.Array());
-                    const auto next=foot.Project(point,Material.Thickness+.003f);
-                    if (next.X==point.X && next.Y==point.Y && next.Z==point.Z) { continue; }
-                    const auto delta=ToVector(next)-ToVector(point);
-                    p.Position+=delta;
-                    p.ContactNormal=delta*(1/std::max(delta.Length(),MinLength));
-                }
+            for (auto& p:Particles) {
+                if (p.InverseMass==0) { continue; }
+                const auto point=ToPoint(p.Position.Array());
+                const auto next=ProjectOutsideShoes(point,Material.Thickness+.003f,shoes.Feet,body);
+                if (next.X==point.X && next.Y==point.Y && next.Z==point.Z) { continue; }
+                const auto delta=ToVector(next)-ToVector(point);
+                p.Position+=delta;
+                p.ContactNormal=delta*(1/std::max(delta.Length(),MinLength));
             }
         }
     }
 
-    void SolveBody(const GarmentContactSurface& body,const detail::SkirtEnvelope* skirt) {
+    void SolveBody(const GarmentContactSurface& body,const detail::SkirtEnvelope* skirt,bool nearSupport) {
         CorrectedBodyEdges.reset();
         if (skirt) {
             // A skirt encloses both legs. Keep each panel outside the whole wearer
@@ -801,9 +1128,24 @@ struct ClothInstance {
                 particle.ContactNormal=offset*(1/length);
                 particle.ContactVelocity={};
             }
-            return;
+            if (!LongGarment) { return; }
         }
-        for (auto& particle : Particles) { ProjectBodyVertex(particle,body); }
+        for (auto& particle : Particles) {
+            if (RenderProxy && nearSupport && particle.InverseMass!=0) {
+                if (const auto entry=body.FirstEntry(ToPoint(particle.Previous.Array()),ToPoint(particle.Position.Array()))) {
+                    const auto normal=ToVector(entry->Normal);
+                    const auto offset=particle.Position-ToVector(entry->Position);
+                    const auto depth=Material.Thickness-offset.Dot(normal);
+                    particle.Position+=normal*depth;
+                    particle.ContactNormal=normal;
+                    particle.ContactVelocity={};
+                }
+            }
+            ProjectBodyVertex(particle,body);
+        }
+        // Swept contacts keep the proxy on the body's side of a nearby rigid support.
+        // Applying a second proxy edge correction can drive a supported fold into it.
+        if (RenderProxy && nearSupport) { return; }
         for (const auto& [i,j] : BodyContactEdges) {
             auto& a = Particles[i];
             auto& b = Particles[j];
@@ -831,7 +1173,100 @@ struct ClothInstance {
         }
     }
 
-    void FinishStep() {
+    void RelaxFixedContact(const GarmentContactSurface& body,std::span<const double> stretchTargets) {
+        const auto energy=[&](double fraction) {
+            const auto at=[&](const Particle& p) { return p.Previous+(p.Position-p.Previous)*fraction; };
+            double result=0;
+            const auto gravity=ToVector(Environment.Gravity);
+            constexpr double contactStiffness=100000.;
+            for (const auto& p:Particles) {
+                if (p.InverseMass==0) { continue; }
+                auto point=at(p);
+                result-=gravity.Dot(point)/p.InverseMass;
+                if (const auto contact=body.Penetration(ToPoint(point.Array()),.15f,.0005f)) {
+                    result+=contactStiffness*contact->Depth*contact->Depth;
+                }
+                for (const auto& box:Environment.Boxes) {
+                    auto projected=point;
+                    if (ProjectBox(projected,box,0)) {
+                        const auto offset=projected-point;
+                        result+=contactStiffness*offset.Dot(offset);
+                    }
+                }
+            }
+            const double stiffness=.5/std::max<double>(Material.StretchCompliance,1e-7);
+            for (std::size_t i=0;i<Edges.size();++i) {
+                const auto& edge=Edges[i];
+                const auto length=(at(Particles[edge.A])-at(Particles[edge.B])).Length();
+                const auto extension=length-stretchTargets[i];
+                result+=stiffness*extension*extension;
+            }
+            return result;
+        };
+        // The stationary contact solve dissipates energy. Backtrack when a
+        // competing projection would make the fabric stretch or penetrate more.
+        const auto start=energy(0);
+        double fraction=1;
+        for (;fraction>.0625;fraction*=.5) {
+            if (energy(fraction)<start) { break; }
+        }
+        if (fraction==1) { return; }
+        if (fraction<=.0625) { fraction=0; }
+        for (auto& p:Particles) {
+            if (p.InverseMass!=0) { p.Position=p.Previous+(p.Position-p.Previous)*fraction; }
+        }
+    }
+
+    void ApplyFixedSupport(Particle& particle, const GarmentContactSurface& body) const {
+        // Relax competing constraints before measuring the substep displacement.
+        particle.Position=particle.Previous+(particle.Position-particle.Previous)*.35;
+        if (particle.Support && particle.Support->Correction>0) {
+            const auto& support=*particle.Support;
+            const auto displacement=particle.Position-particle.Previous;
+            const auto tangent=displacement-support.Normal*displacement.Dot(support.Normal);
+            const auto distance=tangent.Length();
+            if (distance>MinLength) {
+                const auto friction=std::min(distance,Material.Friction*support.Correction);
+                particle.Position=particle.Position-tangent*(friction/distance);
+            }
+        }
+
+        CollideBoxes(particle,Environment.Boxes,Material.Thickness);
+        const auto penetrates=[&](Vector position) {
+            return body.Penetration(ToPoint(position.Array()),.16f,.0005f).has_value();
+        };
+        if (!penetrates(particle.Position)) { return; }
+        if (penetrates(particle.Previous)) {
+            ProjectBodyVertex(particle,body);
+            CollideBoxes(particle,Environment.Boxes,Material.Thickness);
+            return;
+        }
+
+        // Stay on the starting side if relaxation cuts across a curved surface.
+        const auto move=particle.Position-particle.Previous;
+        double low=0,high=1;
+        for (int cut=0;cut<6;++cut) {
+            const auto fraction=(low+high)*.5;
+            if (penetrates(particle.Previous+move*fraction)) { high=fraction; }
+            else { low=fraction; }
+        }
+        particle.Position=particle.Previous+move*low;
+    }
+
+    void FinishStep(std::span<const Bounds> boxes, const GarmentContactSurface* fixedBody,
+                    std::span<const double> stretchTargets) {
+        if (!boxes.empty()) {
+            for (auto& particle : Particles) {
+                if (particle.InverseMass!=0) { CollideBoxes(particle,boxes,Material.Thickness); }
+            }
+        }
+        if (fixedBody) {
+            for (auto& particle : Particles) {
+                if (particle.InverseMass!=0) { ApplyFixedSupport(particle,*fixedBody); }
+            }
+            RelaxFixedContact(*fixedBody,stretchTargets);
+        }
+
         double peakDisplacementSquared = 0;
         for (auto& particle : Particles) {
             const auto displacement = particle.Position-particle.Previous;
@@ -846,7 +1281,7 @@ struct ClothInstance {
                 // Apply contact friction once per substep and suppress projection-induced bounce.
                 velocity = (relative-normal*normalSpeed)*(1-Material.Friction)+normal*outward+particle.ContactVelocity;
             }
-            particle.Velocity = LimitSpeed(velocity);
+            particle.Velocity = LimitSpeed(fixedBody ? velocity*.65 : velocity);
         }
         const auto peakSpeed = static_cast<float>(std::sqrt(peakDisplacementSquared)/StepSeconds);
         Motion.PeakSpeed = std::max(Motion.PeakSpeed,peakSpeed);
@@ -855,6 +1290,20 @@ struct ClothInstance {
 
     unsigned DueSteps(double seconds) const {
         return static_cast<unsigned>((Remainder+seconds+1e-12)/StepSeconds);
+    }
+
+    const GarmentContactSurface* PrepareFixedSupport(const GarmentContactSurface* body, ClothEnvironment& environment,
+                                                   std::span<const Vector> guide, std::span<const Vector> targets) {
+        if (!body || environment.Boxes.empty() || guide.empty()) { return nullptr; }
+        const auto same=[](Vector a,Vector b) { return a.X==b.X && a.Y==b.Y && a.Z==b.Z; };
+        const bool fixed=std::ranges::equal(PreviousGuide,guide,same) &&
+            std::ranges::equal(PreviousPins,targets,same) && ToVector(environment.WindVelocity).Length()<1e-6;
+        PreviousGuide.assign(guide.begin(),guide.end());
+        if (!fixed) { return nullptr; }
+
+        // A fixed body uses its surface as support. Keep any explicit capsule colliders.
+        environment.Capsules.resize(Environment.Capsules.size());
+        return body;
     }
 
     void PrepareAdvance(std::span<const Vector> guide,unsigned steps,double seconds,
@@ -948,13 +1397,17 @@ void ShareLayerContacts(ClothInstance& moving, ClothInstance& target, bool outsi
         const auto& [i,j,k] = contact->Triangle;
         const std::array<Particle*,5> particles{&a,&b,&target.Particles[i],&target.Particles[j],&target.Particles[k]};
         const std::array<double,5> weights{1-fraction,fraction,-contact->Weights[0],-contact->Weights[1],-contact->Weights[2]};
-        double distance = 0, inverseMass = 0;
+        double distance = 0, inverseMass = 0, maxResponse = 0;
         for (std::size_t n = 0; n < particles.size(); ++n) {
             distance += particles[n]->Position.Dot(normal)*weights[n];
             inverseMass += particles[n]->InverseMass*weights[n]*weights[n];
+            maxResponse=std::max(maxResponse,particles[n]->InverseMass*std::abs(weights[n]));
         }
         if (distance >= gap || inverseMass == 0) { return; }
-        const auto correction = std::min(gap-distance,.012)/inverseMass;
+        // Near a pinned seam the only free corner can have arbitrarily
+        // small barycentric weight. Bound the actual corner displacement,
+        // preserving the relative mass response of both layers.
+        const auto correction = std::min((gap-distance)/inverseMass,.012/maxResponse);
         for (std::size_t n = 0; n < particles.size(); ++n) {
             auto& particle = *particles[n];
             const auto offset = correction*particle.InverseMass*weights[n];
@@ -1050,14 +1503,24 @@ std::shared_ptr<detail::ClothInstance> Scene::PrepareCloth(const ModelHandle& mo
                 // Supported fabric has less room to lift from the rib cage,
                 // while the hem and sleeves retain their independent drape.
                 const auto slack=garment->Spec.Style==GarmentStyle::Hoodie ? .72 : .46;
-                double support=0,limb=0;
+                double support=0,abdomen=0,limb=0;
                 for (unsigned j=0;j<4;++j) {
                     if (v.Weights[j]<=0) { continue; }
                     const auto joint=skin.Joints[v.Joints[j]];
                     if (joint==chest) { support+=v.Weights[j]; }
-                    else if (joint!=belly && joint!=pelvis) { limb+=v.Weights[j]; }
+                    else if (joint==belly) { abdomen+=v.Weights[j]; }
+                    else if (joint!=pelvis) { limb+=v.Weights[j]; }
                 }
                 particle.DrapeWeight*=std::lerp(1.,slack,support*std::max(0.,1-5*limb));
+                const auto& fit=garment->Spec.Fit;
+                const auto style=garment->Spec.Style;
+                if (fit.FollowBody && (style==GarmentStyle::FittedTee || style==GarmentStyle::CrewNeckTee ||
+                                       style==GarmentStyle::DressShirt)) {
+                    const auto width=fit.WidthPercent*.01f*(1+.075f*fit.Size);
+                    const auto strength=std::clamp((1.17f-width)/.17f,0.f,1.f);
+                    particle.DrapeWeight*=1-(style==GarmentStyle::FittedTee ? .72 : .55)*
+                        strength*abdomen*std::max(0.,1-4*limb);
+                }
             }
         }
     }
@@ -1087,7 +1550,7 @@ std::shared_ptr<detail::ClothInstance> Scene::PrepareCloth(const ModelHandle& mo
     }
     if (garment && garment->SimulationMesh) {
         cloth->AttachRenderMesh(*model,transform);
-        if (pose) { cloth->StartInPose(mesh,detail::GarmentSkinPalette(*garment->Body,*pose),transform); }
+        if (pose) { cloth->StartInPose(mesh,detail::GarmentSkinPalette(*garment->Body,*pose),transform,*garment->Body); }
     }
     if (garment && garment->Body &&
         (garment->Spec.Style == GarmentStyle::WideLegJeans || garment->Spec.Style == GarmentStyle::GymShorts)) {
@@ -1134,6 +1597,7 @@ bool Scene::IsHandbagHeld(ObjectId id) const {
 }
 
 void Scene::CopyGarmentClothTo(Scene& target) const {
+    target.refineClothRenderMesh_ = refineClothRenderMesh_;
     for (const auto& [id,bag]:handbags_) { target.handbags_[id]=bag ? std::make_shared<detail::HandbagDynamics>(*bag) : nullptr; }
     for (const auto& [id, cloth] : cloths_) {
         if (GetObject(id).Model->Garment) { target.cloths_.emplace(id,std::make_shared<detail::ClothInstance>(*cloth)); }
@@ -1184,9 +1648,9 @@ void Scene::SetClothEnvironment(ObjectId id, ClothEnvironment environment) {
     auto& cloth = RequireCloth(id);
     CheckVector(environment.Gravity, 1000);
     CheckVector(environment.WindVelocity, 100);
-    if (environment.Capsules.size() > MaxClothCapsules ||
+    if (environment.Capsules.size() > MaxClothCapsules || environment.Boxes.size() > MaxClothBoxes ||
         (environment.GroundHeight && !InRange(*environment.GroundHeight, -WorldLimit, WorldLimit))) {
-        throw std::invalid_argument("Invalid cloth ground height or capsule count.");
+        throw std::invalid_argument("Invalid cloth ground height or collider count.");
     }
     for (const auto& capsule : environment.Capsules) {
         CheckVector(capsule.Start, WorldLimit);
@@ -1195,7 +1659,15 @@ void Scene::SetClothEnvironment(ObjectId id, ClothEnvironment environment) {
             throw std::invalid_argument("Cloth capsules require a positive finite radius.");
         }
     }
+    for (const auto& box : environment.Boxes) {
+        CheckVector(box.Min, WorldLimit);
+        CheckVector(box.Max, WorldLimit);
+        if (box.Min.X >= box.Max.X || box.Min.Y >= box.Max.Y || box.Min.Z >= box.Max.Z) {
+            throw std::invalid_argument("Cloth boxes require positive extents.");
+        }
+    }
     cloth.Environment = std::move(environment);
+    cloth.PreviousGuide.clear();
 }
 
 void Scene::SetClothPinTargets(ObjectId id, std::span<const Vec3> worldTargets) {
@@ -1226,21 +1698,32 @@ void Scene::UpdateCloth(double deltaSeconds, ClothUpdateTiming& timing) {
     UpdateClothImpl(deltaSeconds,&timing);
 }
 
-void Scene::UpdateClothImpl(double deltaSeconds, ClothUpdateTiming* timing) {
+void Scene::UpdateClothImpl(double deltaSeconds, ClothUpdateTiming* timing, ObjectId fitWearer) {
     if (!std::isfinite(deltaSeconds) || deltaSeconds < 0) {
         throw std::invalid_argument("Cloth delta must be finite and nonnegative.");
     }
     const double seconds = std::min(deltaSeconds, MaxCatchup);
     if (timing) { *timing = {}; }
-    if (!HasGarmentDynamics() || seconds==0) { return; }
+    if (!HasGarmentDynamics() || (seconds==0 && !fitWearer)) { return; }
     auto* bodyTime = timing ? &timing->BodyCollisionMs : nullptr;
     auto* layerTime = timing ? &timing->LayerCollisionMs : nullptr;
+    struct SharedPair {
+        detail::ClothInstance* Outer;
+        detail::ClothInstance* Inner;
+        const detail::GarmentContactSurface* Body;
+        unsigned CommonSteps;
+    };
     struct WearerFrame {
+        std::vector<SharedPair> SharedLayers;
+        double LayerMs=0;
         std::vector<ObjectId> Footwear, Bottoms;
         std::shared_ptr<const EvaluatedPose> Pose;
         std::vector<Mat4> Palette;
         Mat4 World;
-        std::optional<detail::GarmentContactSurface> Body;
+        detail::GarmentContactSurface* Body=nullptr;
+        detail::ClothInstance::CachedLayer* Cache=nullptr;
+        ModelHandle Model;
+        bool Dense=false;
         std::optional<WaistFrame> Waist;
     };
     struct Update {
@@ -1255,23 +1738,21 @@ void Scene::UpdateClothImpl(double deltaSeconds, ClothUpdateTiming* timing) {
         std::vector<ClothLayer> Layers;
         const WearerFrame* Wearer = nullptr;
         std::span<const ObjectId> Bottoms;
+        bool FitWaist = false;
+        double BodyMs=0,LayerMs=0;
         const detail::GarmentContactSurface* Body = nullptr;
+        bool NearSupport = false;
         double Tether = 0;
         std::vector<double> StretchTargets;
         std::vector<BendAngle> BendTargets;
         std::span<const Mat4> RenderPalette;
         Mat4 RenderWorld=Mat4::Identity();
         std::optional<detail::SkirtEnvelope> Skirt;
+        const detail::GarmentContactSurface* FixedBody = nullptr;
     };
     std::vector<Update> updates;
     updates.reserve(cloths_.size());
-    struct SharedPair {
-        detail::ClothInstance* Outer;
-        detail::ClothInstance* Inner;
-        const detail::GarmentContactSurface* Body;
-        unsigned CommonSteps;
-    };
-    std::vector<SharedPair> sharedLayers;
+    std::vector<WearerFrame*> sharedWearers;
     PoseCache poses;
     struct BagStep { detail::HandbagDynamics* Bag; unsigned Steps; Vec3 Anchor; };
     std::vector<BagStep> bags;
@@ -1282,8 +1763,11 @@ void Scene::UpdateClothImpl(double deltaSeconds, ClothUpdateTiming* timing) {
     std::map<ObjectId,ClothSurface> skinnedBottoms;
     ordered.reserve(cloths_.size());
     for (const auto id:order_) {
-        if (cloths_.contains(id)) { ordered.push_back(id); }
         const auto& object=GetObject(id);
+        // A fitting publishes contact-corrected surfaces for one wearer.
+        // Leave time, pin history, and unrelated simulations untouched.
+        if (fitWearer && GarmentWearer(object)!=fitWearer) { continue; }
+        if (cloths_.contains(id) && (!fitWearer || cloths_.at(id)->RenderProxy)) { ordered.push_back(id); }
         if (!object.Model || !object.Model->Garment) { continue; }
         const auto& spec=object.Model->Garment->Spec;
         const bool bottom=WornRegion(spec)==GarmentRegion::LowerBody;
@@ -1295,7 +1779,7 @@ void Scene::UpdateClothImpl(double deltaSeconds, ClothUpdateTiming* timing) {
         auto& frame=wearers[wearer];
         if (bottom) { frame.Bottoms.push_back(id); }
         if (shoe) { frame.Footwear.push_back(id); }
-        if (!handbag) { continue; }
+        if (!handbag || fitWearer) { continue; }
         const auto& body=*object.Model->Garment->Body;
         const auto pose=ResolvePose(wearer,poses);
         const auto bone=object.Model->Meshes.front().Primitives.front().Geometry.Vertices.front().Joints[0];
@@ -1313,17 +1797,49 @@ void Scene::UpdateClothImpl(double deltaSeconds, ClothUpdateTiming* timing) {
         bag->Remainder-=steps*StepSeconds;
         if (steps) { bags.push_back({bag.get(),steps,{}}); }
     }
+    // Resolve the shared pose cache on the calling thread. Independent
+    // wearers can then refit their exact triangle bounds concurrently.
+    std::vector<WearerFrame*> surfaces;
+    for (const auto id:ordered) {
+        auto& cloth=*cloths_.at(id);
+        const auto& object=GetObject(id);
+        const auto wearer=GarmentWearer(object);
+        if (!wearer || (!fitWearer && !cloth.DueSteps(seconds)) || object.Model->Garment->RestColliders.empty()) { continue; }
+        auto& frame=wearers[wearer];
+        frame.Dense|=bool(cloth.RenderProxy);
+        if (frame.Cache) { continue; }
+        frame.Cache=&cloth.BodyCache;
+        frame.Model=object.Model->Garment->Body;
+        frame.Pose=ResolvePose(wearer,poses);
+        frame.World=GetWorldTransform(wearer);
+        frame.Palette=detail::GarmentSkinPalette(*frame.Model,*frame.Pose);
+        surfaces.push_back(&frame);
+    }
+    {
+        const ContactTimer measure(bodyTime);
+        RunJobs(surfaces.size(),[&](std::size_t i) {
+            auto& frame=*surfaces[i];
+            auto& cache=*frame.Cache;
+            if (cache.Model==frame.Model && cache.Surface) { cache.Surface->RefitBody(*frame.Model,frame.Palette,frame.World); }
+            else {
+                cache.Surface.emplace(*frame.Model,frame.Palette,frame.World);
+                cache.Model=frame.Model;
+            }
+            frame.Body=&*cache.Surface;
+            if (frame.Dense) { frame.Body->PrepareDenseContact(); }
+        });
+    }
     for (const auto id : ordered) {
         auto& instance = cloths_.at(id);
         const auto& object = GetObject(id);
         const auto& mesh = ClothMesh(object.Model);
-        const auto steps = instance->DueSteps(seconds);
+        const auto steps = fitWearer ? 0u : instance->DueSteps(seconds);
         auto& update = updates.emplace_back();
         update.Cloth=instance.get();
         update.Mesh=&mesh;
         update.Steps=steps;
         update.Visible=HierarchyVisible(id);
-        if (!steps) { continue; }
+        if (!steps && !fitWearer) { continue; }
         update.Environment = instance->Environment;
         const auto world = GetWorldTransform(id)*object.Model->Parts.front().Transform;
         const auto wearer = GarmentWearer(object);
@@ -1331,6 +1847,7 @@ void Scene::UpdateClothImpl(double deltaSeconds, ClothUpdateTiming* timing) {
         std::span<const Mat4> palette;
         if (wearer) {
             const auto& garment = *object.Model->Garment;
+            const bool longGarment=garment.Spec.Style==GarmentStyle::Dress || garment.Spec.Style==GarmentStyle::HoodedCloak;
             auto& frame=wearers[wearer];
             if (!frame.Pose) {
                 frame.Pose=ResolvePose(wearer,poses);
@@ -1358,8 +1875,8 @@ void Scene::UpdateClothImpl(double deltaSeconds, ClothUpdateTiming* timing) {
                         for (const auto footJoint:joints) { fitted.Feet.emplace_back(geometry,footJoint); }
                         cached=std::move(fitted);
                     }
-                    const auto shoeWorld=GetWorldTransform(other);
-                    for (auto& foot:cached.Feet) { foot.SetPose(palette,shoeWorld); }
+                    cached.World=GetWorldTransform(other);
+                    for (auto& foot:cached.Feet) { foot.SetPose(palette,cached.World); }
                 }
                 std::erase_if(instance->Shoes,[&](const auto& entry){return std::ranges::find(worn,entry.first)==worn.end();});
             }
@@ -1368,15 +1885,14 @@ void Scene::UpdateClothImpl(double deltaSeconds, ClothUpdateTiming* timing) {
                 allowance=.075;
             }
             if (garment.Spec.Style == GarmentStyle::GymShorts) { allowance = .032; }
-            update.Tether = allowance*MaxScale(world);
+            const bool close=garment.Spec.Fit.Fabric==GarmentFabric::BodyHugging;
+            update.Tether = (close ? .006 : allowance)*MaxScale(world);
             AddGarmentCapsules(update.Environment.Capsules,garment,palette,bodyWorld);
             if (!garment.RestColliders.empty()) {
                 const ContactTimer measure(bodyTime);
-                if (!frame.Body) { frame.Body.emplace(*garment.Body,palette,bodyWorld); }
                 auto& surface=*frame.Body;
-                if (instance->RenderProxy) { surface.PrepareDenseContact(); }
                 update.Body=&surface;
-                if (garment.Spec.Style==GarmentStyle::PleatedSkirt) {
+                if (garment.Spec.Style==GarmentStyle::PleatedSkirt || longGarment) {
                     const auto left=joint("Hip.L"),right=joint("Hip.R"),hip=(left+right)*.5;
                     const auto kneeL=joint("Shin.L"),kneeR=joint("Shin.R");
                     const auto legs=hip-(kneeL+kneeR)*.5;
@@ -1387,7 +1903,8 @@ void Scene::UpdateClothImpl(double deltaSeconds, ClothUpdateTiming* timing) {
                     const double length=((left-kneeL).Length()+(right-kneeR).Length())*.5;
                     if (length>MinLength && up.Length()>.99 && side.Length()>.99) {
                         update.Skirt=surface.FitSkirtEnvelope(ToPoint(hip.Array()),ToPoint(up.Array()),ToPoint(side.Array()),
-                                                              static_cast<float>(length),.008f*MaxScale(bodyWorld));
+                                                              static_cast<float>(length),
+                                                              (close ? .005f : longGarment ? .016f : .008f)*MaxScale(bodyWorld),longGarment);
                     }
                 }
             }
@@ -1398,7 +1915,8 @@ void Scene::UpdateClothImpl(double deltaSeconds, ClothUpdateTiming* timing) {
                 const bool upper=region==GarmentRegion::UpperBody;
                 if (upper && !frame.Bottoms.empty()) {
                     update.Bottoms=frame.Bottoms;
-                    if (!frame.Waist) {
+                    update.FitWaist=garment.Spec.Style!=GarmentStyle::Dress && garment.Spec.Style!=GarmentStyle::HoodedCloak;
+                    if (update.FitWaist && !frame.Waist) {
                         const auto origin=ToVector(bodyWorld.TransformPoint({}));
                         const auto up=ToVector(bodyWorld.TransformPoint({0,1,0}))-origin;
                         const auto vertical=up*(1/up.Length());
@@ -1410,19 +1928,26 @@ void Scene::UpdateClothImpl(double deltaSeconds, ClothUpdateTiming* timing) {
                                               bend*bend*(3-2*bend),MaxScale(bodyWorld)};
                     }
                 }
+                if (fitWearer) {
+                    update.RenderPalette=palette;
+                    update.RenderWorld=world;
+                    continue;
+                }
                 bool earlier=true;
                 for (const auto inner : ordered) {
                     if (inner==id) { earlier=false; continue; }
                     if (GarmentWearer(GetObject(inner)) != wearer || !HierarchyVisible(inner)) { continue; }
                     const auto& lower=GetObject(inner).Model->Garment->Spec;
                     const auto innerRegion=WornRegion(lower);
+                    if (longGarment && innerRegion==GarmentRegion::LowerBody) { continue; }
                     const bool waistPair=upper && innerRegion==GarmentRegion::LowerBody;
                     if (region==GarmentRegion::LowerBody && innerRegion==GarmentRegion::UpperBody) { continue; }
                     if (!earlier && !waistPair) { continue; }
                     auto& cloth = *cloths_.at(inner);
                     const auto common = std::min(steps,cloth.DueSteps(seconds));
                     if (instance->Environment.ShareLayerCorrection && common != 0) {
-                        sharedLayers.push_back({instance.get(),&cloth,update.Body,common});
+                        if (frame.SharedLayers.empty()) { sharedWearers.push_back(&frame); }
+                        frame.SharedLayers.push_back({instance.get(),&cloth,update.Body,common});
                         if (common == steps) { continue; }
                     }
                     const auto& geometry = ClothMesh(GetObject(inner).Model);
@@ -1438,7 +1963,7 @@ void Scene::UpdateClothImpl(double deltaSeconds, ClothUpdateTiming* timing) {
             CheckVector(point,WorldLimit);
             return ToVector(point);
         };
-        if (wearer && object.Model->Garment->Spec.Fit.FollowBody) {
+        if (wearer && object.Model->Garment->Spec.Fit.FollowPose.value_or(object.Model->Garment->Spec.Fit.FollowBody)) {
             update.Guide.reserve(instance->Particles.size());
             for (auto index : instance->ParticleVertices) { update.Guide.push_back(target(index)); }
             if (object.Model->Garment->Spec.Style != GarmentStyle::Custom && !update.Skirt) {
@@ -1475,10 +2000,22 @@ void Scene::UpdateClothImpl(double deltaSeconds, ClothUpdateTiming* timing) {
     }
     unsigned maxSteps = 0;
     for (const auto& entry:bags) { maxSteps=std::max(maxSteps,entry.Steps); }
-    for (auto& update : updates) {
+    RunJobs(updates.size(),[&](std::size_t i) {
+        if (fitWearer) { return; }
+        auto& update=updates[i];
+        if (update.Steps && update.Body) {
+            update.NearSupport=std::ranges::any_of(update.Environment.Boxes,[&](const Bounds& box) {
+                return update.Body->OverlapsBounds(Expand(box,update.Cloth->Material.Thickness));
+            });
+        }
+        if (update.NearSupport) {
+            update.FixedBody=update.Cloth->PrepareFixedSupport(update.Body,update.Environment,update.Guide,update.Targets);
+        } else if (update.Steps) {
+            update.Cloth->PreviousGuide.clear();
+        }
         update.Cloth->PrepareAdvance(update.Guide,update.Steps,seconds,update.StretchTargets,update.BendTargets);
-        maxSteps = std::max(maxSteps,update.Steps);
-    }
+    });
+    for (const auto& update:updates) { maxSteps=std::max(maxSteps,update.Steps); }
     // Align shorter schedules to the end of the update when a cloth was rebound between frames.
     for (unsigned remaining = maxSteps; remaining > 0; --remaining) {
         for (auto& [bag,steps,anchor]:bags) {
@@ -1487,35 +2024,43 @@ void Scene::UpdateClothImpl(double deltaSeconds, ClothUpdateTiming* timing) {
             anchor=detail::AddVector(bag->PreviousTarget,detail::ScaleVector(detail::SubtractVector(bag->Target,bag->PreviousTarget),t));
             bag->Step(anchor,static_cast<float>(StepSeconds));
         }
-        for (auto& update : updates) {
-            if (remaining > update.Steps) { continue; }
+        RunJobs(updates.size(),[&](std::size_t i) {
+            auto& update=updates[i];
+            if (remaining > update.Steps) { return; }
             update.Cloth->Step(update.Targets,update.Guide,update.GuideNormals,update.StretchTargets,update.BendTargets,
-                               update.Environment,update.Tether,double(update.Steps-remaining+1)/update.Steps);
+                               update.Environment,update.Tether,double(update.Steps-remaining+1)/update.Steps,
+                               update.FixedBody);
             if (!update.Layers.empty()) {
-                const ContactTimer measure(layerTime);
+                const ContactTimer measure(timing ? &update.LayerMs : nullptr);
                 update.Cloth->SolvePriorLayers(update.Layers,remaining);
             }
-        }
-        {
-            const ContactTimer measure(sharedLayers.empty() ? nullptr : layerTime);
-            for (const auto& pair : sharedLayers) {
+        });
+        // Pairs on the same wearer can change each other's particles.
+        RunJobs(sharedWearers.size(),[&](std::size_t i) {
+            auto& wearer=*sharedWearers[i];
+            const ContactTimer measure(timing ? &wearer.LayerMs : nullptr);
+            for (const auto& pair:wearer.SharedLayers) {
                 if (remaining <= pair.CommonSteps) { detail::SolveSharedLayers(*pair.Outer,*pair.Inner); }
             }
-        }
-        for (auto& update : updates) {
-            if (remaining > update.Steps) { continue; }
+        });
+        RunJobs(updates.size(),[&](std::size_t i) {
+            auto& update=updates[i];
+            if (remaining > update.Steps) { return; }
             if (update.Body) {
-                const ContactTimer measure(bodyTime);
-                update.Cloth->SolveBody(*update.Body,update.Skirt ? &*update.Skirt : nullptr);
+                const ContactTimer measure(timing ? &update.BodyMs : nullptr);
+                update.Cloth->SolveBody(*update.Body,update.Skirt ? &*update.Skirt : nullptr,update.NearSupport);
             }
-            update.Cloth->SolveShoes();
-        }
-        for (const auto& pair : sharedLayers) {
-            if (remaining <= pair.CommonSteps && pair.Inner->CorrectedBodyEdges) {
-                const ContactTimer measure(layerTime);
-                detail::SolveCorrectedInnerLayer(*pair.Outer,*pair.Inner,pair.Body);
+            update.Cloth->SolveShoes(update.Body);
+        });
+        RunJobs(sharedWearers.size(),[&](std::size_t i) {
+            auto& wearer=*sharedWearers[i];
+            for (const auto& pair:wearer.SharedLayers) {
+                if (remaining <= pair.CommonSteps && pair.Inner->CorrectedBodyEdges) {
+                    const ContactTimer measure(timing ? &wearer.LayerMs : nullptr);
+                    detail::SolveCorrectedInnerLayer(*pair.Outer,*pair.Inner,pair.Body);
+                }
             }
-        }
+        });
         for (auto& [bag,steps,anchor]:bags) {
             if (remaining>steps) { continue; }
             for (auto& update:updates) {
@@ -1524,17 +2069,65 @@ void Scene::UpdateClothImpl(double deltaSeconds, ClothUpdateTiming* timing) {
             }
         }
         for (auto& update : updates) {
-            if (remaining <= update.Steps) { update.Cloth->FinishStep(); }
+            if (remaining > update.Steps) { continue; }
+            update.Cloth->FinishStep(update.Environment.Boxes,update.FixedBody,update.StretchTargets);
         }
     }
     for (const auto& entry:bags) { entry.Bag->PreviousTarget=entry.Bag->Target; }
     // Publish the deformed inner surface before fitting the visible outer hem.
-    std::stable_partition(updates.begin(),updates.end(),[](const auto& u){return u.Bottoms.empty();});
-    for (auto& update : updates) {
-        if (!update.Steps) { continue; }
+    const auto outer=std::stable_partition(updates.begin(),updates.end(),[](const auto& u){return u.Bottoms.empty();});
+    // Gather static layers on the scene thread, including any attachment transforms.
+    for (auto it=outer;it!=updates.end();++it) {
+        const ContactTimer measure(layerTime);
+        for (const auto inner:it->Bottoms) {
+            if (cloths_.contains(inner)) { continue; }
+            const auto [entry,inserted]=skinnedBottoms.try_emplace(inner);
+            if (!inserted) { continue; }
+            const auto& model=*GetObject(inner).Model;
+            const auto& part=model.Parts.front();
+            const auto& mesh=model.Meshes[part.MeshIndex].Primitives.front().Geometry;
+            const auto objectWorld=GetWorldTransform(inner);
+            const auto world=part.SkinIndex ? objectWorld : objectWorld*part.Transform;
+            auto& surface=entry->second;
+            surface.Vertices.reserve(mesh.Vertices.size());
+            for (const auto& vertex:mesh.Vertices) {
+                const auto p=world.TransformPoint(part.SkinIndex ? detail::GarmentSkinPoint(vertex,it->Wearer->Palette) :
+                                                   ToPoint(vertex.Position));
+                CheckVector(p,WorldLimit);
+                if (surface.Vertices.empty()) { surface.WorldBounds={p,p}; }
+                else { Include(surface.WorldBounds,p); }
+                surface.Vertices.emplace_back().Position={p.X,p.Y,p.Z};
+            }
+        }
+    }
+    const auto publish=[&](Update& update) {
+        if (!update.Steps && !fitWearer) { return; }
+        auto* publishLayerTime=timing ? &update.LayerMs : nullptr;
         std::vector<WaistContact> waists;
+        std::vector<detail::GarmentContactSurface> denseLayers;
+        std::vector<std::pair<detail::ClothInstance::CachedLayer*,std::size_t>> borrowed;
+        const bool refine=refineClothRenderMesh_ && update.Cloth->RenderProxy;
+        auto& cache=update.Cloth->DenseLayerCache;
+        std::erase_if(cache,[&](const auto& item) {
+            return !refine || std::ranges::find(update.Bottoms,item.first)==update.Bottoms.end();
+        });
+        if (refine) {
+            for (auto& [id,shoe]:update.Cloth->Shoes) {
+                const auto& part=shoe.Model->Parts.front();
+                const auto& mesh=shoe.Model->Meshes[part.MeshIndex].Primitives.front().Geometry;
+                const auto world=part.SkinIndex ? shoe.World : shoe.World*part.Transform;
+                const auto palette=part.SkinIndex ? update.RenderPalette : std::span<const Mat4>{};
+                if (shoe.Surface) {
+                    shoe.Surface->RefitMesh(mesh,world,palette);
+                    denseLayers.push_back(std::move(*shoe.Surface));
+                    shoe.Surface.reset();
+                } else {
+                    denseLayers.emplace_back(mesh,world,palette);
+                }
+            }
+        }
         if (!update.Bottoms.empty()) {
-            const ContactTimer measure(layerTime);
+            const ContactTimer measure(publishLayerTime);
             const auto limit=detail::ParticleRegion(*update.Cloth,.035f);
             for (const auto inner:update.Bottoms) {
                 const auto& model=*GetObject(inner).Model;
@@ -1542,36 +2135,55 @@ void Scene::UpdateClothImpl(double deltaSeconds, ClothUpdateTiming* timing) {
                 const auto& mesh=model.Meshes[part.MeshIndex].Primitives.front().Geometry;
                 const auto it=cloths_.find(inner);
                 const auto* cloth=it==cloths_.end() ? nullptr : it->second.get();
-                if (!cloth) {
-                    const auto [entry,inserted]=skinnedBottoms.try_emplace(inner);
-                    if (inserted) {
-                        const auto objectWorld=GetWorldTransform(inner);
-                        const auto world=part.SkinIndex ? objectWorld : objectWorld*part.Transform;
-                        auto& surface=entry->second;
-                        surface.Vertices.reserve(mesh.Vertices.size());
-                        for (const auto& vertex:mesh.Vertices) {
-                            const auto p=world.TransformPoint(part.SkinIndex ? detail::GarmentSkinPoint(vertex,update.Wearer->Palette) :
-                                                               ToPoint(vertex.Position));
-                            CheckVector(p,WorldLimit);
-                            if (surface.Vertices.empty()) { surface.WorldBounds={p,p}; }
-                            else { Include(surface.WorldBounds,p); }
-                            surface.Vertices.emplace_back().Position={p.X,p.Y,p.Z};
-                        }
-                    }
-                }
                 const auto& innerSurface=cloth ? *(cloth->DenseSurface ? cloth->DenseSurface : cloth->Surface) : skinnedBottoms.at(inner);
                 const auto& box=innerSurface.WorldBounds;
                 if (!Overlaps(box,limit)) { continue; }
                 const Bounds overlap{{std::max(box.Min.X,limit.Min.X),std::max(box.Min.Y,limit.Min.Y),std::max(box.Min.Z,limit.Min.Z)},
                                      {std::min(box.Max.X,limit.Max.X),std::min(box.Max.Y,limit.Max.Y),std::min(box.Max.Z,limit.Max.Z)}};
                 const auto thickness=cloth ? cloth->Material.Thickness : model.Garment->Fabric.Thickness;
-                waists.emplace_back(innerSurface,mesh.Indices,Expand(overlap,.035f),*update.Wearer->Waist,
-                                    .003+thickness+update.Cloth->Material.Thickness);
+                if (!update.FitWaist && update.Skirt) {
+                    // Cover both sides of the inner waistband and hem, including
+                    // samples that fall between adjacent cross-section rows.
+                    detail::GarmentContactSurface(mesh,innerSurface).ExtendSkirtEnvelope(*update.Skirt,2);
+                    continue;
+                }
+                RunJobs(static_cast<std::size_t>(refine)+update.FitWaist,[&](std::size_t job) {
+                    if (job==0 && update.FitWaist) {
+                        waists.emplace_back(innerSurface,mesh.Indices,Expand(overlap,.035f),*update.Wearer->Waist,
+                                            .003+thickness+update.Cloth->Material.Thickness);
+                    } else {
+                        auto& entry=cache[inner];
+                        const auto handle=GetObject(inner).Model;
+                        if (entry.Model==handle && entry.Surface) {
+                            entry.Surface->RefitLayer(innerSurface);
+                            denseLayers.push_back(std::move(*entry.Surface));
+                            entry.Surface.reset();
+                        } else {
+                            denseLayers.emplace_back(mesh,innerSurface);
+                            entry.Model=handle;
+                        }
+                        borrowed.emplace_back(&entry,denseLayers.size()-1);
+                    }
+                });
             }
         }
-        update.Cloth->PreviousPins = std::move(update.Targets);
+        if (!fitWearer) { update.Cloth->PreviousPins = std::move(update.Targets); }
         update.Cloth->Publish(*update.Mesh,update.RenderPalette,update.RenderWorld,update.Body,
-                              update.Skirt ? &*update.Skirt : nullptr,waists,layerTime);
+                              update.Skirt ? &*update.Skirt : nullptr,waists,publishLayerTime,denseLayers,refine);
+        if (refine) {
+            std::size_t index=0;
+            for (auto& [id,shoe]:update.Cloth->Shoes) { shoe.Surface.emplace(std::move(denseLayers[index++])); }
+        }
+        for (auto [entry,index]:borrowed) { entry->Surface.emplace(std::move(denseLayers[index])); }
+    };
+    RunJobs(outer-updates.begin(),[&](std::size_t i) { publish(updates[i]); });
+    RunJobs(updates.end()-outer,[&](std::size_t i) { publish(outer[i]); });
+    if (timing) {
+        for (const auto* wearer:sharedWearers) { timing->LayerCollisionMs+=wearer->LayerMs; }
+        for (const auto& update:updates) {
+            timing->BodyCollisionMs+=update.BodyMs;
+            timing->LayerCollisionMs+=update.LayerMs;
+        }
     }
 }
 } // namespace lv

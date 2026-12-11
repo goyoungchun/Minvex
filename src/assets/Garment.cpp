@@ -1,6 +1,7 @@
 #include "GarmentPatterns.h"
 #include "ImportCommon.h"
 #include "../core/TriangleClosest.h"
+#include "../core/HeelStance.h"
 
 #include <algorithm>
 #include <cmath>
@@ -30,9 +31,11 @@ constexpr StyleInfo Styles[]{
     {"Over-ear headphones","black-over-ear-headphones.glb",GarmentRegion::Head,false},
     {"Eyeglasses","black-frame-eyeglasses.glb",GarmentRegion::Head,false},
     {"Dress shirt","black-dress-shirt.glb",GarmentRegion::UpperBody,true},
-    {"Custom garment","",GarmentRegion::UpperBody,false}
+    {"Custom garment","",GarmentRegion::UpperBody,false},
+    {"Dress","vintage-athletic-dress-uniform.glb",GarmentRegion::UpperBody,true},
+    {"Hooded cloak","black-hooded-cloak.glb",GarmentRegion::UpperBody,true}
 };
-static_assert(std::size(Styles)==static_cast<std::size_t>(GarmentStyle::Custom)+1);
+static_assert(std::size(Styles)==static_cast<std::size_t>(GarmentStyle::HoodedCloak)+1);
 const StyleInfo& Style(GarmentStyle style) {
     const auto i = static_cast<std::size_t>(style);
     if (i >= std::size(Styles)) { throw std::invalid_argument("Unknown garment style."); }
@@ -101,6 +104,7 @@ void Place(detail::GarmentPattern& pattern, const detail::GarmentFigure& from,
            const detail::GarmentFigure& to, GarmentRegion region) {
     const auto left = Difference(Anchor(to,region,1),Anchor(from,region,1));
     const auto right = Difference(Anchor(to,region,-1),Anchor(from,region,-1));
+    if (pattern.PanelJoinY!=0) { pattern.PanelJoinY+=(left.Y+right.Y)*.5f; }
     for (auto& vertex : pattern.Mesh.Vertices) {
         auto& p = vertex.Position;
         const auto offset = p[0] >= 0 ? left : right;
@@ -255,16 +259,35 @@ struct BodyTriangle {
 };
 
 const BodyTriangle* ClosestBodyTriangle(Vec3 point,std::span<const BodyTriangle> triangles,int leg,
-                                        std::array<float,3>& barycentric) {
+                                        std::array<float,3>& barycentric,bool frontPanel=false) {
     float best = std::numeric_limits<float>::infinity();
     const BodyTriangle* closest = nullptr;
+    float frontDepth=-std::numeric_limits<float>::infinity();
     for (const auto& triangle : triangles) {
         if (leg && triangle.Side != leg) { continue; }
         const auto& [lo,hi] = triangle.Box;
+        const bool projects=frontPanel && point.X>=lo.X && point.X<=hi.X && point.Y>=lo.Y && point.Y<=hi.Y;
         const Vec3 boxPoint{std::clamp(point.X,lo.X,hi.X),std::clamp(point.Y,lo.Y,hi.Y),std::clamp(point.Z,lo.Z,hi.Z)};
-        if (DistanceSquared(point,boxPoint) >= best) { continue; }
+        if (!projects && DistanceSquared(point,boxPoint) >= best) { continue; }
         const auto& [first,second,third] = triangle.Vertices;
         const auto a = Point(*first), b = Point(*second), c = Point(*third);
+        // Skin the front panel at the corresponding torso height, even on
+        // a steep bust contour where the closest surface lies on another row.
+        if (projects) {
+            const auto u=Difference(b,a),v=Difference(c,a),d=Difference(point,a);
+            const float det=u.X*v.Y-u.Y*v.X;
+            if (det>1e-10f) {
+                const float s=(d.X*v.Y-d.Y*v.X)/det,t=(u.X*d.Y-u.Y*d.X)/det;
+                const float depth=a.Z+s*u.Z+t*v.Z;
+                if (s>=0 && t>=0 && s+t<=1 && depth>frontDepth) {
+                    frontDepth=depth;
+                    barycentric={1-s-t,s,t};
+                    closest=&triangle;
+                    best=0;
+                }
+            }
+        }
+        if (best==0) { continue; }
         const auto weights = detail::ClosestTriangleWeights(point,a,b,c);
         const Vec3 surface{a.X*weights[0]+b.X*weights[1]+c.X*weights[2],
                            a.Y*weights[0]+b.Y*weights[1]+c.Y*weights[2],
@@ -318,6 +341,52 @@ void BindTrouserVertex(Vertex& vertex, std::span<const BodyTriangle> triangles, 
     }
 }
 
+// Solve once in the shoe's reference frame. The supporting line touches
+// the rear and front halves of the actual outsole, including any grading.
+void MeasureHeels(GarmentData& data,const MeshData& mesh,const detail::GarmentFigure& figure) {
+    for (unsigned side=0;side<2;++side) {
+        const auto name=side ? "Foot.R" : "Foot.L";
+        const auto joint=PaletteIndex(*data.Body,name);
+        const auto ankle=figure.Joint(name);
+        const float initial=data.Spec.Source ? detail::HeelPitch : 0.f;
+        const auto pitch=Mat4::RotationX(initial);
+        std::vector<Vec3> points;
+        float back=0,front=0;
+        for (const auto& v:mesh.Vertices) {
+            if (v.Joints[0]!=joint) { continue; }
+            const auto [x,y,z]=v.Position;
+            const auto p=pitch.TransformPoint({x-ankle.X,y-ankle.Y,z-ankle.Z});
+            points.push_back(p);
+            back=std::min(back,p.Z);
+            front=std::max(front,p.Z);
+        }
+        if (points.empty()) { continue; }
+        const float split=.5f*(front+back);
+        float lo=-.25f,hi=.25f;
+        for (unsigned i=0;i<16;++i) {
+            const auto slope=.5f*(lo+hi);
+            float rear=std::numeric_limits<float>::max(),toe=rear;
+            for (const auto p:points) {
+                auto& low=p.Z<split ? rear : toe;
+                low=std::min(low,p.Y-slope*p.Z);
+            }
+            if (rear>toe) { hi=slope; } else { lo=slope; }
+        }
+        const auto angle=std::atan(.5f*(lo+hi));
+        auto& support=data.Heels[side];
+        support.PitchRadians=initial+angle;
+        const auto corrected=Mat4::RotationX(angle);
+        auto& [a,b]=support.Extents;
+        a=b=corrected.TransformPoint(points.front());
+        for (const auto point:points) {
+            const auto p=corrected.TransformPoint(point);
+            a={std::min(a.X,p.X),std::min(a.Y,p.Y),std::min(a.Z,p.Z)};
+            b={std::max(b.X,p.X),std::max(b.Y,p.Y),std::max(b.Z,p.Z)};
+        }
+        data.HeelLiftMeters=std::max(data.HeelLiftMeters,-a.Y-ankle.Y);
+    }
+}
+
 void BindGarment(detail::GarmentPattern& pattern,const detail::GarmentFigure& figure,const GarmentData& data,GarmentRegion region) {
     auto& mesh = pattern.Mesh;
     const auto& body = *data.Body;
@@ -333,10 +402,17 @@ void BindGarment(detail::GarmentPattern& pattern,const detail::GarmentFigure& fi
     const auto chest=patternTop ? PaletteIndex(body,"Chest") : 0;
     const auto belly=patternTop ? PaletteIndex(body,"Belly") : 0;
     const float bellyY=patternTop ? figure.Joint("Belly").Y : 0;
-    const float chestY=patternTop ? figure.Joint("Chest").Y : 0;
+    const auto chestCenter=patternTop ? figure.Joint("Chest") : Vec3{};
     const bool skirt=data.Spec.Style==GarmentStyle::PleatedSkirt;
-    const auto thighL=skirt ? PaletteIndex(body,"Hip.L") : pelvis;
-    const auto thighR=skirt ? PaletteIndex(body,"Hip.R") : pelvis;
+    const bool dress=data.Spec.Style==GarmentStyle::Dress;
+    const bool cloak=data.Spec.Style==GarmentStyle::HoodedCloak;
+    const bool hasSkirt=skirt || dress;
+    const auto thighL=hasSkirt ? PaletteIndex(body,"Hip.L") : pelvis;
+    const auto thighR=hasSkirt ? PaletteIndex(body,"Hip.R") : pelvis;
+    const auto shinL=hasSkirt ? PaletteIndex(body,"Shin.L") : pelvis;
+    const auto shinR=hasSkirt ? PaletteIndex(body,"Shin.R") : pelvis;
+    const float kneeY=hasSkirt ? figure.Joint("Shin.L").Y : 0;
+    const float neckY=cloak ? figure.Joint("Neck").Y : 0.f;
     if (region == GarmentRegion::UpperBody && !patternTop) {
         byHeight.reserve(figure.BodyMesh.Vertices.size());
         for (const auto& point : figure.BodyMesh.Vertices) { byHeight.push_back(&point); }
@@ -375,19 +451,36 @@ void BindGarment(detail::GarmentPattern& pattern,const detail::GarmentFigure& fi
         auto& vertex = mesh.Vertices[i];
         const auto p = Point(vertex);
         auto joint = pelvis;
-        switch (region) {
+        if (cloak) {
+            const float hood=std::clamp((p.Y-neckY)/(.062f*figure.Height),0.f,1.f);
+            vertex.Joints={static_cast<std::uint16_t>(chest),head,0,0};
+            vertex.Weights={1-hood,hood,0,0};
+            continue;
+        }
+        const auto panel=dress && p.Y<pattern.PanelJoinY-.002f ? GarmentRegion::LowerBody : region;
+        switch (panel) {
         case GarmentRegion::Head: joint = head; break;
         case GarmentRegion::Hand: joint = hand; break;
         case GarmentRegion::Footwear: joint = p.X >= 0 ? left : right; break;
         case GarmentRegion::LowerBody: {
-            if (skirt) {
+            if (hasSkirt) {
                 // The waistband follows the pelvis; the skirt below the hip crease
                 // rides on both thighs. Blend across the lap without a crotch seam.
                 const float t=std::clamp((figure.Waist-.028f-p.Y)/(.19f*figure.Height),0.f,1.f);
-                const float thigh=.84f*t*t*(3-2*t);
                 const float side=std::clamp(.5f+p.X/(.22f*figure.Height),0.f,1.f);
-                vertex.Joints={pelvis,thighL,thighR,0};
-                vertex.Weights={1-thigh,thigh*side,thigh*(1-side),0};
+                // Release the pelvis before blending both thighs into both shins.
+                // This keeps the continuous skirt within four influences per vertex.
+                const float bend=std::clamp((kneeY-p.Y)/(.10f*figure.Height),0.f,1.f);
+                const float shin=bend*bend*(3-2*bend);
+                if (shin<.16f) {
+                    const auto leg=std::lerp(.84f*t*t*(3-2*t),1.f,shin/.16f);
+                    vertex.Joints={pelvis,thighL,thighR,0};
+                    vertex.Weights={1-leg,leg*side,leg*(1-side),0};
+                } else {
+                    const float calf=std::clamp((shin-.16f)/.84f,0.f,1.f);
+                    vertex.Joints={thighL,thighR,shinL,shinR};
+                    vertex.Weights={(1-calf)*side,(1-calf)*(1-side),calf*side,calf*(1-side)};
+                }
                 continue;
             }
             const float t = std::clamp((figure.Waist-.026f-p.Y)/.09f,0.f,1.f);
@@ -403,13 +496,13 @@ void BindGarment(detail::GarmentPattern& pattern,const detail::GarmentFigure& fi
         }
         case GarmentRegion::UpperBody: {
             if (patternTop) {
-                const float upper=std::clamp((p.Y-bellyY)/std::max(chestY-bellyY,.02f),0.f,1.f);
+                const float upper=std::clamp((p.Y-bellyY)/std::max(chestCenter.Y-bellyY,.02f),0.f,1.f);
                 const float aboveHip=std::clamp((p.Y-figure.Hip+.025f)/std::max(bellyY-figure.Hip,.05f),0.f,1.f);
                 vertex.Joints={pelvis,static_cast<std::uint16_t>(belly),static_cast<std::uint16_t>(chest),0};
                 vertex.Weights={1-aboveHip,aboveHip*(1-upper),aboveHip*upper,0};
                 if (p.Y>bellyY && p.Y<figure.Shoulder) {
                     std::array<float,3> bary{};
-                    if (const auto face=ClosestBodyTriangle(p,triangles,0,bary)) {
+                    if (const auto face=ClosestBodyTriangle(p,triangles,0,bary,p.Z>chestCenter.Z)) {
                         std::array<float,3> skin{};
                         for (unsigned corner=0;corner<3;++corner) {
                             const auto& v=*face->Vertices[corner];
@@ -496,7 +589,7 @@ ClothMaterial Fabric(GarmentStyle style) {
         material.SurfaceDensity = .40f; material.BendCompliance = .85f; material.StretchCompliance = .00000022f;
     } else if (style == GarmentStyle::Hoodie) {
         material.SurfaceDensity = .32f; material.BendCompliance = 1.55f; material.Damping = 8.f;
-        material.StretchCompliance = .0000011f; material.SolverIterations = 4;
+        material.StretchCompliance = .0000011f; material.SolverIterations = 7;
     } else if (style == GarmentStyle::PleatedSkirt) {
         material.SurfaceDensity = .16f; material.BendCompliance = 1.22f; material.Damping = 3.4f;
     } else if (style == GarmentStyle::GymShorts) {
@@ -584,6 +677,34 @@ GarmentFigure::GarmentFigure(const ModelAsset& body)
 Vec3 GarmentFigure::Joint(std::string_view name) const {
     return Pose.Global.at(JointIndex(Skeleton,name)).TransformPoint({});
 }
+std::vector<Vec3> GarmentFigure::SkirtRing(float y,unsigned sides,float gap) const {
+    const auto points=Slice(BodyMesh,y,false);
+    const auto section=SectionBounds(points,false,Joint("Pelvis"));
+    // A continuous skirt spans the inner thighs. Offset the convex support
+    // planes of the measured section, then intersect them with each panel ray.
+    struct SupportPlane { float X,Z,Distance; };
+    std::vector<SupportPlane> planes;
+    planes.reserve(sides);
+    for (unsigned i=0;i<sides;++i) {
+        const float angle=2*std::numbers::pi_v<float>*i/sides;
+        const float x=std::sin(angle),z=std::cos(angle);
+        float support=0;
+        for (const auto p:points) { support=std::max(support,(p.X-section.X)*x+(p.Z-section.Z)*z); }
+        planes.push_back({x,z,support+gap});
+    }
+    std::vector<Vec3> ring;
+    ring.reserve(sides);
+    for (const auto ray:planes) {
+        float radius=std::numeric_limits<float>::max();
+        for (const auto plane:planes) {
+            const float dot=ray.X*plane.X+ray.Z*plane.Z;
+            if (dot>0) { radius=std::min(radius,plane.Distance/dot); }
+        }
+        ring.push_back({section.X+ray.X*radius,y,section.Z+ray.Z*radius});
+    }
+    return ring;
+}
+
 GarmentSection GarmentFigure::Section(float y, int side) const {
     auto points = Slice(BodyMesh,y,false);
     if (side) {
@@ -619,6 +740,31 @@ Bounds GarmentFigure::Foot(int side) const {
 
 const char* GarmentName(GarmentStyle style) { return Style(style).Name; }
 const char* GarmentSourceFilename(GarmentStyle style) { return Style(style).SourceFilename; }
+std::span<const GarmentCatalogEntry> GarmentCatalog() noexcept {
+    using enum GarmentStyle;
+    static constexpr auto entries=[] {
+        constexpr std::array variants{
+            GarmentCatalogEntry{"Jogger sweatpants","jogger-sweatpants.glb",WideLegJeans},
+            GarmentCatalogEntry{"Black ankle boots","black-ankle-boot.glb",Sneaker},
+            GarmentCatalogEntry{"Leather work boots","leather-work-boot.glb",Sneaker},
+            GarmentCatalogEntry{"Long maxi skirt","long-maxi-skirt.glb",PleatedSkirt},
+            GarmentCatalogEntry{"Blue polo shirt","low-poly-blue-polo-shirt.glb",CrewNeckTee},
+            GarmentCatalogEntry{"Crewneck sweatshirt","crewneck-sweatshirt.glb",Hoodie},
+            GarmentCatalogEntry{"Denim mini skirt","denim-mini-skirt.glb",PleatedSkirt},
+            GarmentCatalogEntry{"Denim shorts","denim-shorts.glb",GymShorts}
+        };
+        std::array<GarmentCatalogEntry,std::size(Styles)-1+variants.size()> list{};
+        std::size_t next=0;
+        for (unsigned i=0;i<std::size(Styles);++i) {
+            if (*Styles[i].SourceFilename) {
+                list[next++]={Styles[i].Name,Styles[i].SourceFilename,static_cast<GarmentStyle>(i)};
+            }
+        }
+        for (const auto& entry:variants) { list[next++]=entry; }
+        return list;
+    }();
+    return entries;
+}
 GarmentRegion GetGarmentRegion(GarmentStyle style) { return Style(style).Region; }
 bool IsFabricGarment(GarmentStyle style) { return Style(style).Fabric; }
 
@@ -653,8 +799,17 @@ ModelHandle MakeGarmentModel(const ModelHandle& body, const GarmentSpec& spec) {
         throw std::invalid_argument("Garment dimensions are outside the supported range.");
     }
     const bool custom = spec.Style == GarmentStyle::Custom;
-    const bool authored = !custom && bool(spec.Source);
     const auto region = custom ? spec.Region : GetGarmentRegion(spec.Style);
+    const bool close=fit.Fabric==GarmentFabric::BodyHugging;
+    const bool longGarment=spec.Style==GarmentStyle::Dress || spec.Style==GarmentStyle::HoodedCloak;
+    if (longGarment && close) {
+        throw std::invalid_argument("Dress and hooded cloak use the standard fabric fit.");
+    }
+    if ((fit.Fabric!=GarmentFabric::Standard && !close) ||
+        (close && (!fit.FollowBody || (region!=GarmentRegion::UpperBody && region!=GarmentRegion::LowerBody)))) {
+        throw std::invalid_argument("Choose a body-fitted fabric garment for the body-hugging preset.");
+    }
+    const bool authored = !custom && bool(spec.Source);
     const bool cloth = fit.SimulateCloth && (custom || IsFabricGarment(spec.Style));
     if (custom || authored) {
         if (custom) { spec.CustomFabric.Validate(); }
@@ -729,6 +884,17 @@ ModelHandle MakeGarmentModel(const ModelHandle& body, const GarmentSpec& spec) {
     data->Pins = std::move(pattern.Pins);
     data->UsesCloth = cloth;
     data->Fabric = custom ? spec.CustomFabric : Fabric(spec.Style);
+    if (close) {
+        auto& fabric=data->Fabric;
+        fabric.StretchCompliance=std::min(fabric.StretchCompliance,2e-7f);
+        fabric.BendCompliance=std::min(fabric.BendCompliance,.8f);
+        fabric.Damping=std::max(fabric.Damping,6.f);
+        fabric.SolverIterations=std::max(fabric.SolverIterations,7u);
+        if (!custom) { fabric.Thickness=.003f; }
+        if (spec.Style!=GarmentStyle::PleatedSkirt) {
+            detail::FitCloseFabric(pattern.Mesh,figure.BodyMesh,fabric.Thickness+.003f);
+        }
+    }
     data->FittedShoeLengthMm = pattern.ShoeLengthMm;
     auto& fitReport = data->FitReport;
     fitReport.Requested = fit;
@@ -741,7 +907,10 @@ ModelHandle MakeGarmentModel(const ModelHandle& body, const GarmentSpec& spec) {
         fitReport.ShoeLengthIncreasedForClearance = fit.FollowBody &&
             fitReport.AppliedShoeLengthMm > fitReport.ShoeLengthAfterGradingMm+.001f;
     }
-    if (cloth) { Colliders(*data,figure,region); }
+    if (cloth) {
+        Colliders(*data,figure,region);
+        if (longGarment) { Colliders(*data,figure,GarmentRegion::LowerBody); }
+    }
     BindGarment(pattern,figure,*data,region);
     BindSleeves(pattern,figure,*body,spec.Style);
     if (!pattern.ChestAnchors.empty()) {
@@ -755,13 +924,14 @@ ModelHandle MakeGarmentModel(const ModelHandle& body, const GarmentSpec& spec) {
     detail::FinishGarmentMesh(pattern.Mesh);
     if (authored) {
         auto proxy = cloth ? std::make_shared<GarmentSimulationMesh>() : nullptr;
-        auto render = detail::FitAuthoredGarment(spec,figure,*body,pattern,proxy.get(),data->HeelLiftMeters);
+        auto render = detail::FitAuthoredGarment(spec,figure,*body,pattern,proxy.get());
         if (proxy) {
             proxy->Geometry = std::move(pattern.Mesh);
             data->SimulationMesh = std::move(proxy);
         } else { data->Pins.clear(); }
         pattern.Mesh = std::move(render);
     }
+    if (spec.Style==GarmentStyle::HighHeel) { MeasureHeels(*data,pattern.Mesh,figure); }
     auto model = std::make_shared<ModelAsset>();
     model->Format = AssetFormat::Custom;
     model->Nodes = body->Nodes;

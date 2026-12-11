@@ -21,20 +21,24 @@ layout(binding=0) uniform sampler rendered_sampler;
 vec3 scene_color(vec2 uv) {
     return textureLod(sampler2D(rendered_texture,rendered_sampler),uv,0.0).rgb;
 }
+float edge_luma(vec3 color) {
+    return sqrt(max(dot(color,vec3(.2126,.7152,.0722)),0.0));
+}
 vec3 fxaa(vec2 uv, vec2 pixel, vec3 center) {
-    vec3 luma=vec3(.299,.587,.114);
     vec3 nw=scene_color(uv+vec2(-1,-1)*pixel);
     vec3 ne=scene_color(uv+vec2(1,-1)*pixel);
     vec3 sw=scene_color(uv+vec2(-1,1)*pixel);
     vec3 se=scene_color(uv+vec2(1,1)*pixel);
-    float lnw=dot(nw,luma),lne=dot(ne,luma),lsw=dot(sw,luma),lse=dot(se,luma),lm=dot(center,luma);
+    float lnw=edge_luma(nw),lne=edge_luma(ne),lsw=edge_luma(sw),lse=edge_luma(se),lm=edge_luma(center);
     float low=min(lm,min(min(lnw,lne),min(lsw,lse))),high=max(lm,max(max(lnw,lne),max(lsw,lse)));
+    // Retain low-contrast texture detail and avoid extra edge taps on flat areas.
+    if (high-low<max(.043,high*.125)) {return center;}
     vec2 dir=vec2(-((lnw+lne)-(lsw+lse)),(lnw+lsw)-(lne+lse));
     float reduce=max((lnw+lne+lsw+lse)*.03125,.0078125);
     dir=clamp(dir/(min(abs(dir.x),abs(dir.y))+reduce),vec2(-8),vec2(8))*pixel;
     vec3 a=.5*(scene_color(uv-dir/6.0)+scene_color(uv+dir/6.0));
     vec3 b=a*.5+.25*(scene_color(uv-dir*.5)+scene_color(uv+dir*.5));
-    float lb=dot(b,luma);
+    float lb=edge_luma(b);
     return (lb<low || lb>high) ? a:b;
 }
 vec3 reinhard(vec3 hdr) {
@@ -44,12 +48,14 @@ vec3 reinhard(vec3 hdr) {
 @end
 @fs post_fs
 @include_block post_color
-layout(binding=0) uniform post_params {vec4 post_options;};
+layout(binding=0) uniform post_params {vec4 post_options;}; // Reciprocal size, HDR mapping, FXAA.
 in vec2 uv;
 out vec4 frag_color;
 void main() {
-    vec3 center=scene_color(uv);
-    frag_color=vec4(post_options.z > .5 ? center:reinhard(fxaa(uv,post_options.xy,center)),1);
+    vec4 center=textureLod(sampler2D(rendered_texture,rendered_sampler),uv,0.0);
+    vec3 color=post_options.w > .5 ? fxaa(uv,post_options.xy,center.rgb) : center.rgb;
+    if (post_options.z > .5) {color=reinhard(color);}
+    frag_color=vec4(color,center.a);
 }
 @end
 @program post present_vs post_fs
@@ -60,6 +66,7 @@ layout(binding=0) uniform cinematic_params {
     vec4 frame_options;  // inverse width/height, HDR, exposure multiplier
     vec4 mask_options;   // vignette amount, bar height, fade opacity, flare amount
     vec4 lens_options;   // flare threshold, f-stop, focal length (m), blur limit (px)
+    vec4 filter_options; // FXAA enable.
 };
 in vec2 uv;
 out vec4 frag_color;
@@ -98,7 +105,7 @@ vec4 compose(vec3 color) {
 void main() {
     if (masked()) {frag_color=vec4(0,0,0,1);return;}
     vec3 color=scene_color(uv);
-    if (frame_options.z > .5) {color=fxaa(uv,frame_options.xy,color);}
+    if (filter_options.x > .5) {color=fxaa(uv,frame_options.xy,color);}
     frag_color=compose(color);
 }
 @end
@@ -171,7 +178,7 @@ void main() {
             weight_sum+=weight;
         }
         color=mix(color,sum/weight_sum,smoothstep(.5,1.5,radius));
-    } else if (frame_options.z > .5) {
+    } else if (filter_options.x > .5) {
         color=fxaa(uv,frame_options.xy,color);
     }
     frag_color=compose(color);

@@ -48,21 +48,23 @@ bool UsesCinematicPost(const Camera& camera) {
 }
 
 bool UsesDepthOfField(const Camera& camera, int samples) {
+    return camera.Projection == CameraProjection::Perspective && camera.Cinematic.FocusMode != DepthOfFieldMode::Off &&
+        camera.Cinematic.MaxBlurPixels != 0 && CanReduceSceneDepth(samples);
+}
+
+bool CanReduceSceneDepth(int samples) {
 #if defined(__EMSCRIPTEN__)
-    (void)camera;
     (void)samples;
     return false;
 #else
-    if (camera.Projection != CameraProjection::Perspective || camera.Cinematic.FocusMode == DepthOfFieldMode::Off ||
-        camera.Cinematic.MaxBlurPixels == 0) { return false; }
     const auto reduced = sg_query_pixelformat(SG_PIXELFORMAT_R32F);
     return reduced.render && reduced.sample && sg_query_pixelformat(sg_query_desc().environment.defaults.depth_format).sample &&
            (samples == 1 || sg_query_features().msaa_texture_bindings);
 #endif
 }
 
-std::uint64_t CinematicTargetBytes(int width, int height, bool hdr, bool depthOfField) {
-    return (hdr ? 0 : 4ull*width*height) +
+std::uint64_t CinematicTargetBytes(int width, int height, bool sharedPostTarget, bool depthOfField) {
+    return (sharedPostTarget ? 0 : 4ull*width*height) +
            (depthOfField ? 4ull*((width+1)/2)*((height+1)/2) : 0);
 }
 
@@ -110,23 +112,21 @@ void CinematicPost::Program::Init(const sg_shader_desc& shader, sg_pixel_format 
     Require(sg_query_pipeline_state(Pipeline) == SG_RESOURCESTATE_VALID, "Cannot create cinematic pipeline.");
 }
 
-CinematicPost::CinematicPost(int width, int height, bool hdr, sg_image sceneDepth)
-    : width_(width), height_(height), hdr_(hdr) {
-    const auto backend = sg_query_backend();
-    const auto outputFormat = sg_query_desc().environment.defaults.color_format;
-    if (!hdr_) { output_.Init(width, height, outputFormat, "cinematic-output"); }
-    if (!sceneDepth.id) {
-        effect_.Init(*cinematic_shader_desc(backend), outputFormat, "cinematic-post");
-        return;
+struct SceneDepthResolve::Impl {
+    CinematicPost::Target Reduced;
+    CinematicPost::Program Program;
+    sg_view Source{};
+    sg_sampler Nearest{};
+    ~Impl() {
+        if (Source.id) { sg_destroy_view(Source); }
+        if (Nearest.id) { sg_destroy_sampler(Nearest); }
     }
+};
+
+SceneDepthResolve::SceneDepthResolve(int width,int height,sg_image sceneDepth) : impl_(std::make_unique<Impl>()) {
 #if !defined(__EMSCRIPTEN__)
-    reduced_.Init((width+1)/2, (height+1)/2, SG_PIXELFORMAT_R32F, "cinematic-half-depth");
-    auto effect = *cinematic_dof_shader_desc(backend);
-    effect.views[VIEW_focus_depth_texture].texture.sample_type = SG_IMAGESAMPLETYPE_UNFILTERABLE_FLOAT;
-    effect.views[VIEW_autofocus_depth_texture].texture.sample_type = SG_IMAGESAMPLETYPE_UNFILTERABLE_FLOAT;
-    effect.samplers[SMP_focus_depth_sampler].sampler_type = SG_SAMPLERTYPE_NONFILTERING;
-    effect.samplers[SMP_autofocus_depth_sampler].sampler_type = SG_SAMPLERTYPE_NONFILTERING;
-    effect_.Init(effect, outputFormat, "cinematic-dof");
+    impl_->Reduced.Init((width+1)/2,(height+1)/2,SG_PIXELFORMAT_R32F,"resolved-half-depth");
+    const auto backend=sg_query_backend();
     const bool multisampled = sg_query_image_desc(sceneDepth).sample_count > 1;
     auto depth = *(multisampled ? depth_reduce_msaa_shader_desc(backend) : depth_reduce_shader_desc(backend));
     const auto slot = multisampled ? VIEW_scene_depth_msaa : VIEW_scene_depth;
@@ -135,47 +135,64 @@ CinematicPost::CinematicPost(int width, int height, bool hdr, sg_image sceneDept
 #if defined(__APPLE__)
     depth.fragment_func.source = multisampled ? metalDepthReduceMsaa : metalDepthReduce;
 #endif
-    depthReduce_.Init(depth, SG_PIXELFORMAT_R32F, "cinematic-depth-reduce");
+    impl_->Program.Init(depth,SG_PIXELFORMAT_R32F,"scene-depth-reduce");
     sg_view_desc view{};
     view.texture.image = sceneDepth;
     sg_sampler_desc sampler{};
     sampler.min_filter = sampler.mag_filter = SG_FILTER_NEAREST;
     sampler.wrap_u = sampler.wrap_v = SG_WRAP_CLAMP_TO_EDGE;
-    try {
-        sceneDepth_ = sg_make_view(view);
-        nearest_ = sg_make_sampler(sampler);
-        Require(sg_query_view_state(sceneDepth_) == SG_RESOURCESTATE_VALID && sg_query_sampler_state(nearest_) == SG_RESOURCESTATE_VALID,
-                "Cannot create cinematic depth bindings.");
-    } catch (...) {
-        if (sceneDepth_.id) { sg_destroy_view(sceneDepth_); }
-        if (nearest_.id) { sg_destroy_sampler(nearest_); }
-        throw;
-    }
+    impl_->Source=sg_make_view(view);
+    impl_->Nearest=sg_make_sampler(sampler);
+    Require(sg_query_view_state(impl_->Source) == SG_RESOURCESTATE_VALID && sg_query_sampler_state(impl_->Nearest) == SG_RESOURCESTATE_VALID,
+            "Cannot create opaque depth bindings.");
+#else
+    (void)width;(void)height;(void)sceneDepth;
 #endif
 }
 
-CinematicPost::~CinematicPost() {
-    if (sceneDepth_.id) { sg_destroy_view(sceneDepth_); }
-    if (nearest_.id) { sg_destroy_sampler(nearest_); }
+SceneDepthResolve::~SceneDepthResolve()=default;
+sg_view SceneDepthResolve::Texture() const noexcept {return impl_->Reduced.Texture;}
+sg_sampler SceneDepthResolve::Sampler() const noexcept {return impl_->Nearest;}
+sg_image SceneDepthResolve::Image() const noexcept {return impl_->Reduced.Image;}
+void SceneDepthResolve::Draw() const {
+#if !defined(__EMSCRIPTEN__)
+    sg_pass pass{};
+    pass.attachments.colors[0]=impl_->Reduced.Attachment;
+    pass.action.colors[0].load_action=SG_LOADACTION_DONTCARE;
+    sg_bindings bindings{};
+    static_assert(VIEW_scene_depth == VIEW_scene_depth_msaa);
+    bindings.views[VIEW_scene_depth]=impl_->Source;
+    bindings.samplers[SMP_scene_depth_sampler]=impl_->Nearest;
+    sg_begin_pass(pass);
+    sg_apply_pipeline(impl_->Program.Pipeline);
+    sg_apply_bindings(bindings);
+    sg_draw(0,3,1);
+    sg_end_pass();
+#endif
 }
 
-void CinematicPost::Draw(const Camera& camera, float aspect, sg_view color, sg_sampler linear, sg_view hdrOutput) const {
+CinematicPost::CinematicPost(int width,int height,bool hdr,bool sharedPostTarget,sg_image sceneDepth)
+    : width_(width),height_(height),hdr_(hdr) {
+    const auto backend=sg_query_backend();
+    const auto format=sg_query_desc().environment.defaults.color_format;
+    if (!sharedPostTarget) {output_.Init(width,height,format,"cinematic-output");}
+    if (!sceneDepth.id) {effect_.Init(*cinematic_shader_desc(backend),format,"cinematic-post");return;}
+#if !defined(__EMSCRIPTEN__)
+    depth_=std::make_unique<SceneDepthResolve>(width,height,sceneDepth);
+    auto effect=*cinematic_dof_shader_desc(backend);
+    effect.views[VIEW_focus_depth_texture].texture.sample_type=SG_IMAGESAMPLETYPE_UNFILTERABLE_FLOAT;
+    effect.views[VIEW_autofocus_depth_texture].texture.sample_type=SG_IMAGESAMPLETYPE_UNFILTERABLE_FLOAT;
+    effect.samplers[SMP_focus_depth_sampler].sampler_type=SG_SAMPLERTYPE_NONFILTERING;
+    effect.samplers[SMP_autofocus_depth_sampler].sampler_type=SG_SAMPLERTYPE_NONFILTERING;
+    effect_.Init(effect,format,"cinematic-dof");
+#endif
+}
+CinematicPost::~CinematicPost()=default;
+
+void CinematicPost::Draw(const Camera& camera, float aspect, sg_view color, sg_sampler linear, sg_view sharedOutput, bool fxaa) const {
     const bool dof = HasDepthOfField();
 #if !defined(__EMSCRIPTEN__)
-    if (dof) {
-        sg_pass pass{};
-        pass.attachments.colors[0] = reduced_.Attachment;
-        pass.action.colors[0].load_action = SG_LOADACTION_DONTCARE;
-        sg_bindings bindings{};
-        static_assert(VIEW_scene_depth == VIEW_scene_depth_msaa);
-        bindings.views[VIEW_scene_depth] = sceneDepth_;
-        bindings.samplers[SMP_scene_depth_sampler] = nearest_;
-        sg_begin_pass(pass);
-        sg_apply_pipeline(depthReduce_.Pipeline);
-        sg_apply_bindings(bindings);
-        sg_draw(0, 3, 1);
-        sg_end_pass();
-    }
+    if (dof) {depth_->Draw();}
 #endif
 
     const auto& c = camera.Cinematic;
@@ -188,18 +205,19 @@ void CinematicPost::Draw(const Camera& camera, float aspect, sg_view color, sg_s
     params.frame_options = {1.f/width_, 1.f/height, hdr_ ? 1.f : 0.f, exposure};
     params.mask_options = {c.Vignette, bars, camera.Effects.FadeOpacity(), c.LensFlare};
     params.lens_options = {c.FlareThreshold, c.Aperture, focalLength, std::min(12.f, c.MaxBlurPixels*height/720.f)};
+    params.filter_options = {fxaa ? 1.f : 0.f,0,0,0};
     focus_params_t focus{};
     focus.focus_options = {camera.NearPlane, camera.FarPlane, c.FocusDistance, c.FocusMode == DepthOfFieldMode::Auto ? 1.f : 0.f};
 
     sg_pass pass{};
-    pass.attachments.colors[0] = hdr_ ? hdrOutput : output_.Attachment;
+    pass.attachments.colors[0] = sharedOutput.id ? sharedOutput : output_.Attachment;
     pass.action.colors[0].load_action = SG_LOADACTION_DONTCARE;
     sg_bindings bindings{};
     bindings.views[VIEW_rendered_texture] = color;
     bindings.samplers[SMP_rendered_sampler] = linear;
     if (dof) {
-        bindings.views[VIEW_focus_depth_texture] = bindings.views[VIEW_autofocus_depth_texture] = reduced_.Texture;
-        bindings.samplers[SMP_focus_depth_sampler] = bindings.samplers[SMP_autofocus_depth_sampler] = nearest_;
+        bindings.views[VIEW_focus_depth_texture] = bindings.views[VIEW_autofocus_depth_texture] = depth_->Texture();
+        bindings.samplers[SMP_focus_depth_sampler] = bindings.samplers[SMP_autofocus_depth_sampler] = depth_->Sampler();
     }
     sg_begin_pass(pass);
     sg_apply_pipeline(effect_.Pipeline);

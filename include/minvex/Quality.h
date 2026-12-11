@@ -37,6 +37,7 @@ struct RenderSettings {
     bool Lod = false;
     float LodBias = 0;
     bool PostProcessing = false;
+    bool Fxaa = false; // Screen-space edge filtering, independent of the HDR target.
     bool Instancing=true;
     TextureCompression Compression=TextureCompression::Auto;
     bool Pbr = false;
@@ -60,6 +61,7 @@ struct QualityOverrides {
     std::optional<bool> Lod;
     std::optional<float> LodBias;
     std::optional<bool> PostProcessing;
+    std::optional<bool> Fxaa;
     std::optional<bool> Instancing;
     std::optional<TextureCompression> Compression;
     std::optional<bool> Pbr;
@@ -100,12 +102,14 @@ struct QualityState {
 };
 
 QualityProfile MakeQualityProfile(QualityPreset preset);
+// Startup profile for new viewers and editor viewports. Device fallbacks are reported in QualityState.
+QualityProfile MakeDefaultQualityProfile();
 RenderSettings QualityPresetSettings(QualityPreset preset);
 Result<RenderSettings> ExpandQuality(const QualityProfile& profile); // Syntactic validation only.
 Result<QualityState> ResolveQuality(const QualityProfile& profile, const QualityCapabilities& capabilities,
                                    int outputWidth, int outputHeight);
 std::uint64_t RenderTargetBytes(const RenderSettings& settings, int width, int height);
-// CPU-only profile IO, independent of Scene and Editor (.mvxquality.json writer v2, reader v1..v2).
+// CPU-only profile IO. Independent FXAA or supersampling requires v3; readers accept v1..v3.
 Result<void> SaveQuality(const QualityProfile& profile, const std::filesystem::path& path);
 Result<QualityProfile> LoadQuality(const std::filesystem::path& path);
 

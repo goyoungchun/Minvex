@@ -2,6 +2,7 @@
 
 #include <cgltf.h>
 #include <stb_image.h>
+#include <src/webp/decode.h>
 
 #include <algorithm>
 #include <cmath>
@@ -347,13 +348,15 @@ void ImportMaterials(Context& context, const cgltf_data& data) {
                 return;
             }
             const auto& sourceTexture = *view.texture;
-            if (!sourceTexture.image) {
-                constexpr auto reason = "Texture has no PNG/JPEG fallback image.";
+            const auto* selectedImage=sourceTexture.has_webp ? sourceTexture.webp_image : sourceTexture.image;
+            if (sourceTexture.has_webp && !selectedImage) { Invalid("EXT_texture_webp requires an image source."); }
+            if (!selectedImage) {
+                constexpr auto reason = "Texture has no supported image source.";
                 if (!optionalMap) { Unsupported(reason); }
                 model.Warnings.push_back(std::string("Ignored ") + optionalMap + " texture. " + reason);
                 return;
             }
-            const auto imageIndex = cgltf_image_index(&data, sourceTexture.image);
+            const auto imageIndex = cgltf_image_index(&data, selectedImage);
             const auto textureIndex = cgltf_texture_index(&data, view.texture);
             auto& texture = model.Textures[textureIndex];
             texture.ImageIndex = imageIndex;
@@ -374,7 +377,7 @@ void ImportMaterials(Context& context, const cgltf_data& data) {
                 else if (sampler->mag_filter != cgltf_filter_type_undefined && sampler->mag_filter != cgltf_filter_type_linear) { Invalid("Invalid texture magnification filter."); }
             }
             if (!decoded[imageIndex]) {
-                const auto& image = *sourceTexture.image;
+                const auto& image = *selectedImage;
                 std::vector<std::uint8_t> encoded;
                 if (image.uri) {
                     try {encoded=ReadUri(context,image.uri);}
@@ -400,16 +403,31 @@ void ImportMaterials(Context& context, const cgltf_data& data) {
                 if (encoded.empty() || encoded.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) { Invalid("Invalid encoded image size."); }
                 int width = 0, height = 0, channels = 0;
                 const auto byteCount = static_cast<int>(encoded.size());
-                if (stbi_is_hdr_from_memory(encoded.data(),byteCount) ||
+                if (sourceTexture.has_webp) {
+                    WebPBitstreamFeatures features{};
+                    if (WebPGetFeatures(encoded.data(),encoded.size(),&features)!=VP8_STATUS_OK || features.has_animation) {
+                        Invalid("EXT_texture_webp requires a valid static WebP image.");
+                    }
+                    width=features.width;
+                    height=features.height;
+                } else if (stbi_is_hdr_from_memory(encoded.data(),byteCount) ||
                     !stbi_info_from_memory(encoded.data(),byteCount,&width,&height,&channels)) {
                     Invalid("Image is not a supported PNG/JPEG.");
                 }
                 if (width <= 0 || height <= 0 || width > model.Settings.MaxImageDimension || height > model.Settings.MaxImageDimension) { Limit("Texture exceeds MaxImageDimension."); }
                 const auto decodedSize = static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4;
                 context.Reserve(decodedSize);
-                std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(stbi_load_from_memory(encoded.data(), byteCount, &width, &height, &channels, 4), stbi_image_free);
-                if (!pixels) { Invalid("PNG/JPEG decoding failed."); }
-                model.Images[imageIndex] = {width, height, {pixels.get(), pixels.get() + decodedSize}};
+                if (sourceTexture.has_webp) {
+                    std::vector<std::uint8_t> pixels(decodedSize);
+                    if (!WebPDecodeRGBAInto(encoded.data(),encoded.size(),pixels.data(),pixels.size(),width*4)) {
+                        Invalid("WebP decoding failed.");
+                    }
+                    model.Images[imageIndex]={width,height,std::move(pixels)};
+                } else {
+                    std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(stbi_load_from_memory(encoded.data(), byteCount, &width, &height, &channels, 4), stbi_image_free);
+                    if (!pixels) { Invalid("PNG/JPEG decoding failed."); }
+                    model.Images[imageIndex] = {width, height, {pixels.get(), pixels.get() + decodedSize}};
+                }
                 decoded[imageIndex] = true;
             }
             if (!missing[imageIndex]) { slot = textureIndex; }
@@ -603,7 +621,8 @@ std::shared_ptr<ModelAsset> ImportGltf(const std::filesystem::path& path, const 
     if (!data->asset.version || std::string_view(data->asset.version) != "2.0") { Unsupported("Only glTF 2.0 is supported."); }
     for (std::size_t i = 0; i < data->extensions_required_count; ++i) {
         const std::string_view extension = data->extensions_required[i];
-        if (extension != "KHR_materials_unlit" && extension != "KHR_materials_emissive_strength") {
+        if (extension != "KHR_materials_unlit" && extension != "KHR_materials_emissive_strength" &&
+            extension != "EXT_texture_webp") {
             Unsupported(std::string("Unsupported required extension: ") + data->extensions_required[i]);
         }
     }

@@ -292,7 +292,7 @@ export async function createViewer(options = {}) {
   let module, host, viewer;
   try {
     module = await createModule(options.moduleOptions ?? {}); host = new module.WebHost();
-    const result = JSON.parse(host.command(jsonString({op: 'initialize', selector: `#${CSS.escape(canvas.id)}`, width: Math.max(1, canvas.width), height: Math.max(1, canvas.height), quality: options.quality ?? 'low'})));
+    const result = JSON.parse(host.command(jsonString({op: 'initialize', selector: `#${CSS.escape(canvas.id)}`, width: Math.max(1, canvas.width), height: Math.max(1, canvas.height), quality: options.quality ?? 'default'})));
     if (result.error) throw failure(result.error.code, result.error.message, result.error);
     viewer = new Viewer(module, host, canvas, options); viewer.render();
     if (options.autoStart !== false) viewer.start();
