@@ -295,7 +295,7 @@ struct Refinement {
     ContactMesh Mesh;
     const GarmentContactSurface& Body;
     std::span<const GarmentContactSurface> Layers;
-    float Tolerance, Limit;
+    float Tolerance, Limit, LateTolerance;
     std::vector<DepthBounds> Depths;
     std::span<const char> Pending;
 
@@ -398,9 +398,7 @@ void RefinePatch(Refinement& state,std::span<ActiveFace> active,std::span<std::s
                 };
                 auto point=sample();
                 auto hit=queries.Query(point,tolerance);
-                // Limit follow-up work to changed faces still above the
-                // public inspection threshold, keeping all seven tests.
-                if (!hit || (pass>=fullPasses && hit->Depth<=.001f)) { continue; }
+                if (!hit || (pass>=fullPasses && hit->Depth<=state.LateTolerance)) { continue; }
                 lastClear=0;
                 for (std::size_t i=0;i<roots.size();++i) {
                     if (weights[i]==0) { continue; }
@@ -425,10 +423,10 @@ void RefinePatch(Refinement& state,std::span<ActiveFace> active,std::span<std::s
 }
 
 void RefineBodyContacts(ContactMesh mesh,const GarmentContactSurface& body,std::span<const GarmentContactSurface> layers,
-                        std::span<const char> pending,float tolerance) {
+                        std::span<const char> pending,float tolerance,float lateTolerance=.001f) {
     std::vector<ActiveFace> active;
     std::vector<std::size_t> updated(mesh.Vertices.size(),1);
-    Refinement state{mesh,body,layers,tolerance,tolerance,std::vector<DepthBounds>(mesh.Triangles.size()),pending};
+    Refinement state{mesh,body,layers,tolerance,tolerance,lateTolerance,std::vector<DepthBounds>(mesh.Triangles.size()),pending};
     std::vector<std::size_t> contacts;
     for (std::size_t i=0;i<pending.size();++i) {
         if (pending[i]) { contacts.push_back(i); }
@@ -655,6 +653,13 @@ void ResolveBoxContacts(ContactMesh mesh, std::span<const Vertex> previous, std:
 }
 
 } // namespace
+
+void RefineClothBodyPatch(std::span<Vertex> vertices,std::span<const Triangle> triangles,
+                          std::span<const std::uint32_t> seamRoots,
+                          std::span<const std::vector<std::uint32_t>> incidentFaces,
+                          const GarmentContactSurface& body,std::span<const char> pending,float tolerance) {
+    RefineBodyContacts({vertices,triangles,seamRoots,incidentFaces},body,{},pending,tolerance,tolerance);
+}
 
 void ResolveClothMeshContacts(std::span<Vertex> vertices, std::span<const Vertex> previous,
                               std::span<const Triangle> triangles, std::span<const std::uint32_t> seamRoots,

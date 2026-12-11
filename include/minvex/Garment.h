@@ -80,6 +80,7 @@ struct GarmentLayerContactReport {
 struct GarmentRenderAttachment {
     std::uint32_t Triangle; // Simulation triangle index.
     std::array<float,3> Weights;
+    float SkinFollow = 0; // Collar and other structured trim follow their skinned frame.
 };
 
 struct GarmentSimulationMesh {

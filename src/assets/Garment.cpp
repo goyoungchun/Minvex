@@ -959,7 +959,10 @@ ModelHandle MakeGarmentModel(const ModelHandle& body, const GarmentSpec& spec) {
             AddFabricTexture(*model,material,pattern.Mesh,spec.Style == GarmentStyle::WideLegJeans);
         }
     }
-    if (cloth || (!custom && !authored)) { model->Materials[materialIndex].DoubleSided = true; }
+    // Generated patterns are single sheets. Imported meshes can have a
+    // separate lining whose back faces overlap the outside at a folded hem.
+    // Keep the source culling rule for those meshes.
+    if (!custom && !authored) { model->Materials[materialIndex].DoubleSided = true; }
     const auto p = Point(pattern.Mesh.Vertices.front());
     model->ModelBounds = {p,p};
     for (const auto& v : pattern.Mesh.Vertices) {

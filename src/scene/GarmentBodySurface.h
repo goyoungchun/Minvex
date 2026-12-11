@@ -27,6 +27,7 @@ struct SkirtEnvelope {
     static constexpr unsigned Sectors=32, Rows=40;
     Vec3 Origin, Up, Side, Forward;
     float Bottom, Step, Gap;
+    float WaistHold=0;
     std::array<std::array<float,Sectors>,Rows> Support;
     Vec3 Project(Vec3 point) const;
 };

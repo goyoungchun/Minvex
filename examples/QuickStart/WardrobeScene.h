@@ -82,11 +82,12 @@ inline void ResetBody(lv::Scene& scene,const BodyRig& avatar) {
     scene.SetTransform(avatar.Body,avatar.Station);
 }
 
+enum class HandContacts { AvoidBody, SupportSampledHands, PlaceHandsOnLap };
+
 // Fit the sampled hands to the posed thighs before the clothes see the body.
-// This controller owns the example player's IK layer. Never feed the corrected
-// pose back into the next sample or a seek would depend on previous frames.
+// Start from the sampled pose so a seek is independent of prior IK results.
 inline lv::EvaluatedPose FitHandsToLap(lv::Scene& scene,const BodyRig& avatar,
-                                      std::optional<lv::Bounds> obstacle={}) {
+                                      std::optional<lv::Bounds> obstacle={},HandContacts contacts=HandContacts::AvoidBody) {
     const auto wearer=avatar.Body;
     auto& player=scene.GetAnimation(wearer);
     const auto& model=*player.Model();
@@ -98,7 +99,10 @@ inline lv::EvaluatedPose FitHandsToLap(lv::Scene& scene,const BodyRig& avatar,
         return it==skeleton.Joints.end() ? lv::NoJoint : static_cast<lv::JointId>(it-skeleton.Joints.begin());
     };
     const auto point=[&](lv::JointId id){return pose.Global[id].TransformPoint({});};
-    auto rig=avatar.Avoidance;
+    const bool avoidBody=contacts==HandContacts::AvoidBody;
+    const bool placeSeatedHands=contacts==HandContacts::PlaceHandsOnLap;
+    const bool alignWithKnee=avoidBody || placeSeatedHands;
+    auto rig=avoidBody ? avatar.Avoidance : std::nullopt;
     if (rig && obstacle) { rig->Boxes.push_back(*obstacle); }
     const auto canRotate=[&](lv::JointId id) {
         const auto& bone=skeleton.Joints[id];
@@ -129,7 +133,7 @@ inline lv::EvaluatedPose FitHandsToLap(lv::Scene& scene,const BodyRig& avatar,
         // over the lap. Fade out sideways clearance as the thigh rises.
         auto target=wrist,pole=point(elbow);
         const auto other=joint(left ? "Hip.R":"Hip.L");
-        if (support<1 && other!=lv::NoJoint) {
+        if (avoidBody && support<1 && other!=lv::NoJoint) {
             const auto h=point(other);
             const float width=std::hypot(a.X-h.X,a.Z-h.Z);
             if (width>1e-6f) {
@@ -155,7 +159,7 @@ inline lv::EvaluatedPose FitHandsToLap(lv::Scene& scene,const BodyRig& avatar,
         float lift=0;
         // Include finger joints as well as the wrist. Keep the hand orientation
         // so the same lift clears every sample, even with curled fingers.
-        for (lv::JointId id=0;support>0 && id<skeleton.Joints.size();++id) {
+        for (lv::JointId id=0;avoidBody && support>0 && id<skeleton.Joints.size();++id) {
             auto ancestor=id;
             while (ancestor!=lv::NoJoint && ancestor!=hand) { ancestor=skeleton.Joints[ancestor].Parent; }
             if (ancestor!=hand) { continue; }
@@ -175,19 +179,26 @@ inline lv::EvaluatedPose FitHandsToLap(lv::Scene& scene,const BodyRig& avatar,
         if (other!=lv::NoJoint && otherKnee!=lv::NoJoint && support>0) {
             const auto h=point(other),k=point(otherKnee);
             const float seated=support*smooth((std::hypot(k.X-h.X,k.Z-h.Z)/length-.62f)/.28f);
-            const float nearKnee=smooth((.55f*length-std::hypot(wrist.X-b.X,wrist.Z-b.Z))/(.23f*length))*
-                                 smooth((.55f*length-std::abs(wrist.Y-b.Y))/(.23f*length));
-            const float weight=seated*nearKnee;
+            const auto finger=joint(left ? "Middle1.L":"Middle1.R");
+            const auto knuckle=finger==lv::NoJoint ? wrist : point(finger);
+            const auto palm=lv::Vec3{std::lerp(wrist.X,knuckle.X,.65f),std::lerp(wrist.Y,knuckle.Y,.65f),
+                                     std::lerp(wrist.Z,knuckle.Z,.65f)};
+            const auto contact=avoidBody ? wrist : palm;
+            const float nearKnee=smooth((.55f*length-std::hypot(contact.X-b.X,contact.Z-b.Z))/(.23f*length))*
+                                 smooth((.55f*length-std::abs(contact.Y-b.Y))/(.23f*length));
+            const float weight=seated*(placeSeatedHands ? 1.f : nearKnee);
             if (weight>0) {
-                const auto finger=joint(left ? "Middle1.L":"Middle1.R");
-                const auto knuckle=finger==lv::NoJoint ? wrist : point(finger);
-                const float x=weight*(b.X-std::lerp(wrist.X,knuckle.X,.65f));
-                const float z=weight*(b.Z-std::lerp(wrist.Z,knuckle.Z,.65f));
+                const float reach=placeSeatedHands ? .74f : 1.f;
+                const float x=alignWithKnee ? weight*(std::lerp(a.X,b.X,reach)-palm.X) : 0.f;
+                const float z=alignWithKnee ? weight*(std::lerp(a.Z,b.Z,reach)-palm.Z) : 0.f;
                 if (!lap) { lap.emplace(scene,wearer,pose); }
                 if (auto correction=lap->Lift(hand,hip,x,z);correction && std::abs(*correction)<.65f*length) {
                     target.X=wrist.X+x;
                     target.Z=wrist.Z+z;
-                    target.Y=std::lerp(target.Y,wrist.Y+*correction,weight);
+                    // A hand entering the fabric needs clearance as it
+                    // arrives, even while the lap support is still fading in.
+                    const float clearance=!alignWithKnee && *correction>0 ? smooth(weight/.78f) : weight;
+                    target.Y=std::lerp(target.Y,wrist.Y+*correction,clearance);
                     // The real knee tapers much more than its thigh capsule.
                     // Use the measured surface instead of adding both gaps.
                     if (rig) {
@@ -200,14 +211,16 @@ inline lv::EvaluatedPose FitHandsToLap(lv::Scene& scene,const BodyRig& avatar,
                     }
                     // Keep the underside of the sleeve clear of the lap as
                     // the fingers settle. The wrist stays on its contact.
-                    const auto slack=std::max(0.f,target.Y+.95f*radius-pole.Y);
-                    pole.Y+=weight*slack;
-                    pole.X+=weight*slack*(a.X-h.X)/std::max(.001f,std::hypot(a.X-h.X,a.Z-h.Z));
+                    if (alignWithKnee) {
+                        const auto slack=std::max(0.f,target.Y+.95f*radius-pole.Y);
+                        pole.Y+=weight*slack;
+                        pole.X+=weight*slack*(a.X-h.X)/std::max(.001f,std::hypot(a.X-h.X,a.Z-h.Z));
+                    }
                 }
             }
         }
         if (target.X!=wrist.X || target.Y!=wrist.Y || target.Z!=wrist.Z) {
-            goals[count++]={arm,elbow,hand,target,pole};
+            goals[count++]={arm,elbow,hand,target,alignWithKnee ? std::optional{pole} : std::nullopt};
         }
     }
     player.SetIKTargets(std::span(goals).first(count));
@@ -216,11 +229,20 @@ inline lv::EvaluatedPose FitHandsToLap(lv::Scene& scene,const BodyRig& avatar,
     return pose; // Root motion is sampled before the limb corrections.
 }
 
-inline void SampleInPlace(lv::Scene& scene,const BodyRig& avatar,std::size_t clip,double seconds) {
+enum class MotionContacts { AvoidBody, PreserveArms };
+
+inline void SampleInPlace(lv::Scene& scene,const BodyRig& avatar,std::size_t clip,double seconds,
+                          MotionContacts contacts=MotionContacts::AvoidBody) {
     auto& player=scene.GetAnimation(avatar.Body);
     if (player.Clip()!=clip) { player.Play(clip); player.Pause(); }
     player.Seek(seconds);
-    const auto hips=FitHandsToLap(scene,avatar).Global[avatar.Pelvis].TransformPoint({});
+    const bool preserve=contacts==MotionContacts::PreserveArms;
+    if (preserve) {
+        player.ClearIKTargets();
+        player.ClearFullBodyIK();
+    }
+    const auto pose=preserve ? player.Evaluate() : FitHandsToLap(scene,avatar);
+    const auto hips=pose.Global[avatar.Pelvis].TransformPoint({});
     auto transform=avatar.Station;
     transform.Position.X+=avatar.RestPelvis.X-hips.X;
     transform.Position.Z+=avatar.RestPelvis.Z-hips.Z;

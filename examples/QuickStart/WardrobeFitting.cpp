@@ -67,11 +67,12 @@ public:
         Inverse.Elements[12]=Inverse.Elements[13]=Inverse.Elements[14]=0;
     }
 
-    Quaternion At(float pitch,float roll) const {
+    Quaternion At(float pitch,float roll,float yaw=0) const {
         const float radians=std::numbers::pi_v<float>/180.f;
         const float half=.5f*roll*radians;
         const auto z=Mat4::Rotation({0,0,std::sin(half),std::cos(half)});
-        return DecomposeTRS(Inverse*z*Mat4::RotationX(pitch*radians)*Parent*Mat4::Rotation(Rest.Rotation)).Rotation;
+        return DecomposeTRS(Inverse*Mat4::RotationX(pitch*radians)*z*Mat4::RotationY(yaw*radians)*
+                            Parent*Mat4::Rotation(Rest.Rotation)).Rotation;
     }
 
     JointId Id;
@@ -138,25 +139,43 @@ AnimationClip DemoClip(const ModelAsset& model,unsigned motion) {
                 const float angle=phase*2*std::numbers::pi_v<float>;
                 const float stride=side*std::cos(angle), lift=std::max(0.f,side*std::sin(angle));
                 const float sit=bend(phase);
-                const std::array pitch=seated ? std::array{-83*sit,92*sit,-9*sit,-4-24*sit,33*sit} :
+                const std::array pitch=seated ? std::array{-83*sit,92*sit,-9*sit,-4-18*sit,0.f} :
                     std::array{-(run ? 36.f : 23.f)*stride,5+(run ? 62.f : 37.f)*lift,
-                               -lift*(run ? 23.f : 13.f),(run ? 30.f : 16.f)*stride-4,run ? 67.f : 13.f};
-                const auto q=joint.At(pitch[j],j==3 ? -side*(run && !seated ? 65.f : 71.f) : 0.f);
+                               -lift*(run ? 23.f : 13.f),(run ? 27.f : 18.f)*stride-4,0.f};
+                // Lower the upper arm before its sagittal swing. The forearm
+                // reaches forward about the transverse axis of the T-pose,
+                // which lowers with the shoulder and becomes the elbow hinge.
+                const float adduction=seated ? 71+21*sit : (run ? 82.f : 79.f)-2*stride;
+                const float flex=seated ? 9+40*sit : run ? 77-13*stride : 18-8*stride;
+                const auto q=joint.At(pitch[j],j==3 ? -side*adduction : 0.f,j==4 ? -side*flex : 0.f);
                 track.Times.push_back(static_cast<float>(phase*clip.Duration));
                 track.Values.push_back({q.X,q.Y,q.Z,q.W});
             }
             clip.Tracks.push_back(std::move(track));
         }
+        for (const std::string_view finger:{"Index","Middle","Ring","Pinky"}) {
+            for (const int segment:{1,2,3}) {
+                const auto name=std::string(finger)+std::to_string(segment)+(left ? ".L" : ".R");
+                const JointRotation joint(skeleton,rest,name.c_str());
+                const float curl=seated ? 7.f : run ? (segment==1 ? 28.f : 33.f) : 13.f;
+                const auto q=joint.At(0,-side*curl);
+                const std::array value{q.X,q.Y,q.Z,q.W};
+                clip.Tracks.push_back({joint.Id,AnimationPath::Rotation,AnimationInterpolation::Linear,
+                                       {0.f,static_cast<float>(clip.Duration)},{value,value}});
+            }
+        }
     }
     return clip;
 }
 
-ModelHandle BodyWithMotions(HumanPreset preset,bool useExternal) {
+ModelHandle BodyWithMotions(HumanPreset preset,bool useExternal,bool& authoredSitting) {
     auto body=std::make_shared<ModelAsset>(*MakeHumanModel(preset));
     std::vector<AnimationClip> clips;
     for (unsigned i=0;i<ClipNames.size();++i) {
         const auto source=std::ranges::find(body->Animations,ClipNames[i],&AnimationClip::Name);
-        clips.push_back(useExternal && source!=body->Animations.end() && source->Duration>0 ? *source : DemoClip(*body,i));
+        const bool authored=useExternal && source!=body->Animations.end() && source->Duration>0;
+        if (i==2) { authoredSitting=authored; }
+        clips.push_back(authored ? *source : DemoClip(*body,i));
     }
     body->Animations=std::move(clips);
     return body;
@@ -166,7 +185,8 @@ class FittingRoom {
 public:
     FittingRoom(Scene& scene,UiCanvas& canvas,std::filesystem::path sources,bool precise,bool useExternal)
         : scene_(scene),ui_(canvas),sources_(std::move(sources)),precise_(precise),
-          bodies_{BodyWithMotions(Presets[0],useExternal),BodyWithMotions(Presets[1],useExternal)},
+          bodies_{BodyWithMotions(Presets[0],useExternal,authoredSitting_[0]),
+                  BodyWithMotions(Presets[1],useExternal,authoredSitting_[1])},
           rig_(wardrobe::AddBody(scene_,bodies_[0],Presets[0],0)) {
         if (sources_.empty()) { throw std::runtime_error("The bundled garment directory could not be found."); }
         scene_.SetName(rig_.Body,"Fitting character");
@@ -193,6 +213,11 @@ public:
                 if (time_>=duration) { playing_=false; settling_=12; Refresh(); }
             } else { time_=std::fmod(time_,duration); }
             Sample();
+        }
+        if (motion_==3) {
+            const auto hands=authoredSitting_[preset_] ? wardrobe::HandContacts::SupportSampledHands :
+                wardrobe::HandContacts::PlaceHandsOnLap;
+            wardrobe::FitHandsToLap(scene_,rig_,{},hands);
         }
         // Keep playback light. Once the character has stopped, publish one
         // precise contact frame so close-fitting shoulders can be inspected.
@@ -247,6 +272,28 @@ public:
             check(scene_.GetAnimation(rig_.Body).Clip()==motion-1 &&
                   scene_.EvaluatePose(rig_.Body).Global[foot].Elements!=start &&
                   scene_.GetClothSurface(garments_[0])->Revision>cloth,"Animation button did not move the wearer and cloth.");
+            if (motion!=3 || scene_.GetAnimation(rig_.Body).IKTargets().empty()) {
+                const auto pose=scene_.EvaluatePose(rig_.Body);
+                const auto& skeleton=bodies_[preset_]->Skeleton;
+                const auto base=ComposePose(skeleton,scene_.GetAnimation(rig_.Body).EvaluateBasePose());
+                for (const auto name:{"UpperArm.L","UpperArm.R","Forearm.L","Forearm.R","Palm.L","Palm.R"}) {
+                    const auto joint=FindSkeletonJoint(skeleton,name);
+                    check(std::ranges::equal(pose.Local[joint].Elements,base.Local[joint].Elements,
+                                            [](float a,float b){return std::abs(a-b)<1e-5f;}),
+                          "Playback must preserve the selected clip's arm tracks.");
+                }
+            }
+            if (motion==2) {
+                const auto pose=scene_.EvaluatePose(rig_.Body);
+                const auto joint=[&](const char* name) {
+                    return pose.Global[FindSkeletonJoint(bodies_[preset_]->Skeleton,name)].TransformPoint({});
+                };
+                const auto upper=joint("UpperArm.L"),elbow=joint("Forearm.L"),wrist=joint("Palm.L");
+                const Vec3 a{elbow.X-upper.X,elbow.Y-upper.Y,elbow.Z-upper.Z};
+                const Vec3 b{wrist.X-elbow.X,wrist.Y-elbow.Y,wrist.Z-elbow.Z};
+                const float cosine=(a.X*b.X+a.Y*b.Y+a.Z*b.Z)/(std::hypot(a.X,a.Y,a.Z)*std::hypot(b.X,b.Y,b.Z));
+                check(cosine<.65f && cosine>-.65f,"A running elbow must bend instead of twisting its long axis.");
+            }
         }
         const auto beforeSwitch=garments_;
         click(genderButtons_[0]);
@@ -257,13 +304,33 @@ public:
         const auto paused=scene_.EvaluatePose(rig_.Body).Global[currentFoot].Elements;
         Tick(wardrobe::FrameSeconds);
         check(paused==scene_.EvaluatePose(rig_.Body).Global[currentFoot].Elements,"Pause did not hold the pose.");
+        click(garmentButtons_[2][0]);
+        time_=bodies_[preset_]->Animations[2].Duration;
+        Sample();
+        for (const auto option:{1u,3u,0u}) {
+            click(garmentButtons_[1][option]);
+            for (int frame=0;frame<18;++frame) { Tick(wardrobe::FrameSeconds); }
+            const auto& skeleton=bodies_[preset_]->Skeleton;
+            const auto& player=scene_.GetAnimation(rig_.Body);
+            check(!playing_ && player.IKTargets().size()==2,"Changing a seated outfit must refresh both hand contacts.");
+            const wardrobe::LapContact contact(scene_,rig_.Body,scene_.EvaluatePose(rig_.Body));
+            for (const bool left:{true,false}) {
+                const auto hand=FindSkeletonJoint(skeleton,left ? "Palm.L" : "Palm.R");
+                const auto hip=FindSkeletonJoint(skeleton,left ? "Hip.L" : "Hip.R");
+                bool fabric=false;
+                const auto error=contact.Lift(hand,hip,0,0,&fabric);
+                check(error && std::abs(*error)<.004f && fabric==(option!=0),
+                      "A settled hand must rest on the covered or exposed knee.");
+            }
+        }
         click(motionButtons_[0]);
+        check(scene_.GetAnimation(rig_.Body).IKTargets().empty(),"Standing must release seated hand contacts.");
         click(genderButtons_[0]);
         for (unsigned slot=0;slot<Choices.size();++slot) { click(garmentButtons_[slot][0]); }
         const auto ids=scene_.ObjectIds();
         check(std::ranges::count_if(ids,[&](ObjectId id){return bool(scene_.GetObject(id).Model->Human);})==1,
               "The example must display one wearer.");
-        std::puts("Both bodies, garment buttons, three clips, pause and standing verified.");
+        std::puts("Both bodies, garment buttons, three clips, paused hand contacts and standing verified.");
     }
 
 private:
@@ -346,7 +413,11 @@ private:
         scene_.GetAnimation(rig_.Body).ApplyPose(Standing(*bodies_[preset_]));
     }
 
-    void Sample() { wardrobe::SampleInPlace(scene_,rig_,motion_-1,time_); }
+    void Sample() {
+        auto& player=scene_.GetAnimation(rig_.Body);
+        if (player.Clip()!=motion_-1) { player.ClearOverrides(); }
+        wardrobe::SampleInPlace(scene_,rig_,motion_-1,time_,wardrobe::MotionContacts::PreserveArms);
+    }
 
     void Equip(unsigned slot,unsigned option) {
         const auto& choice=Choices[slot][option];
@@ -427,6 +498,7 @@ private:
     std::filesystem::path sources_;
     bool precise_;
     AssetRegistry assets_;
+    std::array<bool,2> authoredSitting_{};
     std::array<ModelHandle,2> bodies_;
     wardrobe::BodyRig rig_;
     std::array<ObjectId,4> garments_{};

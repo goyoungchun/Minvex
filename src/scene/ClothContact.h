@@ -23,6 +23,11 @@ struct StrainEdge {
     double Limit;
 };
 
+void RefineClothBodyPatch(std::span<Vertex> vertices,std::span<const std::array<std::uint32_t,3>> triangles,
+                          std::span<const std::uint32_t> seamRoots,
+                          std::span<const std::vector<std::uint32_t>> incidentFaces,
+                          const GarmentContactSurface& body,std::span<const char> pending,float tolerance);
+
 void ResolveClothMeshContacts(std::span<Vertex> vertices, std::span<const Vertex> previous,
                               std::span<const std::array<std::uint32_t,3>> triangles,
                               std::span<const std::uint32_t> seamRoots,

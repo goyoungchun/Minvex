@@ -35,6 +35,7 @@ public:
     WaistContact(const ClothSurface& inner,std::span<const std::uint32_t> indices,Bounds region,
                  const WaistFrame& frame,double gap);
     bool Settling() const { return Frame.Seated>0; }
+    const Bounds& Area() const { return Region; }
     Vec3 Project(Vec3 point,double hem,Vec3 guide) const;
     Vec3 Outward(Vec3 point) const;
 

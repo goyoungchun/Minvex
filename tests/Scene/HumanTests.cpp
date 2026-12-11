@@ -1171,6 +1171,112 @@ void ImportedGarmentProportions() {
                 "a tall shaft follows the shin while the sole stays on the foot");
 }
 
+void StructuredCollars() {
+    lv::AssetRegistry assets;
+    const std::filesystem::path catalog=MINVEX_GARMENT_FIXTURE_DIR;
+    for (const auto preset:{lv::HumanPreset::Female,lv::HumanPreset::Male}) {
+        auto body=lv::MakeHumanModel(preset);
+        lv::Scene scene;
+        scene.SetClothRenderMeshRefinement(false);
+        const auto wearer=scene.AddModel(body);
+        for (const auto [style,file]:{std::pair{lv::GarmentStyle::DressShirt,"black-dress-shirt.glb"},
+                                     std::pair{lv::GarmentStyle::CrewNeckTee,"low-poly-blue-polo-shirt.glb"}}) {
+            lv::GarmentSpec spec;
+            spec.Style=style;
+            spec.Source=assets.LoadModel(catalog/file);
+            const auto top=scene.WearGarment(wearer,spec);
+            const auto& fitted=*scene.GetObject(top).Model;
+            test::Check(fitted.Materials.front().DoubleSided==spec.Source->Materials.front().DoubleSided,
+                        "fitted cloth respects the author's treatment of back faces");
+            const auto& mesh=fitted.Meshes.front().Primitives.front().Geometry;
+            const auto& binds=fitted.Garment->SimulationMesh->Attachments;
+            const auto rest=lv::ComposePose(body->Skeleton,lv::ReferencePoseBuffer(body->Skeleton));
+            const auto neck=rest.Global[lv::FindSkeletonJoint(body->Skeleton,"Neck")].TransformPoint({});
+            const auto height=body->ModelBounds.Max.Y-body->ModelBounds.Min.Y;
+            for (std::size_t i=0;i<mesh.Vertices.size();++i) {
+                if (binds[i].SkinFollow<.95f) { continue; }
+                test::Check(mesh.Vertices[i].Position[2]-neck.Z<.092f*height,
+                            "collar tips stay close to the wearer's neckline");
+            }
+            lv::PoseAsset arms;
+            arms.SkeletonSignature=body->Skeleton.Signature;
+            RotateInReferenceSpace(arms,body->Skeleton,rest,"UpperArm.L",{0,0,1},-73);
+            RotateInReferenceSpace(arms,body->Skeleton,rest,"UpperArm.R",{0,0,1},73);
+            RotateInReferenceSpace(arms,body->Skeleton,rest,"Forearm.L",{0,1,0},-67);
+            scene.GetAnimation(wearer).ApplyPose(arms);
+            scene.ResetCloth(top);
+            for (int i=0;i<4;++i) { scene.UpdateCloth(1./60); }
+            const auto surface=scene.GetClothSurface(top);
+            const auto length=[](const auto& a,const auto& b) {
+                return std::hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]);
+            };
+            unsigned collarEdges=0;
+            float extra=0;
+            for (std::size_t i=0;i<mesh.Indices.size();++i) {
+                const auto a=mesh.Indices[i],b=mesh.Indices[i-i%3+(i+1)%3];
+                if (std::min(binds[a].SkinFollow,binds[b].SkinFollow)<.95f) { continue; }
+                const float change=length(surface->Vertices[a].Position,surface->Vertices[b].Position)-
+                                   length(mesh.Vertices[a].Position,mesh.Vertices[b].Position);
+                extra=std::max(extra,change);
+                ++collarEdges;
+            }
+            test::Check(collarEdges>8 && extra<.012f,"collar folds retain their shape when sleeves move in preview");
+            std::map<std::array<float,3>,std::array<float,3>> seams;
+            bool closed=true;
+            for (std::size_t i=0;i<mesh.Vertices.size();++i) {
+                const auto& published=surface->Vertices[i].Position;
+                const auto [seam,inserted]=seams.try_emplace(mesh.Vertices[i].Position,published);
+                closed&=inserted || seam->second==published;
+            }
+            test::Check(closed,"coincident imported garment seams share their final preview position");
+            scene.RemoveObject(top);
+            scene.GetAnimation(wearer).ResetPose();
+        }
+    }
+}
+
+void SeatedSkirtWaistband() {
+    lv::AssetRegistry assets;
+    const std::filesystem::path catalog=MINVEX_GARMENT_FIXTURE_DIR;
+    const auto body=lv::MakeHumanModel(lv::HumanPreset::Male);
+    const auto& skeleton=body->Skeleton;
+    const auto rest=lv::ComposePose(skeleton,lv::ReferencePoseBuffer(skeleton));
+    lv::PoseAsset pose;
+    pose.SkeletonSignature=skeleton.Signature;
+    for (const auto hip:{"Hip.L","Hip.R"}) { RotateInReferenceSpace(pose,skeleton,rest,hip,{1,0,0},-90); }
+    for (const auto knee:{"Shin.L","Shin.R"}) { RotateInReferenceSpace(pose,skeleton,rest,knee,{1,0,0},95); }
+    RotateInReferenceSpace(pose,skeleton,rest,"Belly",{1,0,0},27);
+    RotateInReferenceSpace(pose,skeleton,rest,"Chest",{1,0,0},32);
+    lv::Scene scene;
+    scene.SetClothRenderMeshRefinement(false);
+    const auto wearer=scene.AddModel(body);
+    scene.GetAnimation(wearer).ApplyPose(pose);
+    const auto palette=lv::detail::GarmentSkinPalette(*body,scene.EvaluatePose(wearer));
+    for (const auto [file,fabric]:{std::pair{"denim-mini-skirt.glb",lv::GarmentFabric::BodyHugging},
+                                 std::pair{"long-maxi-skirt.glb",lv::GarmentFabric::Standard}}) {
+        lv::GarmentSpec spec;
+        spec.Style=lv::GarmentStyle::PleatedSkirt;
+        spec.Source=assets.LoadModel(catalog/file);
+        spec.Fit.Fabric=fabric;
+        const auto lower=scene.WearGarment(wearer,spec);
+        for (int frame=0;frame<4;++frame) { scene.UpdateCloth(1./60); }
+        const auto& model=*scene.GetObject(lower).Model;
+        const auto& vertices=model.Meshes.front().Primitives.front().Geometry.Vertices;
+        const auto fitted=scene.GetClothSurface(lower);
+        unsigned checked=0;
+        float displaced=0;
+        for (std::size_t i=0;i<vertices.size();++i) {
+            if (vertices[i].Position[1]<model.ModelBounds.Max.Y-.028f) { continue; }
+            const auto anchor=lv::detail::GarmentSkinPoint(vertices[i],palette);
+            const auto [x,y,z]=fitted->Vertices[i].Position;
+            displaced=std::max(displaced,std::hypot(x-anchor.X,y-anchor.Y,z-anchor.Z));
+            ++checked;
+        }
+        test::Check(checked>12 && displaced<.005f,"a compressed seated skirt keeps its waistband on the pelvis");
+        scene.RemoveObject(lower);
+    }
+}
+
 void FittedShirtAndSkirt() {
     const std::filesystem::path catalog=MINVEX_GARMENT_FIXTURE_DIR;
     lv::AssetRegistry assets;
@@ -1558,6 +1664,8 @@ int main() {
         ImportedGarmentProportions();
         LongGarmentPatterns();
         FittedShirtAndSkirt();
+        StructuredCollars();
+        SeatedSkirtWaistband();
         SkirtIgnoresHands();
         HandbagMovesSkirt();
         HandbagGripAndRelease();

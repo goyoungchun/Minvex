@@ -310,6 +310,9 @@ void Top(PatternBuilder& b, const GarmentFigure& f, const GarmentSpec& spec, flo
     b.Bridge(previous,neckband);
     b.Bridge(neckband,shoulderPanel);
     b.Bridge(shoulderPanel,top);
+    if (shirt || tee) {
+        b.Result.ChestAnchors.insert(b.Result.ChestAnchors.end(),neckband.begin(),neckband.end());
+    }
     if (shirt) { b.Pin(shoulderPanel); }
     if (tee) {
         for (std::size_t i = 0; i < top.size(); ++i) {
@@ -562,11 +565,21 @@ void Top(PatternBuilder& b, const GarmentFigure& f, const GarmentSpec& spec, flo
     } else if (shirt) {
         const auto seam = [&](float x,float y,float z) { return b.VertexAt({x,y,z},trim); };
         for (float side : {-1.f,1.f}) {
-            const auto a=seam(side*.009f*stature,neckY+.006f,collar.Z+collar.Depth);
-            const auto c=seam(side*.066f*stature,neckY+.003f,collar.Z+collar.Depth*.53f);
-            const auto d=seam(side*.044f*stature,upperY-.042f,upper.Z+upper.Depth*.94f);
-            const auto e=seam(side*.025f*stature,upperY-.025f,upper.Z+upper.Depth*.96f);
+            const auto front=[&](float x,float y,float margin) {
+                const float start=upper.Z+upper.Depth+.14f*stature;
+                const auto hit=SkinDistance(b.Result.Mesh,{x,y,start},{0,0,-1},.24f*stature);
+                return (hit ? start-*hit : upper.Z+.93f*upper.Depth)+margin*stature;
+            };
+            const float aX=side*.009f*stature,cX=side*(grade ? .062f : .066f)*stature;
+            const float dX=side*(grade ? .052f : .044f)*stature,eX=side*(grade ? .019f : .025f)*stature;
+            const float dY=grade ? neckY-.063f*stature : upperY-.042f;
+            const float eY=grade ? neckY-.039f*stature : upperY-.025f;
+            const auto a=seam(aX,neckY+.006f,collar.Z+collar.Depth);
+            const auto c=seam(cX,neckY+.003f,collar.Z+collar.Depth*(grade ? .66f : .53f));
+            const auto d=seam(dX,dY,grade ? front(dX,dY,.0055f) : upper.Z+upper.Depth*.94f);
+            const auto e=seam(eX,eY,grade ? front(eX,eY,.008f) : upper.Z+upper.Depth*.96f);
             b.Tri(a,c,e); b.Tri(e,c,d); b.Pin({a,c,d,e});
+            b.Result.ChestAnchors.insert(b.Result.ChestAnchors.end(),{a,c,d,e});
         }
         for (unsigned i = 0; i < 6; ++i) {
             const auto y = std::lerp(armBottom-.016f,hem+.028f,float(i)/5);
