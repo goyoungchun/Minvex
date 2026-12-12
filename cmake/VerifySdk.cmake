@@ -301,7 +301,7 @@ run("${_bin}/minvex_sdk_equipment${_exe}" "${_share}/examples/assets/AnimatedRib
 run("${_bin}/minvex_sdk_lighting${_exe}" "${_root}/output/Lighting.mvxscene.json")
 string(JSON _listed_components GET "${_manifest}" components)
 if(_listed_components MATCHES "\"robotics\"|\"vehicle\"")
-    if(NOT "$ENV{MINVEX_MUJOCO_ROOT}")
+    if("$ENV{MINVEX_MUJOCO_ROOT}" STREQUAL "")
         file(STRINGS "${BUILD_DIR}/CMakeCache.txt" _mujoco_entry REGEX "^MINVEX_MUJOCO_ROOT:[^=]+=")
         string(REGEX REPLACE "^MINVEX_MUJOCO_ROOT:[^=]+=" "" _mujoco_root "${_mujoco_entry}")
         set(ENV{MINVEX_MUJOCO_ROOT} "${_mujoco_root}")
