@@ -8,7 +8,7 @@ on:
         description: Existing release tag to build and publish
         type: string
         required: true
-        default: v1.4.1
+        default: v1.4.2
       verify_existing:
         description: Verify archives from this revision for an existing release
         type: boolean
@@ -34,6 +34,9 @@ jobs:
         with:
           ref: ${{ env.RELEASE_SOURCE }}
           fetch-depth: ${{ inputs.verify_existing && '0' || '1' }}
+      - name: Prepare verified MuJoCo SDK
+        shell: pwsh
+        run: ./tools/PrepareMuJoCoSdk.ps1 -Destination (Join-Path $env:RUNNER_TEMP 'minvex-mujoco')
       - name: Verify tagged source and native architecture
         shell: pwsh
         run: |
@@ -44,7 +47,8 @@ jobs:
           }
           cmake "-DRELEASE_TAG=$env:RELEASE_TAG" -P cmake/VerifyReleaseVersion.cmake
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $options = @('-S', '.', '-B', 'out/release', '-DCMAKE_BUILD_TYPE=Release', '-DBUILD_TESTING=ON', '-DMINVEX_INSTALL_DOCS=ON')
+          $options = @('-S', '.', '-B', 'out/release', '-DCMAKE_BUILD_TYPE=Release', '-DBUILD_TESTING=ON', '-DMINVEX_INSTALL_DOCS=ON',
+            '-DMINVEX_BUILD_ROBOTICS=ON', '-DMINVEX_BUILD_VEHICLES=ON')
           if ($IsMacOS) { $options += @('-DCMAKE_OSX_ARCHITECTURES=arm64', '-DCMAKE_OSX_DEPLOYMENT_TARGET=14.0') }
           else { $options += @('-A', 'x64') }
           cmake @options
@@ -102,12 +106,14 @@ jobs:
 
           The Windows archive filename includes the required MSVC compiler major.minor (for example, MSVC-19.51). Check your compiler with cl /Bv. If the versions differ, select the matching MSVC toolset or build the SDK from this release tag with your compiler.
 
-          New in 1.4.1
+          New in 1.4.2
 
-          - Layer terrain materials with splat maps, add a dynamic sky with moving clouds, and configure lake surfaces and reflections in native applications.
-          - Pose characters with two-bone and full-body inverse kinematics. The seated character example shows how to reach a seat and plant the feet.
-          - Review garment fit with expanded garment patterns, fabric settings, pose following, and cloth contact diagnostics. The Editor exposes garment and terrain controls.
-          - Load WebP textures from glTF and explore the Alpine Survey, Gearbox Variants, and Wardrobe Fitting starter scenes.
+          - Simulate a robot workcell with driven hinges and gripper slides, joint limits, and contact forces. The workcell shows how an obstacle or another link can stop a driven joint.
+          - Drive a four-wheel test car with rear-wheel or all-wheel drive, or a two-wheel motorcycle with optional balance assistance. Inspect suspension travel, wheel loads, and the effect of road grip.
+          - Inspect rigid part surface crossings in a product assembly. The gearbox catalog and comparison scene demonstrate clear and crossing sensor placements.
+          - Try the revised Wardrobe Fitting example in the native viewer or build its browser variant from source.
+
+          The native archives include the optional robotics and vehicle C++ components. To use them, point MINVEX_MUJOCO_ROOT at the separately downloaded MuJoCo 4.1.0 SDK for your platform. See the API guide for build settings and sample controls.
 
           The SDK reads Scene v1 through v31 and UI v1 through v4. The scene writer selects the minimum version required by the features in use. Keep referenced models and resources with the scene and rebuild C++ consumers with matching headers and libraries.
 

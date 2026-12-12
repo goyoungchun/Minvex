@@ -2,6 +2,9 @@ function(minvex_find_mujoco)
     if(TARGET minvex::_mujoco)
         return()
     endif()
+    if(NOT MINVEX_MUJOCO_ROOT AND DEFINED ENV{MINVEX_MUJOCO_ROOT})
+        set(MINVEX_MUJOCO_ROOT "$ENV{MINVEX_MUJOCO_ROOT}")
+    endif()
     if(WIN32)
         find_path(_mujoco_include mujoco/mujoco.h HINTS "${MINVEX_MUJOCO_ROOT}/include" NO_CACHE)
         find_library(_mujoco_import NAMES mujoco HINTS "${MINVEX_MUJOCO_ROOT}/lib" NO_CACHE)
@@ -11,14 +14,19 @@ function(minvex_find_mujoco)
         endif()
     elseif(APPLE)
         set(_mujoco_framework "${MINVEX_MUJOCO_ROOT}/mujoco.framework")
-        if(EXISTS "${_mujoco_framework}/Versions/Current/mujoco" AND EXISTS "${_mujoco_framework}/Headers/mujoco.h")
+        if(EXISTS "${_mujoco_framework}/Headers/mujoco.h")
             file(STRINGS "${_mujoco_framework}/Headers/mujoco.h" _mujoco_version REGEX "^#define mjVERSION_HEADER 4001000$")
-            if(NOT _mujoco_version)
+            # The framework ships a linker stub named mujoco, while the real
+            # versioned dylib keeps its libmujoco prefix under Versions/A.
+            find_file(_mujoco_framework_runtime NAMES libmujoco.4.1.0.dylib libmujoco.dylib mujoco
+                PATHS "${_mujoco_framework}/Versions/A" "${_mujoco_framework}/Versions/Current" "${_mujoco_framework}"
+                NO_DEFAULT_PATH NO_CACHE)
+            if(NOT _mujoco_version OR NOT _mujoco_framework_runtime)
                 return()
             endif()
             add_library(minvex::_mujoco SHARED IMPORTED GLOBAL)
             set_target_properties(minvex::_mujoco PROPERTIES
-                IMPORTED_LOCATION "${_mujoco_framework}/Versions/Current/mujoco" FRAMEWORK TRUE
+                IMPORTED_LOCATION "${_mujoco_framework_runtime}" FRAMEWORK TRUE
                 INTERFACE_COMPILE_OPTIONS "SHELL:-F \"${MINVEX_MUJOCO_ROOT}\""
                 INTERFACE_LINK_OPTIONS "LINKER:-rpath,${MINVEX_MUJOCO_ROOT}")
             return()

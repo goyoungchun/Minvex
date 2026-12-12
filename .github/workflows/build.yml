@@ -113,10 +113,15 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
+      - name: Prepare MuJoCo SDK for Release package verification
+        if: matrix.configuration == 'Release'
+        shell: pwsh
+        run: ./tools/PrepareMuJoCoSdk.ps1 -Destination (Join-Path $env:RUNNER_TEMP 'minvex-mujoco')
       - name: Configure
         shell: pwsh
         run: |
           $options = @('-S', '.', '-B', 'out/ci', '-DCMAKE_BUILD_TYPE=${{ matrix.configuration }}', '-DBUILD_TESTING=ON')
+          if ('${{ matrix.configuration }}' -eq 'Release') { $options += @('-DMINVEX_BUILD_ROBOTICS=ON', '-DMINVEX_BUILD_VEHICLES=ON') }
           if ($IsMacOS) { $options += @('-DCMAKE_OSX_ARCHITECTURES=arm64', '-DCMAKE_OSX_DEPLOYMENT_TARGET=14.0') }
           else { $options += @('-A', 'x64') }
           cmake @options
@@ -169,29 +174,12 @@ jobs:
       - uses: actions/checkout@v6
       - name: Prepare verified MuJoCo SDK
         shell: pwsh
-        run: |
-          $metadata = (Get-Content -Raw third_party/versions.json | ConvertFrom-Json -AsHashtable).mujoco
-          $platform = if ($IsMacOS) { 'macos-universal2.dmg' } else { 'windows-x86_64.zip' }
-          $file = "mujoco-$($metadata.version)-$platform"
-          $archive = Join-Path $env:RUNNER_TEMP $file
-          $root = Join-Path $env:RUNNER_TEMP 'minvex-mujoco'
-          $downloadUrl = $metadata.source.Replace('/releases/tag/', '/releases/download/') + "/$file"
-          Invoke-WebRequest -Uri $downloadUrl -OutFile $archive
-          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $metadata.sha256[$file]) {
-            throw 'MuJoCo archive checksum mismatch.'
-          }
-          New-Item -ItemType Directory -Path $root -Force | Out-Null
-          if ($IsMacOS) {
-            hdiutil attach -readonly -nobrowse -mountpoint $root $archive
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          } else { Expand-Archive -LiteralPath $archive -DestinationPath $root }
-          "MINVEX_CI_MUJOCO_ROOT=$root" >> $env:GITHUB_ENV
+        run: ./tools/PrepareMuJoCoSdk.ps1 -Destination (Join-Path $env:RUNNER_TEMP 'minvex-mujoco')
       - name: Build vehicle dynamics and native viewer
         shell: pwsh
         run: |
           $options = @('-S', '.', '-B', 'out/vehicle-ci', '-DCMAKE_BUILD_TYPE=Release', '-DBUILD_TESTING=ON',
-            '-DMINVEX_BUILD_VEHICLES=ON', '-DMINVEX_BUILD_EDITOR=OFF', '-DMINVEX_INSTALL=OFF',
-            "-DMINVEX_MUJOCO_ROOT=$env:MINVEX_CI_MUJOCO_ROOT")
+            '-DMINVEX_BUILD_VEHICLES=ON', '-DMINVEX_BUILD_EDITOR=OFF', '-DMINVEX_INSTALL=OFF')
           if ($IsMacOS) { $options += @('-DCMAKE_OSX_ARCHITECTURES=arm64', '-DCMAKE_OSX_DEPLOYMENT_TARGET=14.0') }
           else { $options += @('-A', 'x64') }
           cmake @options
