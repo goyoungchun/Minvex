@@ -83,6 +83,21 @@ void CheckCatalog(const std::filesystem::path& exe) {
     studio.Build(scene,exe);
     const auto& b=studio.B();
     const auto frozen=scene.GetClothSurface(studio.A().Top);
+    // Even a clean SDK build must exercise partial and differently ordered
+    // packs. Distinct durations make a silent replacement observable.
+    {
+        auto partial=std::make_shared<ModelAsset>(*scene.GetObject(b.Wearer).Model);
+        const auto& clips=partial->Animations;
+        auto sit=clips.at(2),walk=clips.at(0);
+        sit.Duration+=.125;
+        walk.Duration+=.25;
+        partial->Animations={sit,walk};
+        std::array<bool,3> used{};
+        const auto selected=wardrobe_fitting::playback::Prepare(partial,true,used);
+        Check(used==std::array{true,false,true} && selected->Animations[0].Duration==walk.Duration &&
+              selected->Animations[1].Name=="Slow Run" && selected->Animations[2].Duration==sit.Duration,
+              "The fitting room must preserve supplied takes and fill only missing slots.");
+    }
     Check(studio.ClosestSize(scene,18)==2 && studio.ClosestSize(scene,9.65f)==0,
           "Changing the target must reselect a size from the fitted cuts.");
     std::size_t count=0;
@@ -125,9 +140,15 @@ void CheckCatalog(const std::filesystem::path& exe) {
     Check(scene.InspectGarmentContact(b.Hat).Penetrations.empty(),"Headphone cushions intersect the head.");
     for (unsigned clip:{1u,2u,3u}) {
         studio.SelectMotion(scene,clip);
+        const auto& take=scene.GetObject(b.Wearer).Model->Animations.at(clip-1);
+        Check(take.Name==wardrobe_fitting::ClipNames[clip-1] && take.Duration>0,"Unexpected fitting take.");
+        std::printf("%s (%s), %.3f s\n",take.Name.c_str(),studio.LocalMotion(clip)?"local FBX":"embedded",take.Duration);
         Check(studio.Playing() && studio.Motion()==clip,"Expected an active motion.");
         for (int tick=0;tick<4;++tick) {
-            studio.Tick(scene,1./30);
+            studio.Tick(scene,tick==0?1./15:1./30);
+            if (tick==0 && take.Duration>1./15) {
+                Check(std::abs(scene.GetAnimation(b.Wearer).Time()-1./15)<1.e-6,"Playback slowed on a long frame.");
+            }
             Check(scene.IsHandbagHeld(b.Bag),"The moving wearer dropped the bag.");
         }
         studio.TogglePlayback(scene);
@@ -384,7 +405,9 @@ class Fitting {
     void Motion(unsigned index) {
         studio_.SelectMotion(scene_,index);
         guideVisible_=false;
-        Refresh(index==0 ? "서 있는 기준 자세로 돌아왔습니다." : "A는 기준 자세를 유지합니다.\n표의 수치는 기준 자세에서 잰 값입니다.");
+        if (!index) { Refresh("서 있는 기준 자세로 돌아왔습니다."); return; }
+        const std::string name=wardrobe_fitting::ClipNames.at(index-1);
+        Refresh(name+(studio_.LocalMotion(index)?"  ·  로컬 FBX":"  ·  내장 모션")+"\nA와 치수표는 기준 자세를 유지합니다.");
     }
     void Activate(UiId id) {
         for (unsigned i=0;i<motions_.size();++i) {

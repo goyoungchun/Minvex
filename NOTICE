@@ -16,6 +16,12 @@ License: https://creativecommons.org/licenses/by/4.0/
 Minvex converted the rest meshes, packed the geometry and skin weights,
 reparented the feet for FK posing, and added parameterized proportions.
 
+The fitting room uses Walking, Slow Run and Stand To Sit from Adobe Mixamo.
+The built-in performances use reduced curves fitted to the Minvex mannequins.
+The source FBX files are not distributed with Minvex. The Minvex license
+does not grant rights to the underlying Adobe content.
+Source: https://www.mixamo.com/
+
 The ten supplied wardrobe reference assets are distributed intact under
 examples/assets/garments. Their GLB files do not declare an author or a
 license. The Minvex license does not grant rights to those assets:

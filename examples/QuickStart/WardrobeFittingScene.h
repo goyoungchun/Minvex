@@ -1,7 +1,7 @@
 #pragma once
 
 #include "WardrobeScene.h"
-#include <minvex/HumanAnimation.h>
+#include "FitPlayback.h"
 
 namespace wardrobe_fitting {
 using namespace lv;
@@ -38,7 +38,6 @@ inline constexpr std::array Accessories{
 inline constexpr std::array<std::span<const Choice>,4> Choices{Tops,Bottoms,Shoes,Accessories};
 inline constexpr std::array<const char*,4> SlotNames{"상의","하의","신발","액세서리"};
 inline constexpr std::array<const char*,4> MotionLabels{"서기","걷기","달리기","앉기"};
-inline constexpr std::array<const char*,3> ClipNames{"Walking","Slow Run","Stand To Sit"};
 inline constexpr std::array Presets{HumanPreset::Female,HumanPreset::Male};
 
 inline Mat4 ParentTransform(const SkeletonAsset& skeleton,const EvaluatedPose& rest,JointId joint) {
@@ -86,88 +85,10 @@ inline PoseAsset Standing(const ModelAsset& model) {
     return pose;
 }
 
-inline AnimationClip DemoClip(const ModelAsset& model,unsigned motion) {
-    const auto& skeleton=model.Skeleton;
-    const auto rest=ComposePose(skeleton,ReferencePoseBuffer(skeleton));
-    const bool seated=motion==2, run=motion==1;
-    AnimationClip clip;
-    clip.Name=ClipNames[motion];
-    // The final key uses the same float representation as the clip duration.
-    clip.Duration=seated ? 2.4f : run ? .68f : 1.16f;
-    constexpr int samples=24;
-    const auto pelvis=FindSkeletonJoint(skeleton,"Pelvis");
-    const auto pelvisRest=skeleton.Joints[pelvis].ReferenceLocal;
-    const auto hips=rest.Global[pelvis].TransformPoint({});
-    const auto parent=ParentTransform(skeleton,rest,pelvis).InverseAffine();
-    AnimationTrack height;
-    height.Joint=pelvis;
-    height.Path=AnimationPath::Translation;
-    const auto bend=[](float phase) {
-        const float t=std::clamp((phase-.12f)/.72f,0.f,1.f);
-        return t*t*(3-2*t);
-    };
-    for (int i=0;i<=samples;++i) {
-        const float phase=float(i)/samples;
-        const float sink=seated ? -.38f*hips.Y*bend(phase) :
-            (run ? .027f : .013f)*std::cos(phase*4*std::numbers::pi_v<float>);
-        const auto position=parent.TransformPoint({hips.X,hips.Y+sink,hips.Z});
-        height.Times.push_back(static_cast<float>(phase*clip.Duration));
-        height.Values.push_back({pelvisRest.Position.X,position.Y,pelvisRest.Position.Z,0});
-    }
-    clip.Tracks.push_back(std::move(height));
-    for (const bool left:{true,false}) {
-        const std::array names=left ? std::array{"Hip.L","Shin.L","Foot.L","UpperArm.L","Forearm.L"}
-                                   : std::array{"Hip.R","Shin.R","Foot.R","UpperArm.R","Forearm.R"};
-        const float side=left ? 1.f : -1.f;
-        for (std::size_t j=0;j<names.size();++j) {
-            const JointRotation joint(skeleton,rest,names[j]);
-            AnimationTrack track;
-            track.Joint=joint.Id;
-            track.Path=AnimationPath::Rotation;
-            for (int i=0;i<=samples;++i) {
-                const float phase=float(i)/samples;
-                const float angle=phase*2*std::numbers::pi_v<float>;
-                const float stride=side*std::cos(angle), lift=std::max(0.f,side*std::sin(angle));
-                const float sit=bend(phase);
-                const std::array pitch=seated ? std::array{-83*sit,92*sit,-9*sit,-4-18*sit,0.f} :
-                    std::array{-(run ? 36.f : 23.f)*stride,5+(run ? 62.f : 37.f)*lift,
-                               -lift*(run ? 23.f : 13.f),(run ? 27.f : 18.f)*stride-4,0.f};
-                // Lower the upper arm before its sagittal swing. The forearm
-                // reaches forward about the transverse axis of the T-pose,
-                // which lowers with the shoulder and becomes the elbow hinge.
-                const float adduction=seated ? 71+21*sit : (run ? 82.f : 79.f)-2*stride;
-                const float flex=seated ? 9+40*sit : run ? 77-13*stride : 18-8*stride;
-                const auto q=joint.At(pitch[j],j==3 ? -side*adduction : 0.f,j==4 ? -side*flex : 0.f);
-                track.Times.push_back(static_cast<float>(phase*clip.Duration));
-                track.Values.push_back({q.X,q.Y,q.Z,q.W});
-            }
-            clip.Tracks.push_back(std::move(track));
-        }
-        for (const std::string_view finger:{"Index","Middle","Ring","Pinky"}) {
-            for (const int segment:{1,2,3}) {
-                const auto name=std::string(finger)+std::to_string(segment)+(left ? ".L" : ".R");
-                const JointRotation joint(skeleton,rest,name.c_str());
-                const float curl=seated ? 7.f : run ? (segment==1 ? 28.f : 33.f) : 13.f;
-                const auto q=joint.At(0,-side*curl);
-                const std::array value{q.X,q.Y,q.Z,q.W};
-                clip.Tracks.push_back({joint.Id,AnimationPath::Rotation,AnimationInterpolation::Linear,
-                                       {0.f,static_cast<float>(clip.Duration)},{value,value}});
-            }
-        }
-    }
-    return clip;
-}
-
 inline ModelHandle BodyWithMotions(HumanPreset preset,bool useExternal,bool& authoredSitting,const HumanAnimationPackHandle& pack) {
-    auto body=std::make_shared<ModelAsset>(*WithHumanAnimations(MakeHumanModel(preset),pack));
-    std::vector<AnimationClip> clips;
-    for (unsigned i=0;i<ClipNames.size();++i) {
-        const auto source=std::ranges::find(body->Animations,ClipNames[i],&AnimationClip::Name);
-        const bool authored=useExternal && source!=body->Animations.end() && source->Duration>0;
-        if (i==2) { authoredSitting=authored; }
-        clips.push_back(authored ? *source : DemoClip(*body,i));
-    }
-    body->Animations=std::move(clips);
+    std::array<bool,3> local{};
+    auto body=playback::Prepare(WithHumanAnimations(MakeHumanModel(preset),pack),useExternal,local);
+    authoredSitting=local[2];
     return body;
 }
 
@@ -191,10 +112,10 @@ public:
 
     void Tick(double elapsed) {
         const auto step=std::clamp(elapsed,0.,2*wardrobe::FrameSeconds);
-        if ((!playing_ && !settling_) || step<=0) { return; }
+        if ((!playing_ && !settling_) || !std::isfinite(elapsed) || step<=0) { return; }
         if (playing_) {
             const auto duration=bodies_[preset_]->Animations[motion_-1].Duration;
-            time_+=step;
+            time_+=std::min(elapsed,.25);
             if (motion_==3) {
                 time_=std::min(time_,duration);
                 if (time_>=duration) { playing_=false; settling_=12; }
@@ -206,8 +127,7 @@ public:
         const bool reviewPose=!precise_ && !playing_ && settling_==1;
         if (reviewPose) { scene_.SetClothRenderMeshRefinement(true); }
         if (motion_==3 && lapSupport_) {
-            const auto hands=authoredSitting_[preset_] ? wardrobe::HandContacts::SupportSampledHands :
-                wardrobe::HandContacts::PlaceHandsOnLap;
+            const auto hands=wardrobe::HandContacts::SupportSampledHands;
             scene_.UpdateClothWithArmIK(step,rig_.Body,[&](const Scene& scene) {
                 return wardrobe::PlanHandsOnLap(scene,rig_,hands,{},true).Targets;
             });

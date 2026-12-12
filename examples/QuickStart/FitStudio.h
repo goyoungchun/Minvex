@@ -176,7 +176,7 @@ class Studio {
             station.Position.Y=GroundHeight(scene,look.Wearer,look.Shoes);
             scene.SetTransform(look.Wearer,station);
         }
-        if (look.Bag) { HoldBag(scene,look.Wearer,look.Bag); }
+        if (look.Bag) { HoldBag(scene,look.Wearer,look.Bag,!edit || !motion_.Motion()); }
         scene.ResetOutfitCloth(look.Wearer);
         for (int i=0;i<4;++i) { scene.UpdateOutfitCloth(look.Wearer,wardrobe::FrameSeconds); }
     }
@@ -196,7 +196,7 @@ class Studio {
         const bool refitBody=create || next.Body!=previous.Body || next.Measurements()!=previous.Measurements();
         if (refitBody) {
             auto model=MakeHumanModel(next.Body,next.Measurements());
-            if (edit) { model=FittingMotion::AnimatedBody(model); }
+            if (edit) { model=motion_.AnimatedBody(model); }
             if (create) {
                 look.Wearer=scene.AddModel(model);
                 scene.SetUserKey(look.Wearer,prefix+".body");
@@ -259,6 +259,7 @@ public:
     const Outfit& A() const { return a_; }
     const Outfit& B() const { return b_; }
     unsigned Motion() const { return motion_.Motion(); }
+    bool LocalMotion(unsigned clip) const { return motion_.Local(clip); }
     bool Playing() const { return motion_.Playing(); }
     bool Ended() const { return motion_.Ended(); }
     void SelectMotion(Scene& scene,unsigned motion) {

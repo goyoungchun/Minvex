@@ -11,8 +11,8 @@ inline float GroundHeight(const Scene& scene,ObjectId wearer,ObjectId shoes) {
 }
 
 // Start the hanging bag upright in the hand, then leave the handle constraint
-// and swing to the scene's handbag simulation. The arm stays clear of the hip.
-inline void HoldBag(Scene& scene,ObjectId wearer,ObjectId bag) {
+// and swing to the scene's handbag simulation. Keep the clip's arm swing.
+inline void HoldBag(Scene& scene,ObjectId wearer,ObjectId bag,bool standing) {
     const auto& skeleton=scene.GetObject(wearer).Model->Skeleton;
     const auto rest=ComposePose(skeleton,ReferencePoseBuffer(skeleton));
     const auto rotate=[&](const std::string& name,float pitch,float roll,float yaw=0.f) {
@@ -21,8 +21,10 @@ inline void HoldBag(Scene& scene,ObjectId wearer,ObjectId bag) {
         local.Rotation=joint.At(pitch,roll,yaw);
         scene.GetAnimation(wearer).SetJointOverride(joint.Id,local);
     };
-    rotate("UpperArm.R",-4,71);
-    rotate("Forearm.R",0,0,11);
+    if (standing) {
+        rotate("UpperArm.R",-4,71);
+        rotate("Forearm.R",0,0,11);
+    }
     for (const auto finger:{"Index","Middle","Ring","Pinky"}) {
         for (int i:{1,2,3}) { rotate(std::string(finger)+std::to_string(i)+".R",0,i==1?50.f:76.f); }
     }
@@ -41,6 +43,7 @@ class FittingMotion {
     unsigned motion_=0;
     double time_=0,duration_=0;
     bool playing_=false;
+    std::array<bool,3> local_{};
     ObjectId stool_=NoObject,bag_=NoObject;
 
     static ObjectId AddStool(Scene& scene) {
@@ -61,8 +64,13 @@ class FittingMotion {
     // stays still while the hips move backwards and down towards it.
     void PlaceStool(Scene& scene,ObjectId shoes) {
         if (!stool_) { stool_=AddStool(scene); }
-        wardrobe::SampleInPlace(scene,rig_,2,duration_,wardrobe::MotionContacts::PreserveArms);
+        auto& player=scene.GetAnimation(rig_.Body);
+        player.Play(2);
+        player.Pause();
+        player.Seek(duration_);
         const auto pose=scene.EvaluatePose(rig_.Body);
+        const auto hip=pose.Global[rig_.Pelvis].TransformPoint({});
+        const Vec3 center{hip.X,0,hip.Z+.12f*rig_.RestPelvis.Y};
         const auto& model=*scene.GetObject(rig_.Body).Model;
         const auto& skin=model.Skins.front();
         std::vector<Mat4> palette;
@@ -79,43 +87,38 @@ class FittingMotion {
                 p.Y+=q.Y*v.Weights[i];
                 p.Z+=q.Z*v.Weights[i];
             }
-            if (std::hypot(p.X,p.Z-.04f)<.17f) { height=std::min(height,p.Y); }
+            if (std::hypot(p.X-center.X,p.Z-center.Z)<.17f) { height=std::min(height,p.Y); }
         }
         auto seat=rig_.Station;
-        seat.Position=rig_.Station.Matrix().TransformPoint({0,0,-.245f});
+        seat.Position=rig_.Station.Matrix().TransformPoint(center);
         seat.Scale.Y=(height+GroundHeight(scene,rig_.Body,shoes)+.004f)/.42f;
         scene.SetTransform(stool_,seat);
     }
     void Sample(Scene& scene,ObjectId shoes) const {
-        const auto pose=wardrobe::SampleInPlace(scene,rig_,motion_-1,time_,wardrobe::MotionContacts::PreserveArms);
+        auto& player=scene.GetAnimation(rig_.Body);
+        if (player.Clip()!=motion_-1) { player.Play(motion_-1); player.Pause(); }
+        player.Seek(time_);
+        player.ClearIKTargets();
+        // The stride's net travel was removed in model space. The sit keeps
+        // its actual step back, including the turn and weight transfer.
         auto transform=rig_.Station;
-        if (motion_==3) {
-            const float hip=pose.Global[rig_.Pelvis].TransformPoint({}).Y;
-            const float sit=std::clamp((rig_.RestPelvis.Y-hip)/(.38f*rig_.RestPelvis.Y),0.f,1.f);
-            transform.Position=rig_.Station.Matrix().TransformPoint({0,0,-.285f*sit});
-        }
-        scene.SetTransform(rig_.Body,transform);
         transform.Position.Y=GroundHeight(scene,rig_.Body,shoes);
         scene.SetTransform(rig_.Body,transform);
-        if (motion_==3 && wardrobe::HasLapSupport(scene.GetObject(rig_.Body).Model->Skeleton,pose)) {
-            const auto hands=wardrobe::HandContacts::PlaceHandsOnLap;
-            auto plan=wardrobe::PlanHandsOnLap(scene,rig_,hands,{},true);
-            if (bag_) {
-                const auto palm=FindSkeletonJoint(scene.GetObject(rig_.Body).Model->Skeleton,"Palm.R");
-                std::erase_if(plan.Targets,[&](const auto& target){ return target.Tip==palm; });
-            }
-            scene.GetAnimation(rig_.Body).SetIKTargets(plan.Targets);
+        if (motion_!=3) { return; }
+        const auto& skeleton=scene.GetObject(rig_.Body).Model->Skeleton;
+        if (!wardrobe::HasLapSupport(skeleton,player.Evaluate())) { return; }
+        auto plan=wardrobe::PlanHandsOnLap(scene,rig_,wardrobe::HandContacts::SupportSampledHands,{},true);
+        if (bag_) {
+            const auto palm=FindSkeletonJoint(skeleton,"Palm.R");
+            std::erase_if(plan.Targets,[&](const auto& target){ return target.Tip==palm; });
         }
+        player.SetIKTargets(plan.Targets);
     }
 public:
-    static ModelHandle AnimatedBody(ModelHandle body) {
-        auto model=std::make_shared<ModelAsset>(*body);
-        model->Animations.clear();
-        for (unsigned i=0;i<wardrobe_fitting::ClipNames.size();++i) {
-            model->Animations.push_back(wardrobe_fitting::DemoClip(*model,i));
-        }
-        return model;
+    ModelHandle AnimatedBody(const ModelHandle& body) {
+        return wardrobe_fitting::playback::Prepare(body,true,local_);
     }
+    bool Local(unsigned motion) const { return local_.at(motion-1); }
     void Place(Scene& scene,ObjectId wearer,ObjectId shoes,ObjectId bag,Transform station) {
         bag_=bag;
         const auto& model=*scene.GetObject(wearer).Model;
@@ -143,7 +146,7 @@ public:
         if (Ended()) {
             time_=0;
             Sample(scene,shoes);
-            if (bag_) { HoldBag(scene,rig_.Body,bag_); }
+            if (bag_) { HoldBag(scene,rig_.Body,bag_,false); }
             scene.ResetOutfitCloth(rig_.Body);
             if (bag_) { scene.UpdateOutfitCloth(rig_.Body,wardrobe::FrameSeconds); }
         }
@@ -152,8 +155,10 @@ public:
     }
     void Tick(Scene& scene,ObjectId shoes,double elapsed) {
         if (!playing_ || !std::isfinite(elapsed) || elapsed<=0) { return; }
+        // A slow render must not slow the recording. Bound the cloth step
+        // independently, and discard long gaps after the window is suspended.
         const auto step=std::min(elapsed,2*wardrobe::FrameSeconds);
-        time_+=step;
+        time_+=std::min(elapsed,.25);
         if (motion_!=3) { time_=std::fmod(time_,duration_); }
         else if (time_+1e-6>=duration_) { time_=duration_; playing_=false; }
         Sample(scene,shoes);

@@ -189,6 +189,43 @@ public:
         Measure("loopError",Distance(tip(),{2,0,0}));
     }
 
+    // Sample a full cycle without ticking the clothes or disturbing the live
+    // character. Subtract the pelvis in model space so turning the stage or
+    // removing root motion cannot reverse the measured direction.
+    void Gait(const lv::AnimationPlayer& active,const std::string& name) {
+        lv::AnimationPlayer sample;
+        sample.Bind(active.Model());
+        const auto index=active.Clip().value();
+        sample.Play(index);
+        const auto& skeleton=sample.Model()->Skeleton;
+        const auto pelvis=lv::FindSkeletonJoint(skeleton,"Pelvis");
+        const std::array feet{lv::FindSkeletonJoint(skeleton,"Foot.L"),lv::FindSkeletonJoint(skeleton,"Foot.R")};
+        const double duration=sample.Model()->Animations.at(index).Duration;
+        const auto steps=std::max(1L,std::lround(duration*30));
+        std::array<float,2> previous{};
+        double travel=0;
+        int backward=0;
+        for (long i=0;i<=steps;++i) {
+            sample.Seek(duration*i/steps);
+            const auto pose=sample.Evaluate();
+            const auto ankle=[&](int side) { return pose.Global.at(feet[side]).TransformPoint({}); };
+            const auto left=ankle(0),right=ankle(1);
+            const auto z=pose.Global.at(pelvis).TransformPoint({}).Z;
+            const std::array relative{left.Z-z,right.Z-z};
+            if (i) {
+                // Compare the same ankle across a change of supporting foot.
+                const auto side=left.Y<=right.Y ? 0 : 1;
+                const double delta=previous[side]-relative[side];
+                travel+=delta;
+                if (delta>0) { ++backward; }
+            }
+            previous=relative;
+        }
+        Measure(name+"Duration",duration);
+        Measure(name+"BackwardTravel",travel);
+        Measure(name+"BackwardShare",100.*backward/steps);
+    }
+
     void Fitting(const Path& executable) {
         current_="fitting";
         lv::Scene scene;
@@ -229,24 +266,54 @@ public:
         Measure("resetError",std::abs(lv::MeasureGarment(scene.GetObject(b.Top).Model).Chest.EaseCm.value()-initial.EaseCm.value()));
         room.Turn(scene,-.53f);
         const auto pelvis=lv::FindSkeletonJoint(scene.GetObject(b.Wearer).Model->Skeleton,"Pelvis");
-        const auto height=[&] { return scene.EvaluatePose(b.Wearer).Global.at(pelvis).TransformPoint({}).Y; };
-        const float standing=height();
+        const auto hips=[&] { return scene.EvaluatePose(b.Wearer).Global.at(pelvis).TransformPoint({}); };
+        const auto station=[&] { return scene.GetWorldTransform(b.Wearer).TransformPoint(hips()); };
+        const auto origin=station();
+        const float standing=hips().Y;
         const auto reference=scene.GetClothSurface(room.A().Top);
-        const auto pose=[&](unsigned clip,int frames,const char* name) {
+        double timeError=0,drift=0;
+        const auto gait=[&](unsigned clip,int frames,const std::string& name) {
             room.SelectMotion(scene,clip);
-            for (int i=0;i<frames;++i) { room.Tick(scene,1./30); }
-            Capture(scene,name);
+            for (int i=0;i<frames;++i) {
+                room.Tick(scene,1./30);
+                const auto p=station();
+                drift=std::max(drift,1000.*std::hypot(p.X-origin.X,p.Z-origin.Z));
+            }
+            const auto& active=scene.GetAnimation(b.Wearer);
+            timeError=std::max(timeError,1000.*std::abs(active.Time()-frames/30.));
+            Gait(active,name);
+            Capture(scene,"fit-"+name);
         };
-        pose(1,9,"fit-walk");
+        gait(1,9,"walk");
         room.TogglePlayback(scene);
         const auto held=scene.GetClothSurface(b.Top);
-        const auto pausedHeight=height();
+        const auto pausedHeight=hips().Y;
         room.Tick(scene,1./30);
-        Measure("pauseHeld",!room.Playing() && height()==pausedHeight && scene.GetClothSurface(b.Top)==held);
-        pose(2,5,"fit-run");
-        pose(3,72,"fit-sit");
-        Measure("seatedDrop",100*(standing-height()));
-        Measure("seatedHold",room.Ended() && !room.Playing() && scene.GetClothSurface(room.A().Top)==reference);
+        Measure("pauseHeld",!room.Playing() && hips().Y==pausedHeight && scene.GetClothSurface(b.Top)==held);
+        gait(2,18,"run");
+        Measure("gaitTimeError",timeError);
+        Measure("gaitStationDrift",drift);
+
+        room.SelectMotion(scene,3);
+        const auto& active=scene.GetAnimation(b.Wearer);
+        const double duration=active.Model()->Animations.at(active.Clip().value()).Duration;
+        Measure("sitDuration",duration);
+        for (int i=0;i<std::ceil(duration*30) && !room.Ended();++i) { room.Tick(scene,1./30); }
+        Capture(scene,"fit-sit");
+        const auto& skeleton=active.Model()->Skeleton;
+        const auto base=lv::ComposePose(skeleton,active.EvaluateBasePose());
+        const auto seated=scene.EvaluatePose(b.Wearer);
+        double wristDrift=0;
+        for (const auto hand:{"Palm.L","Palm.R"}) {
+            const auto joint=lv::FindSkeletonJoint(skeleton,hand);
+            const auto a=base.Global.at(joint).TransformPoint({});
+            const auto p=seated.Global.at(joint).TransformPoint({});
+            wristDrift=std::max(wristDrift,1000.*std::hypot(p.X-a.X,p.Z-a.Z));
+        }
+        Measure("seatedWristDrift",wristDrift);
+        Measure("seatedDrop",100*(standing-hips().Y));
+        Measure("seatedHold",room.Ended() && !room.Playing() && std::abs(active.Time()-duration)<1.e-5 &&
+                             scene.GetClothSurface(room.A().Top)==reference);
     }
 
     // The portable viewer integrates a kinematic arc. Contact and tyre loads

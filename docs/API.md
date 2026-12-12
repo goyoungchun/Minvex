@@ -900,7 +900,11 @@ if (report) {
 
 [걷기](../examples/QuickStart/reference/fit-walk.png) · [달리기](../examples/QuickStart/reference/fit-run.png) · [앉기](../examples/QuickStart/reference/fit-sit.png) · [별도 동작 검수 뷰어](../examples/QuickStart/WardrobeFitting.cpp)
 
-`minvex_fitting --check-catalog`는 창 없이 동봉된 카탈로그와 실제 착장 소스의 일치, 탈의·복사·초기화와 재생 전환을 검사합니다.
+피팅룸은 [인체 애니메이션 팩](#인체-애니메이션-팩)에서 `Walking`, `Slow Run`, `Stand To Sit`을 이름으로 선택합니다. 실행 전에 `MINVEX_HUMAN_ANIMATION_DIR`에 원본 FBX 폴더를 지정할 수 있습니다. 빠진 동작은 같은 세 동작을 Minvex 인체에 맞춰 근사한 [내장 곡선](../examples/QuickStart/FitPlayback.h)으로 채웁니다. SDK에 원본 FBX는 포함되지 않습니다.
+
+걷기와 달리기는 한 주기의 수평 순이동만 제거합니다. 앉을 때는 골반이 뒤로 움직이는 경로에 맞춰 의자를 배치하고, 손의 수평 위치를 유지하면서 무릎과 옷에 닿는 높이를 조정합니다. 가방을 든 손에는 무릎 접촉을 적용하지 않습니다.
+
+`minvex_fitting --check-catalog`는 창 없이 동봉된 카탈로그와 실제 착장 소스의 일치, 탈의·복사·초기화와 재생 전환을 검사하고 각 동작의 출처(`local FBX` 또는 `embedded`)와 길이를 출력합니다. 장면 검증의 보행 주기와 발 이동 기준은 기본 세 동작에 맞춰져 있습니다. 다른 클립으로 교체하면 [측정 기준](../examples/QuickStart/scenes.json)도 함께 조정하세요.
 
 **사이즈표 내보내기**는 `minvex_fitting --size-chart sizes.csv`로 실행합니다. 창을 열지 않고 기본 남녀 체형과 상의 8종·하의 7종의 S~XXL 조합을 계산합니다. CSV에 어깨폭, 신체와 의상의 둘레, 여유량, 총장, 소매와 인심을 cm로 씁니다. 측정할 수 없는 곳은 빈칸입니다. 같은 경로로 실행하면 파일을 덮어씁니다.
 
