@@ -132,6 +132,67 @@ void ImportsAndPicking() {
     Check(!viewer.CapturePointer(lv::ViewerMouseButton::Left) && viewer.ReleasePointer(),"capture requires an OnInput button press");
 }
 
+void IndexedPicking() {
+    lv::TerrainGrid grid({22,18,.75,1.25});
+    grid.GenerateMountain({4,.7,17});
+    const auto terrain = lv::MakeTerrainModel(grid);
+    // Split the same source order into small primitives to exercise the direct
+    // triangle path as an independent reference for the bounds traversal.
+    auto reference = std::make_shared<lv::ModelAsset>(*terrain);
+    reference->Terrain.reset();
+    auto& primitives = reference->Meshes.front().Primitives;
+    const auto& mesh = terrain->Meshes.front().Primitives.front().Geometry;
+    primitives.clear();
+    constexpr std::size_t batch = 27;
+    for (std::size_t i=0; i<mesh.Indices.size(); i+=batch*3) {
+        auto& part = primitives.emplace_back().Geometry;
+        part.Vertices = mesh.Vertices;
+        part.Indices.assign(mesh.Indices.begin()+i,mesh.Indices.begin()+std::min(i+batch*3,mesh.Indices.size()));
+    }
+    lv::Scene scene;
+    const auto parent = scene.CreateObject();
+    const auto indexed = scene.AddModel(terrain,{},parent);
+    const auto direct = scene.AddModel(reference,{},parent);
+    int matches = 0, misses = 0;
+    const auto compare = [&](lv::Ray ray) {
+        const auto a = scene.PickSurface(ray,indexed), b = scene.PickSurface(ray,direct);
+        Check((!a && !b) || (a && b && a->Triangle == b->Primitive*batch+b->Triangle &&
+              a->Distance == b->Distance && a->Barycentric == b->Barycentric),
+              "bounds traversal agrees with direct triangle tests in source order");
+        if (b) { ++matches; } else { ++misses; }
+    };
+    for (const lv::Transform transform : {lv::Transform{},lv::Transform{{-5,2,3},{.1f,.2f,-.1f,1},{-2,.5f,1.5f}}}) {
+        scene.SetTransform(parent,transform);
+        const auto world = scene.GetWorldTransform(indexed);
+        for (int i=0; i<48; ++i) {
+            const float x = float(i*5%23)*.75f, z = float(i*7%19)*1.25f;
+            const auto start = world.TransformPoint({x,10,z});
+            const auto end = world.TransformPoint({x+(i%2)*.25f,0,z});
+            compare({start,{end.X-start.X,end.Y-start.Y,end.Z-start.Z}});
+        }
+    }
+    Check(matches>45 && misses>0,"test rays cover both hits and misses after mirrored parent changes");
+    scene.SetTransform(parent,{});
+    scene.SetVisible(direct,false);
+    const auto other = scene.AddModel(terrain,{{0,5,0}});
+    const lv::Ray down{{.25f,12,.25f},{0,-2,0}};
+    Check(scene.PickSurface(down).value().Object == other,"nearer transformed instance reuses the local mesh index");
+    scene.SetSectionPlane(lv::SectionPlane{{0,-1,0},-4});
+    Check(scene.PickSurface(down).value().Object == indexed,"section clipping can reveal the farther instance");
+    scene.SetSectionPlane({});
+    scene.RemoveObject(other);
+    auto flat = std::make_shared<lv::ModelAsset>(*lv::MakeTerrainModel(lv::TerrainGrid({22,18,.75,1.25})));
+    flat->Id = terrain->Id;
+    scene.SetModel(indexed,flat);
+    const lv::Ray edge{{.75f,7,0},{0,-1,0},7,7};
+    Check(scene.PickSurface(edge).value().Triangle == 0,"equal-distance edge hits retain the first source triangle");
+    Check(!scene.PickSurface({edge.Origin,edge.Direction,0,6.99}),"ray interval clips indexed geometry");
+    std::weak_ptr<const lv::ModelAsset> old = flat;
+    flat.reset();
+    scene.RemoveObject(indexed);
+    Check(old.expired(),"the picking index does not keep a deleted model alive");
+}
+
 void TerrainDocument() {
     lv::EditorDocument document;
     lv::TerrainGrid grid({3,3,2,2,{3500000,7200000,1000}});
@@ -270,6 +331,7 @@ int main() {
         GeometryNormals();
         PresetAndBrush();
         ImportsAndPicking();
+        IndexedPicking();
         TerrainDocument();
         TerrainSurfaceContract();
 #if MINVEX_TEST_BOX_PHYSICS

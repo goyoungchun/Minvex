@@ -285,8 +285,10 @@ struct CollarFit {
 
 struct TopFit {
     float Hem, Shoulder, SleeveX, SleeveY, BodyRadius, ArmEnd, Underarm;
+    bool DroppedSleeve=false;
 
     float SleeveSeam(float y) const {
+        if (DroppedSleeve) { return 1.038f*BodyRadius+.12f*std::max(0.f,Underarm-y); }
         return BodyRadius+std::max(0.f,Shoulder-y)*(ArmEnd>.5f ? .051f : .019f);
     }
 };
@@ -383,7 +385,9 @@ Vec3 FitTop(Vec3 p,const Bounds& source,const Bounds& target,const GarmentFigure
     const auto palm=figure.Joint(side>0 ? "Palm.L" : "Palm.R");
     const auto neck=figure.Joint("Neck");
     const float half=(target.Max.X-target.Min.X)*.5f;
-    const float sleeveSpan=std::min(std::abs(palm.X-shoulder.X)*cut.ArmEnd+.014f,half-std::abs(shoulder.X));
+    // The target already contains the independently graded sleeve. Limiting it
+    // again to the M cuff would erase length changes on larger catalogue sizes.
+    const float sleeveSpan=std::min(std::abs(palm.X-shoulder.X)*1.035f,half-std::abs(shoulder.X));
     const float neckY=neck.Y+.025f;
     const float shoulderY=shoulder.Y+.021f;
     const float hem=target.Min.Y;
@@ -419,7 +423,8 @@ Vec3 FitTop(Vec3 p,const Bounds& source,const Bounds& target,const GarmentFigure
                       armY+across*sleeveRadius*3.1f*scale,
                       armZ+(p.Z-rawZ)*sleeveDepth*scale};
     const float seam=cut.SleeveSeam(p.Y);
-    const float arm=Smooth(seam-.068f,seam+.080f,u)*(1-Smooth(cut.Shoulder+.21f,cut.Shoulder+.33f,p.Y));
+    const auto blend=cut.DroppedSleeve ? std::lerp(.012f,.145f,Smooth(cut.Underarm-.03f,cut.Underarm+.5f,p.Y)) : .074f;
+    const float arm=Smooth(seam-blend+.006f,seam+blend+.006f,u)*(1-Smooth(cut.Shoulder+.21f,cut.Shoulder+.33f,p.Y));
     sleeveShare=arm;
     if (targetSleeves && t>.12f && arm>.65f) {
         const auto radial=sourceSleeves.Radial(p);
@@ -574,12 +579,15 @@ HeelFit FitHeel(const Bounds& source,const PatternSurface& shoe,const PatternSur
     return fit;
 }
 
-Vec3 FitLower(Vec3 p,const LowerProfile& profile,float scale,bool splitLegs) {
+Vec3 FitLower(Vec3 p,const LowerProfile& profile,float scale,bool splitLegs,bool foldedCuff=false) {
     const auto& src=profile.SourceBounds;
     const auto& dst=profile.TargetBounds;
     const float t=(p.Y-src.Min.Y)/(src.Max.Y-src.Min.Y);
+    // Give the leg its extra length above the turned cuff. Stretching the
+    // original facing uniformly turns the short fold into a broad white band.
+    const auto leg=p.Y<profile.SourceFork ? std::max(0.f,(p.Y-src.Min.Y)/(profile.SourceFork-src.Min.Y)) : 1.f;
     const float y=p.Y<profile.SourceFork ?
-        std::lerp(dst.Min.Y,profile.TargetFork,(p.Y-src.Min.Y)/(profile.SourceFork-src.Min.Y)) :
+        std::lerp(dst.Min.Y,profile.TargetFork,foldedCuff ? leg*(.12f+.88f*leg*std::sqrt(leg)) : leg) :
         std::lerp(profile.TargetFork,dst.Max.Y,(p.Y-profile.SourceFork)/(src.Max.Y-profile.SourceFork));
     const float targetT=(y-dst.Min.Y)/(dst.Max.Y-dst.Min.Y);
     const auto map=[&](unsigned side) {
@@ -594,12 +602,12 @@ Vec3 FitLower(Vec3 p,const LowerProfile& profile,float scale,bool splitLegs) {
     const auto torso=map(1);
     const auto height=dst.Max.Y+(y-dst.Max.Y)*scale;
     if (!splitLegs) { return {torso.X,height,torso.Z}; }
-    const auto leg=map(p.X<0 ? 0 : 2);
+    const auto limb=map(p.X<0 ? 0 : 2);
     const float branch=1-Smooth(profile.SourceFork-.18f,profile.SourceFork+.04f,p.Y);
     const auto forkBlend=std::lerp(Smooth(0,.065f,std::abs(p.X)),1.f,
                                   1-Smooth(profile.SourceFork-.18f,profile.SourceFork-.045f,p.Y));
-    return {std::lerp(torso.X,leg.X,branch*forkBlend),height,
-            std::lerp(torso.Z,leg.Z,branch*forkBlend)};
+    return {std::lerp(torso.X,limb.X,branch*forkBlend),height,
+            std::lerp(torso.Z,limb.Z,branch*forkBlend)};
 }
 
 // Some static preview meshes seal the openings with recessed faces. Find the
@@ -727,7 +735,8 @@ std::vector<bool> OpeningFaces(const MeshData& mesh,std::span<const Vec3> points
     return removed;
 }
 
-void RelaxFabric(MeshData& mesh,std::span<const std::uint32_t> seams,std::span<const float> trim) {
+void RelaxFabric(MeshData& mesh,std::span<const std::uint32_t> seams,std::span<const float> trim,
+                 std::span<const float> panelWeights) {
     using Edge=std::pair<std::uint32_t,std::uint32_t>;
     std::map<Edge,unsigned> edges;
     for (std::size_t i=0;i<mesh.Indices.size();i+=3) {
@@ -740,7 +749,9 @@ void RelaxFabric(MeshData& mesh,std::span<const std::uint32_t> seams,std::span<c
     for (const auto& [edge,count]:edges) {
         if (count==1) { boundary[edge.first]=boundary[edge.second]=true; }
     }
-    for (int pass=0;pass<2;++pass) {
+    // Preserve open edges. After a short seam relaxation, only the dropped
+    // shoulder and torso need wider neighbourhoods across the stretched folds.
+    for (int pass=0;pass<(panelWeights.empty() ? 2 : 11);++pass) {
         std::vector<Vec3> neighbor(mesh.Vertices.size());
         std::vector<float> weight(mesh.Vertices.size());
         for (const auto& [edge,count]:edges) {
@@ -749,8 +760,8 @@ void RelaxFabric(MeshData& mesh,std::span<const std::uint32_t> seams,std::span<c
             const auto left=Point(mesh.Vertices[a]),right=Point(mesh.Vertices[b]);
             const auto delta=SubtractVector(left,right);
             const auto distance=std::sqrt(DotVector(delta,delta));
-            if (distance>.036f) { continue; }
-            const auto w=1/std::max(.003f,distance);
+            if (distance>(pass<2 ? .036f : .12f)) { continue; }
+            const auto w=pass<2 ? 1/std::max(.003f,distance) : 1.f;
             neighbor[a]=AddVector(neighbor[a],ScaleVector(right,w));
             neighbor[b]=AddVector(neighbor[b],ScaleVector(left,w));
             weight[a]+=w;
@@ -761,8 +772,9 @@ void RelaxFabric(MeshData& mesh,std::span<const std::uint32_t> seams,std::span<c
             if (weight[i]==0 || boundary[i]) { continue; }
             const auto delta=SubtractVector(ScaleVector(neighbor[i],1/weight[i]),Point(mesh.Vertices[i]));
             const auto length=std::sqrt(DotVector(delta,delta));
-            const float mobility=trim.empty() ? 1.f : 1-trim[i];
-            displacement[i]=ScaleVector(delta,mobility*std::min(.40f,.0019f/std::max(length,1e-6f)));
+            const float mobility=pass>=2 ? panelWeights[i] : trim.empty() ? 1.f : 1-trim[i];
+            displacement[i]=ScaleVector(delta,mobility*std::min(pass<2 ? .40f : .60f,
+                                                      (pass<2 ? .0019f : .006f)/std::max(length,1e-6f)));
         }
         for (std::size_t i=0;i<mesh.Vertices.size();++i) {
             const auto p=AddVector(Point(mesh.Vertices[i]),displacement[seams[i]]);
@@ -894,6 +906,7 @@ MeshData FitAuthoredGarment(const GarmentSpec& spec,const GarmentFigure& figure,
         return FitSewnPattern(spec,garmentPattern,simulation);
     }
     const auto region=GetGarmentRegion(spec.Style);
+    const auto grade=GradePattern(spec);
     const bool close=spec.Fit.Fabric==GarmentFabric::BodyHugging;
     const bool dress=spec.Style==GarmentStyle::Dress,cloak=spec.Style==GarmentStyle::HoodedCloak;
     const bool upper=region==GarmentRegion::UpperBody && !cloak, footwear=region==GarmentRegion::Footwear;
@@ -960,12 +973,18 @@ MeshData FitAuthoredGarment(const GarmentSpec& spec,const GarmentFigure& figure,
     Vec3 shoulder;
     if (upper) {
         top=MeasureTop(original,sourcePoints,sourceTop,shortTop);
+        if (grade.Sweatshirt) {
+            // The drop sleeve on the catalogue crewneck separates from the body
+            // about a third of the way up the original, lowered sleeve.
+            top->DroppedSleeve=true;
+            top->Underarm=std::lerp(top->SleeveY,top->Shoulder,.35f);
+        }
         if (dress) { top->Hem=sourceTop.Min.Y; }
         shoulder=figure.Joint("UpperArm.L");
         sourceSleeves.emplace(original,sourcePoints,*top);
         const float last=std::min(full.Max.X,figure.Joint("Palm.L").X);
         if (spec.Fit.FollowBody && last>shoulder.X+.037f) { sleeves.emplace(figure,shoulder.X+.027f,last); }
-        if (spec.Fit.FollowBody && !dress && spec.Style!=GarmentStyle::Hoodie) {
+        if (spec.Fit.FollowBody && !dress && (spec.Style!=GarmentStyle::Hoodie || grade.Sweatshirt)) {
             const float span=sourceTop.Max.Y-sourceTop.Min.Y;
             const float rimY=sourceTop.Max.Y-.029f*span;
             const auto [lo,hi]=CrossSection(original,sourcePoints,rimY,0);
@@ -975,9 +994,9 @@ MeshData FitAuthoredGarment(const GarmentSpec& spec,const GarmentFigure& figure,
             if (halfWidth>.08f*top->BodyRadius && halfWidth<.72f*top->BodyRadius && halfDepth>.025f*span &&
                 sourceTop.Max.Y-top->Shoulder>.055f*span) {
                 const auto neck=figure.Joint("Neck");
-                const float targetY=neck.Y+.030f*figure.Height/1.78f;
+                const float targetY=neck.Y+(grade.Sweatshirt ? .012f : .030f)*figure.Height/1.78f;
                 const auto section=figure.Section(targetY);
-                const float width=spec.Fit.WidthPercent*.01f*(1+.075f*spec.Fit.Size);
+                const float width=grade.Width;
                 const float useScale=spec.SourceScale*std::max(1.f,width);
                 const float depth=useScale*(section.Depth+.008f);
                 collarFit=CollarFit{
@@ -995,7 +1014,7 @@ MeshData FitAuthoredGarment(const GarmentSpec& spec,const GarmentFigure& figure,
     std::optional<LowerProfile> lower;
     if (region==GarmentRegion::LowerBody) {
         const float middle=(full.Min.Y+full.Max.Y)*.5f;
-        const float fork=std::clamp(figure.Crotch-.025f,full.Min.Y+.035f,full.Max.Y-.035f);
+        const float fork=garmentPattern.PanelJoinY;
         float srcFork=sourceBox.Max.Y;
         for (std::size_t i=0;i<original.Indices.size();i+=3) {
             for (unsigned j=0;j<3;++j) {
@@ -1145,6 +1164,15 @@ MeshData FitAuthoredGarment(const GarmentSpec& spec,const GarmentFigure& figure,
             p.X=x.SourceCenter+(p.X-x.SourceCenter)*flip;
             auto q=Vec3{x.Map(p.X),y.Map(p.Y),z.Map(p.Z)};
             float xScale=x.Scale,zScale=z.Scale;
+            // Open the inward-tilted ear cups to the fitted head width. Keep the
+            // outside edge of each cup fixed and blend back into the headband.
+            if (spec.Style==GarmentStyle::Headphones && spec.Fit.FollowBody) {
+                const float t=(p.Y-sourceFit.Min.Y)/(sourceFit.Max.Y-sourceFit.Min.Y);
+                const float spread=.50f*(1-Smooth(.45f,.82f,t));
+                const float edge=.5f*(target.Max.X-target.Min.X)*spec.SourceScale;
+                q.X=std::lerp(q.X,center.X+std::copysign(edge,q.X-center.X),spread);
+                xScale*=1-spread;
+            }
             float sleeveShare=.5f;
             const bool bodice=upper && (!dress || p.Y>=sourceTop.Min.Y-.06f);
             float hemBand=0;
@@ -1168,11 +1196,6 @@ MeshData FitAuthoredGarment(const GarmentSpec& spec,const GarmentFigure& figure,
                     q.Y=std::lerp(q.Y,cap,shoulderRoll*Smooth(top->Shoulder-.34f,top->Shoulder-.12f,p.Y));
                 }
                 q.Y+=(spec.Fit.FollowBody ? .002f : .047f)*(figure.Height/1.78f)*shoulderRoll*crown;
-                if (spec.Style==GarmentStyle::Hoodie && spec.Fit.FollowBody && std::abs(p.X)<top->BodyRadius) {
-                    const float hem=1-Smooth(full.Min.Y+.035f,full.Min.Y+.13f,q.Y);
-                    q.X=center.X+(q.X-center.X)*(1+.16f*hem);
-                    q.Z=center.Z+(q.Z-center.Z)*(1+.16f*hem);
-                }
                 if (dress) {
                     const auto skirt=FitLower(p,*continuousCut,1.f,false);
                     const float bodiceShare=std::max(sleeveShare,Smooth(sourceTop.Min.Y-.060f,sourceTop.Min.Y+.14f,p.Y));
@@ -1182,7 +1205,7 @@ MeshData FitAuthoredGarment(const GarmentSpec& spec,const GarmentFigure& figure,
                 q=FitLower(p,*continuousCut,1.f,false);
                 q=AddVector(center,ScaleVector(SubtractVector(q,center),spec.SourceScale));
             } else if (lower) {
-                q=FitLower(p,*lower,spec.SourceScale,spec.Style!=GarmentStyle::PleatedSkirt);
+                q=FitLower(p,*lower,spec.SourceScale,spec.Style!=GarmentStyle::PleatedSkirt,grade.DenimShorts);
             } else if (heel) {
                 q=heel->Map(p,aboveBed);
                 xScale=heel->Width.Scale;
@@ -1259,7 +1282,8 @@ MeshData FitAuthoredGarment(const GarmentSpec& spec,const GarmentFigure& figure,
                 const auto inset=DotVector(delta,guideNormal);
                 // A hard clamp maps the lining and outer face to the same
                 // depth. Preserve their ordering even on a close-fitting cut.
-                const float bodyDepth=close ? .002f+.0025f*std::tanh(height/.014f) : std::max(.002f,inset);
+                const float bodyDepth=close ? .002f+.0025f*std::tanh(height/.014f) :
+                    grade.Sweatshirt ? .003f+.002f*std::tanh(height/.010f) : std::max(.002f,inset);
                 // Keep the turned edge thick where the facing and shell would
                 // otherwise be flattened onto the same fitted panel.
                 const float facing=std::clamp(DotVector(n,guideNormal),-1.f,1.f);
@@ -1270,7 +1294,8 @@ MeshData FitAuthoredGarment(const GarmentSpec& spec,const GarmentFigure& figure,
                 q=AddVector(anchor,delta);
                 q.Y=std::lerp(q.Y,anchor.Y+.016f*std::tanh(vertical/.016f),hemBand);
             }
-            const float collarWeight=collarFit ? collarFit->Weight(p) : 0.f;
+            const float collarWeight=collarFit ? collarFit->Weight(p)*
+                (grade.Sweatshirt ? std::lerp(.78f,.29f,Smooth(-.18f,.13f,p.Z)) : 1.f) : 0.f;
             if (collarWeight>0) {
                 // Preserve the crease and the separation of inner and outer
                 // faces, which both otherwise map to the same proxy panel.
@@ -1364,8 +1389,31 @@ MeshData FitAuthoredGarment(const GarmentSpec& spec,const GarmentFigure& figure,
     if (footwear) { fitPiece(1); fitPiece(-1); }
     else { fitPiece(0); }
     if (!stitched.empty()) {
-        RelaxFabric(result,stitched,trim);
-        FinishGarmentMesh(result);
+        std::vector<float> panelWeights;
+        if (grade.Sweatshirt && spec.Fit.FollowBody) {
+            panelWeights.reserve(result.Vertices.size());
+            for (const auto& v : result.Vertices) {
+                const auto p=Point(v);
+                const float arm=Smooth(.65f,.95f,std::abs(p.X)/shoulder.X)*
+                    (1-Smooth(1.28f,1.85f,std::abs(p.X)/shoulder.X))*
+                    Smooth(shoulder.Y-.17f*figure.Height,shoulder.Y-.09f*figure.Height,p.Y);
+                const float torso=Smooth(full.Min.Y+.012f,full.Min.Y+.064f,p.Y)*
+                    (1-Smooth(chestY,shoulder.Y-.075f,p.Y));
+                panelWeights.push_back(std::max(arm,.54f*torso));
+            }
+        }
+        RelaxFabric(result,stitched,trim,panelWeights);
+        // An authored drop sleeve can straddle the front and rear of the same
+        // armhole. Rebind the relaxed patch to prevent a jump when the arm lowers.
+        for (std::size_t i=0;i<panelWeights.size();++i) {
+            if (panelWeights[i]==0) { continue; }
+            auto& v=result.Vertices[i];
+            const auto binding=surface.Nearest(Point(v));
+            const auto k=3*binding.Triangle;
+            CopyWeights(v,pattern,{pattern.Indices[k],pattern.Indices[k+1],pattern.Indices[k+2]},binding.Weights);
+            if (simulation) { simulation->Attachments[i]=binding; }
+        }
+        FinishGarmentMesh(result,grade.Sweatshirt);
     }
     return result;
 }

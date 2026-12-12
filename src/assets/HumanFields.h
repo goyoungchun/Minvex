@@ -1,8 +1,12 @@
 #pragma once
 
 #include <minvex/Human.h>
+#include <array>
 
 namespace lv::detail {
+
+// Reference-pose planes used when solving the chest, waist and hip circumferences.
+std::array<float, 3> TorsoSectionHeights(const HumanBody& body);
 
 struct HumanField {
     const char* Key;

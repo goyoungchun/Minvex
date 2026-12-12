@@ -113,6 +113,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
+      - name: Check SDK, Quick Start and binding versions
+        run: cmake -P cmake/VerifyReleaseVersion.cmake
       - name: Prepare MuJoCo SDK for Release package verification
         if: matrix.configuration == 'Release'
         shell: pwsh
@@ -121,15 +123,19 @@ jobs:
         shell: pwsh
         run: |
           $options = @('-S', '.', '-B', 'out/ci', '-DCMAKE_BUILD_TYPE=${{ matrix.configuration }}', '-DBUILD_TESTING=ON')
-          if ('${{ matrix.configuration }}' -eq 'Release') { $options += @('-DMINVEX_BUILD_ROBOTICS=ON', '-DMINVEX_BUILD_VEHICLES=ON') }
+          if ('${{ matrix.configuration }}' -eq 'Release') {
+            $options += @('-DMINVEX_BUILD_ROBOTICS=ON', '-DMINVEX_BUILD_VEHICLES=ON',
+              '-DMINVEX_BUILD_EDITOR=ON', '-DMINVEX_BUILD_EXAMPLES=ON', '-DMINVEX_INSTALL_DOCS=ON',
+              '-DMINVEX_INSTALL_VIEWERS=ON', '-DMINVEX_INSTALL_SKILL=ON')
+          }
           if ($IsMacOS) { $options += @('-DCMAKE_OSX_ARCHITECTURES=arm64', '-DCMAKE_OSX_DEPLOYMENT_TARGET=14.0') }
           else { $options += @('-A', 'x64') }
           cmake @options
           exit $LASTEXITCODE
       - name: Build C++ and HLSL/Metal shaders
-        run: cmake --build out/ci --config ${{ matrix.configuration }} --parallel
+        run: cmake --build out/ci --config ${{ matrix.configuration }} --parallel 4
       - name: CPU regression tests (desktop smoke is opt-in)
-        run: ctest --test-dir out/ci --build-config ${{ matrix.configuration }} --output-on-failure
+        run: ctest --test-dir out/ci --build-config ${{ matrix.configuration }} --no-tests=error --output-on-failure
       - uses: actions/checkout@v6
         if: runner.os == 'Windows' && matrix.configuration == 'Debug'
         with:
@@ -149,7 +155,7 @@ jobs:
         run: cmake -DBUILD_DIR=out/ci -DCONFIG=${{ matrix.configuration }} -P cmake/VerifySdk.cmake
       - name: Package, checksum, extract and verify the actual SDK archive (Release)
         if: matrix.configuration == 'Release'
-        run: cmake -DBUILD_DIR=out/ci -DCONFIG=Release -DPACKAGE=ON -DVERIFY_KOREAN_NINJA=${{ runner.os == 'Windows' }} -P cmake/VerifySdk.cmake
+        run: cmake -DBUILD_DIR=out/ci -DCONFIG=Release -DPACKAGE=ON -DRUN_SCENE_BENCHMARK=ON -DVERIFY_KOREAN_NINJA=${{ runner.os == 'Windows' }} -P cmake/VerifySdk.cmake
       - name: Retain SDK archives and checksums (Release only)
         if: matrix.configuration == 'Release'
         uses: actions/upload-artifact@v4

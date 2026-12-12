@@ -24,7 +24,8 @@ void DebugRenderer::Prepare(const Scene& scene,std::span<const RenderItem> items
             if (o.ShowReferencePose) {AnimationPlayer reference;reference.Bind(item.Model);draw.DrawSkeleton(item.Model->Skeleton,reference.Evaluate(),item.WorldTransform,{0,1,1,1});}
             if (o.ShowBounds || o.View == DebugView::BoundingBox) {
                 if (item.Cloth) { draw.DrawBoundingBox(item.Cloth->WorldBounds, {0,1,0,1}, Mat4::Identity()); }
-                else { draw.DrawBoundingBox(scene.GetModelBounds(item.Object), {0,1,0,1}, item.WorldTransform); }
+                else { draw.DrawBoundingBox(item.Pose ? item.Animation->GetBounds(*item.Pose) : item.Model->ModelBounds,
+                                            {0,1,0,1}, item.WorldTransform); }
             }
         }
     }

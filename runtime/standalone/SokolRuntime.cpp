@@ -232,8 +232,15 @@ void Frame(void* user) noexcept {
         if (!runtime.State.Options.VSync || remaining<=nextTick) {
             while (remaining>0 && !runtime.Stop()) {
                 if (!runtime.Wait.WaitForDeadline(std::min(remaining,.008))) {
-                    SkipSceneFrame(runtime,std::chrono::milliseconds(0));
-                    return;
+                    // A synchronous SendMessage wakes the wait without posting
+                    // any input. Peek services it and leaves queued events for
+                    // Sokol. Only a return to its pump needs a cached blit.
+                    MSG message{};
+                    if (PeekMessageW(&message,nullptr,0,0,PM_NOREMOVE) ||
+                        sapp_width()!=width || sapp_height()!=height || sapp_dpi_scale()!=dpi) {
+                        SkipSceneFrame(runtime,std::chrono::milliseconds(0));
+                        return;
+                    }
                 }
                 now=RenderClockSeconds();
                 remaining=runtime.Surface.SecondsUntilDue(now);

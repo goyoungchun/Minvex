@@ -1,0 +1,262 @@
+{
+  "format": "MinvexSceneChecks",
+  "version": 1,
+  "viewport": [1280, 720],
+  "measurement": "Compare the first and last specified poses without UI. A pixel changes when any linear RGB8 channel differs by at least 16. Limits are inclusive.",
+  "scenes": [
+    {
+      "id": "camera",
+      "intent": "Inspect a product, change its finish and separate the lens along its optical axis.",
+      "target": "minvex_quickstart",
+      "source": "CameraScene.h",
+      "entry": "product::CameraScene::Build",
+      "controls": {
+        "Space": "Pause or resume rotation",
+        "E": "Explode or assemble",
+        "C": "Change enamel",
+        "R": "Reset"
+      },
+      "states": [
+        "studio-camera",
+        "camera-open",
+        "camera-amber"
+      ],
+      "measurements": {
+        "spinAfter1s": {"unit": "rad", "min": 0.27999, "max": 0.28001},
+        "frontPick": {"unit": "bool", "min": 1, "max": 1},
+        "frameMargin": {"unit": "px", "min": 25, "max": 135},
+        "apertureTravel": {"unit": "mm", "min": 62.99, "max": 63.01},
+        "focusTravel": {"unit": "mm", "min": 121.99, "max": 122.01},
+        "finishPixels": {"unit": "px", "min": 4000, "max": 400000},
+        "resetError": {"unit": "mm", "min": 0, "max": 0.001},
+        "changedPixels": {"unit": "px", "min": 24000, "max": 921600}
+      }
+    },
+    {
+      "id": "robot",
+      "intent": "Move a payload between two stations and verify clearance, jaw motion and release.",
+      "target": "minvex_quickstart_procedural",
+      "source": "ProceduralScene.h",
+      "entry": "ProceduralScene::Initialize",
+      "controls": {
+        "Left / Right": "Turn shoulder",
+        "G": "Start transfer",
+        "Home": "Restore view"
+      },
+      "states": [
+        "robot-ready",
+        "studio-robot",
+        "robot-placed"
+      ],
+      "measurements": {
+        "liftAt2s": {"unit": "m", "min": 0.4199, "max": 0.4201},
+        "yawAt2s": {"unit": "rad", "min": 0.2249, "max": 0.2251},
+        "gapAt2s": {"unit": "m", "min": 0.2999, "max": 0.3001},
+        "bufferSlots": {"unit": "slots", "min": 1, "max": 120},
+        "attachedAt2s": {"unit": "bool", "min": 1, "max": 1},
+        "releasedAtB": {"unit": "bool", "min": 1, "max": 1},
+        "placementError": {"unit": "mm", "min": 0, "max": 0.1},
+        "returnError": {"unit": "mm", "min": 0, "max": 0.1},
+        "changedPixels": {"unit": "px", "min": 4500, "max": 921600}
+      }
+    },
+    {
+      "id": "skin",
+      "intent": "Inspect an animated two-joint coupling at known bend angles and check skin weights.",
+      "target": "minvex_quickstart_skinning",
+      "source": "SkinningScene.h",
+      "entry": "skinning::Build",
+      "controls": {
+        "Space": "Play or pause",
+        "Shift+Space": "Stop",
+        "0 / 1 / 2": "Hold 0, 45 or 90 degrees",
+        "W": "Show elbow weights"
+      },
+      "states": [
+        "skin-straight",
+        "studio-skin",
+        "skin-bent"
+      ],
+      "measurements": {
+        "mixedVertices": {"unit": "vertices", "min": 7000, "max": 60000},
+        "unweighted": {"unit": "vertices", "min": 0, "max": 0},
+        "maxWeightError": {"unit": "ratio", "min": 0, "max": 0.00001},
+        "tipError45": {"unit": "units", "min": 0, "max": 0.00001},
+        "tipError90": {"unit": "units", "min": 0, "max": 0.00001},
+        "loopError": {"unit": "units", "min": 0, "max": 0.00001},
+        "changedPixels": {"unit": "px", "min": 12000, "max": 921600}
+      }
+    },
+    {
+      "id": "survey",
+      "intent": "Inspect an alpine basin in perspective and plan view, then sample the terrain below the water.",
+      "target": "minvex_survey",
+      "source": "SurveyScene.h",
+      "entry": "survey::Build",
+      "controls": {
+        "O": "Switch to map",
+        "C": "Toggle contours",
+        "W": "Toggle lake",
+        "Backspace": "Clear measurement",
+        "Shift+click": "Measure two points"
+      },
+      "states": [
+        "alpine-survey",
+        "survey-map"
+      ],
+      "measurements": {
+        "width": {"unit": "m", "min": 512, "max": 512},
+        "depth": {"unit": "m", "min": 448, "max": 448},
+        "waterLevel": {"unit": "m", "min": 17.999, "max": 18.001},
+        "terrainLayers": {"unit": "layers", "min": 4, "max": 4},
+        "heightError": {"unit": "m", "min": 0, "max": 0.001},
+        "mapPickError": {"unit": "m", "min": 0, "max": 0.01},
+        "changedPixels": {"unit": "px", "min": 90000, "max": 921600}
+      }
+    },
+    {
+      "id": "fitting",
+      "intent": "Pin a reference look and fit the closest graded hoodie to 18 cm chest ease.",
+      "target": "minvex_fitting",
+      "source": "FitStudio.h",
+      "entry": "fitting::Studio::Build",
+      "controls": {
+        "click": "Choose a slot and item or pick B's garment in the scene",
+        "0/1/2/3": "Stand, walk, run or sit",
+        "P": "Pause, resume or replay",
+        "V": "Rotate both looks",
+        "C": "Change the selected garment color",
+        "R": "Reset"
+      },
+      "states": ["studio-fitting", "fit-sized", "fit-turn", "fit-walk", "fit-run", "fit-sit"],
+      "measurements": {
+        "bodyChest": {"unit": "cm", "min": 98.99, "max": 99.01},
+        "mediumEase": {"unit": "cm", "min": 9, "max": 11},
+        "hipEase": {"unit": "cm", "min": 17, "max": 19.5},
+        "matchedSize": {"unit": "size", "min": 2, "max": 2},
+        "matchedPants": {"unit": "size", "min": 0, "max": 0},
+        "easeGain": {"unit": "cm", "min": 8, "max": 11},
+        "lengthGain": {"unit": "cm", "min": 2.7, "max": 3.3},
+        "sleeveGain": {"unit": "cm", "min": 2, "max": 2.6},
+        "targetError": {"unit": "cm", "min": 0, "max": 2},
+        "refitChest": {"unit": "cm", "min": 96.49, "max": 96.51},
+        "referenceFrozen": {"unit": "bool", "min": 1, "max": 1},
+        "pauseHeld": {"unit": "bool", "min": 1, "max": 1},
+        "seatedDrop": {"unit": "cm", "min": 30, "max": 45},
+        "seatedHold": {"unit": "bool", "min": 1, "max": 1},
+        "changedPixels": {"unit": "px", "min": 10000, "max": 921600},
+        "resetError": {"unit": "cm", "min": 0, "max": 0.01}
+      }
+    },
+    {
+      "id": "car",
+      "group": "vehicle",
+      "intent": "Preview the coupe geometry, steering, chase camera and braking without MuJoCo.",
+      "target": "minvex_vehicle_preview",
+      "arguments": [],
+      "source": "VehicleScene.h",
+      "entry": "vehicle::Display::Build",
+      "controls": {
+        "W/S": "Forward and reverse",
+        "A/D": "Steer",
+        "Space": "Brake",
+        "C": "Switch camera",
+        "R": "Reset"
+      },
+      "states": ["studio-car", "car-chase"],
+      "measurements": {
+        "wheelbase": {"unit": "m", "min": 2.439, "max": 2.441},
+        "speedAt1s": {"unit": "mps", "min": 4.649, "max": 4.651},
+        "turnOffset": {"unit": "m", "min": 0.192, "max": 0.193},
+        "steerDifference": {"unit": "rad", "min": 0.004, "max": 0.0041},
+        "reverseSpeed": {"unit": "mps", "min": -2.326, "max": -2.324},
+        "brakingSpeed": {"unit": "mps", "min": 0, "max": 0.001},
+        "resetError": {"unit": "mm", "min": 0, "max": 0.01},
+        "changedPixels": {"unit": "px", "min": 100000, "max": 921600}
+      }
+    },
+    {
+      "id": "bike",
+      "group": "vehicle",
+      "intent": "Preview the motorcycle geometry, steering, chase camera and braking without MuJoCo.",
+      "target": "minvex_vehicle_preview",
+      "arguments": ["--bike"],
+      "source": "VehicleScene.h",
+      "entry": "vehicle::Display::Build",
+      "controls": {
+        "W/S": "Forward and reverse",
+        "A/D": "Steer",
+        "Space": "Brake",
+        "C": "Switch camera",
+        "R": "Reset"
+      },
+      "states": ["studio-bike", "bike-chase"],
+      "measurements": {
+        "wheelbase": {"unit": "m", "min": 1.379, "max": 1.381},
+        "speedAt1s": {"unit": "mps", "min": 3.649, "max": 3.651},
+        "turnOffset": {"unit": "m", "min": 0.155, "max": 0.156},
+        "reverseSpeed": {"unit": "mps", "min": -1.826, "max": -1.824},
+        "brakingSpeed": {"unit": "mps", "min": 0, "max": 0.001},
+        "resetError": {"unit": "mm", "min": 0, "max": 0.01},
+        "changedPixels": {"unit": "px", "min": 100000, "max": 921600}
+      }
+    },
+    {
+      "id": "route",
+      "intent": "Plan a dockside delivery, interrupt the direct route and recover from a blocked bypass.",
+      "target": "minvex_route",
+      "component": "simulation",
+      "source": "RouteScene.h",
+      "entry": "route::RouteScene::Build",
+      "controls": {
+        "Space": "Start or pause",
+        "G": "Toggle main gate",
+        "B": "Toggle bypass",
+        "click": "Move destination",
+        "Shift+click": "Move pickup",
+        "O": "Toggle overhead map",
+        "R": "Reset"
+      },
+      "states": ["studio-route", "route-detour", "route-arrival"],
+      "measurements": {
+        "direct": {"unit": "m", "min": 17.65, "max": 17.66},
+        "firstMetres": {"unit": "m", "min": 2.999, "max": 3.001},
+        "extraDistance": {"unit": "m", "min": 3.41, "max": 3.42},
+        "replanned": {"unit": "bool", "min": 1, "max": 1},
+        "unreachable": {"unit": "bool", "min": 1, "max": 1},
+        "arrived": {"unit": "bool", "min": 1, "max": 1},
+        "goalError": {"unit": "mm", "min": 0, "max": 1},
+        "resetError": {"unit": "mm", "min": 0, "max": 0.01},
+        "changedPixels": {"unit": "px", "min": 2000, "max": 921600}
+      }
+    },
+    {
+      "id": "physics",
+      "intent": "Measure free fall, an inelastic collision and sliding friction at full and half gravity.",
+      "target": "minvex_physics_lab",
+      "component": "physics",
+      "source": "PhysicsLab.h",
+      "entry": "physics_lab::Lab::Build",
+      "controls": {
+        "Space": "Start, pause or replay",
+        "N": "Step 1/240 second",
+        "G": "Toggle full or half gravity",
+        "T": "Toggle quarter speed",
+        "1/2/3": "Inspect fall, impact or friction",
+        "Home": "Show all stations",
+        "R": "Reset"
+      },
+      "states": ["studio-physics", "physics-stop", "physics-half"],
+      "measurements": {
+        "dropTime": {"unit": "s", "min": 0.50, "max": 0.51},
+        "impactTime": {"unit": "s", "min": 0.57, "max": 0.59},
+        "momentumError": {"unit": "kgmps", "min": 0, "max": 0.0001},
+        "smooth": {"unit": "m", "min": 2.55, "max": 2.68},
+        "rough": {"unit": "m", "min": 0.49, "max": 0.60},
+        "halfGravityDrop": {"unit": "s", "min": 0.705, "max": 0.72},
+        "extraTravel": {"unit": "m", "min": 0.85, "max": 0.93},
+        "changedPixels": {"unit": "px", "min": 25000, "max": 921600}
+      }
+    }
+  ]
+}

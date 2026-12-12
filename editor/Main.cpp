@@ -1,4 +1,6 @@
 #include "EditorUI.h"
+#include "EditorWidgets.h"
+#include "ProjectTemplates.h"
 #include "RuntimePlatform.h"
 #include "core/Utf8Path.h"
 #include "platform/GpuPoolTracking.h"
@@ -28,6 +30,7 @@ struct Application {
     std::unique_ptr<lv::editor::EditorUI> UI;
     std::filesystem::path Initial, InitialUi, Directory = std::filesystem::current_path();
     std::filesystem::path GarmentSources;
+    std::filesystem::path Sample=MINVEX_EDITOR_SAMPLE,Documentation=MINVEX_EDITOR_DOCUMENTATION;
     std::filesystem::path Preferences = std::filesystem::current_path()/".minvex-editor.json";
     bool DirectoryExplicit = false;
     std::uint64_t Frames = 0, Limit = 0;
@@ -148,6 +151,20 @@ void CheckEditorFileWorkflows() {
     Require(ui.Document.GetScene().Size() == 0 && std::filesystem::is_directory(folder/"assets") && std::filesystem::is_directory(folder/"scenes"),"Workspace creation failed.");
     ui.Import(source,false);Require(ConfirmPreview(ui),"Project resource copy did not commit.");
     Require(ui.Document.Assets().front()->SourcePath!=source && ui.Document.GetScene().Size() == 0,"Project Import retained an external source or placed an unwanted instance.");
+    const auto parent=folder/std::filesystem::path(L"예시 프로젝트")/std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    std::filesystem::create_directories(parent);
+    ui.SetFilePicker([&](const FilePickerRequest& request) {
+        Require(request.Mode==FilePickerMode::Folder,"Template needs a parent directory.");
+        return FilePickerResult::Success(std::vector<std::filesystem::path>{parent});
+    });
+    Require(ui.Document.IsDirty(),"Imported project should still be unsaved.");
+    ui.ChooseProjectTemplate("bike");
+    ui.ResolvePending(UnsavedChoice::Cancel);
+    Require(std::filesystem::is_empty(parent) && ui.Document.IsDirty(),"Cancelling a template switch created a project or lost the previous edits.");
+    ui.ChooseProjectTemplate("bike");
+    ui.ResolvePending(UnsavedChoice::Discard);
+    Require(ui.Document.Path()==parent/"bike"/"scenes"/"bike.mvxscene.json" && !ui.Document.IsDirty() &&
+            ui.Document.GetScene().FindObjectByUserKey("vehicle.chassis"),"Opening a motorcycle template from the picker failed.");
     for (int i=0;i<300;++i) {ui.Record(ConsoleLevel::Info,"bounded Console entry");}
     Require(ui.ConsoleEntries().size() == 256,"Console history was not bounded.");
     ui.Shutdown();
@@ -156,6 +173,7 @@ void Init(void* user) noexcept {
     auto& app = *static_cast<Application*>(user);
     try {
         sg_desc desc{}; desc.environment = sglue_environment(); desc.logger.func = Log; desc.logger.user_data = &app;
+        desc.buffer_pool_size=384;
         sg_setup(desc); Require(sg_isvalid(),"Cannot initialize Editor graphics.");
         lv::detail::StartGpuPoolTracking();
         simgui_desc_t gui{}; gui.logger.func = Log; gui.logger.user_data = &app;
@@ -168,11 +186,11 @@ void Init(void* user) noexcept {
 #else
         const char* font = "/System/Library/Fonts/AppleSDGothicNeo.ttc";
 #endif
-        if (std::filesystem::exists(font)) { io.FontDefault = io.Fonts->AddFontFromFileTTF(font,17); }
-        ImGui::StyleColorsDark(); ImGui::GetStyle().WindowRounding = 3; ImGui::GetStyle().FrameRounding = 3;
+        if (std::filesystem::exists(font)) { io.FontDefault = io.Fonts->AddFontFromFileTTF(font,16); }
+        lv::editor::widgets::ApplyStyle();
         app.UI = std::make_unique<lv::editor::EditorUI>();
         app.UI->SetGarmentSourceDirectory(app.GarmentSources);
-        app.UI->InitializeSession(app.Preferences,MINVEX_EDITOR_SAMPLE,MINVEX_EDITOR_DOCUMENTATION,!app.Smoke&&!app.UiSmoke&&!app.UiAdvanced&&!app.ParticleSmoke);
+        app.UI->InitializeSession(app.Preferences,app.Sample,app.Documentation,!app.Smoke&&!app.UiSmoke&&!app.UiAdvanced&&!app.ParticleSmoke);
         if (app.ParticleSmoke) {
             app.UI->RequestNew();
             lv::ParticleEmitter emitter;
@@ -183,6 +201,9 @@ void Init(void* user) noexcept {
             app.UI->ShowParticleEditor();
         }
         if (app.UiAdvanced) {app.UI->RequestNew();}
+        if (app.UiAdvanced || app.UiSmoke || !app.InitialUi.empty()) {
+            app.UI->ShowPanel(lv::editor::Panel::Designer);
+        }
         if (app.Smoke) {CheckEditorFileWorkflows();}
         if (app.DirectoryExplicit) {app.UI->SetDirectory(app.Directory);}
         if (!app.Initial.empty()) {
@@ -197,6 +218,18 @@ void Init(void* user) noexcept {
             Require(app.UI->UiDocumentPath()==app.InitialUi,"Cannot open startup UI document.");
         }
         if (app.Smoke) {
+            using lv::editor::Panel;
+            app.UI->ShowPanel(Panel::Console);
+            app.UI->ShowPanel(Panel::AssetInspector);
+            if (app.AnimationSmoke) {
+                app.UI->ShowPanel(Panel::Bones);
+                app.UI->ShowPanel(Panel::Animation);
+            }
+            if (app.QualitySmoke || app.TelemetrySmoke) {
+                app.UI->ShowPanel(Panel::Quality);
+                app.UI->ShowPanel(Panel::Performance);
+            }
+            app.UI->ShowPanel(Panel::Assets);
             auto& doc = app.UI->Document;
             const auto asset = doc.ImportModel(app.AnimationSmoke ? MINVEX_EDITOR_ANIMATION_SAMPLE : MINVEX_EDITOR_SAMPLE); Require(asset);
             auto group = doc.CreateObject("Editor test group"); Require(group);
@@ -522,7 +555,28 @@ void Cleanup(void* user) noexcept {
 int Run(const std::vector<std::string>& args) {
     Application app;
     try {
-        app.GarmentSources=lv::FindGarmentSourceDirectory(args.empty() ? std::filesystem::path{} : lv::detail::PathFromUtf8(args[0]));
+        const auto executable=args.empty()?std::filesystem::path{}:lv::detail::PathFromUtf8(args[0]);
+        const auto prefix=std::filesystem::absolute(executable).parent_path().parent_path();
+        const auto installed=prefix/"share/minvex/examples/assets";
+        if (std::filesystem::is_directory(installed)) {
+            app.Sample=installed/"SharedBox.glb";
+            app.Documentation=prefix/"README.md";
+        }
+        app.GarmentSources=app.Sample.parent_path()/"garments";
+        if (!std::filesystem::is_directory(app.GarmentSources)) { app.GarmentSources=lv::FindGarmentSourceDirectory(executable); }
+        if (args.size()==2 && args[1]=="--list-templates") {
+            for (const auto& entry:lv::editor::ProjectTemplates) {
+                if (!lv::editor::Available(entry.Kind)) { continue; }
+                std::printf("%s  %s\n",entry.Kind==lv::editor::ProjectKind::Vehicle?"car | bike":entry.Key,entry.Title);
+            }
+            return 0;
+        }
+        if (args.size()==4 && args[1]=="--create-project") {
+            const auto project=lv::editor::CreateProject(args[2],lv::detail::PathFromUtf8(args[3]),app.GarmentSources);
+            const auto text=project.generic_u8string();
+            std::printf("%s\n",reinterpret_cast<const char*>(text.c_str()));
+            return 0;
+        }
         for (std::size_t i = 1; i < args.size(); ++i) {
             if (args[i] == "--smoke-test") { app.Smoke = true; app.Limit = 10; }
             else if (args[i] == "--ui-smoke-test") {app.UiSmoke=true;app.Limit=8;}
@@ -540,7 +594,7 @@ int Run(const std::vector<std::string>& args) {
             } else if (args[i] == "--assets" && i+1 < args.size()) { app.Directory = std::filesystem::absolute(lv::detail::PathFromUtf8(args[++i]));app.DirectoryExplicit=true; }
             else if (args[i] == "--preferences" && i+1 < args.size()) {app.Preferences=std::filesystem::absolute(lv::detail::PathFromUtf8(args[++i]));}
             else if (!args[i].starts_with("--") && app.Initial.empty()) { app.Initial = lv::detail::PathFromUtf8(args[i]); }
-            else { throw std::invalid_argument("Usage: minvex_editor [model.glb | scene.mvxscene.json] [--ui screen.mvxui.json] [--assets directory] [--preferences file.json] [--frames N] [--smoke-test]"); }
+            else { throw std::invalid_argument("Usage: minvex_editor [model.glb | scene.mvxscene.json] [--ui screen.mvxui.json] [--assets directory] [--preferences file.json] [--frames N] [--smoke-test]\n       minvex_editor --list-templates | --create-project KEY PARENT"); }
         }
         if (app.Smoke) {app.Limit=std::max<std::uint64_t>(19,app.Limit);}
         Require(lv::detail::StandaloneMainThread() && lv::detail::StandaloneApplicationAvailable(),"Editor requires a standalone main-thread application.");

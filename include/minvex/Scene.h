@@ -10,6 +10,7 @@
 
 #include <limits>
 #include <map>
+#include <tuple>
 #include <unordered_map>
 
 namespace lv {
@@ -23,6 +24,7 @@ class ParticleColliders;
 struct SceneParticles;
 struct ClothInstance;
 struct HandbagDynamics;
+class SurfaceIndexCache;
 class ParticleRenderer;
 std::uint64_t SceneRenderSignature(const Scene&, const Camera&, std::uint64_t geometry);
 }
@@ -292,6 +294,10 @@ public:
     // In pin order. An empty span restores following the object's frame.
     void SetClothPinTargets(ObjectId id, std::span<const Vec3> worldTargets);
     void ResetCloth(ObjectId id); // Restore rest shape at the current transform and clear velocities.
+    // Limit reset or simulation to the garments of one compatible wearer, e.g.
+    // when the other mannequin in a fitting comparison must stay frozen.
+    void ResetOutfitCloth(ObjectId wearer);
+    void UpdateOutfitCloth(ObjectId wearer, double deltaSeconds);
     void UpdateCloth(double deltaSeconds);
     // Optional CPU timing of the most recent call. No clock sampling in the single-argument overload.
     void UpdateCloth(double deltaSeconds, ClothUpdateTiming& timing);
@@ -336,19 +342,27 @@ private:
     std::vector<ObjectId> order_;
     std::unique_ptr<detail::SceneParticles> particles_;
     mutable std::unique_ptr<detail::ParticleColliders> heelGround_;
+    mutable std::unique_ptr<detail::SurfaceIndexCache> surfaceIndices_;
     std::unordered_map<ObjectId, std::shared_ptr<detail::ClothInstance>> cloths_;
     std::unordered_map<ObjectId,std::shared_ptr<detail::HandbagDynamics>> handbags_;
     std::optional<Mat4> HandbagWorld(ObjectId id) const;
     detail::ClothInstance& RequireCloth(ObjectId id);
     enum class ClothPass { All, BeforeArmIK, AfterArmIK };
-    void UpdateClothImpl(double deltaSeconds, ClothUpdateTiming* timing, ObjectId fitWearer=NoObject,
+    void UpdateClothImpl(double deltaSeconds, ClothUpdateTiming* timing, ObjectId wearerFilter=NoObject,
                          ObjectId armWearer=NoObject, ClothPass pass=ClothPass::All);
     static std::shared_ptr<detail::ClothInstance> PrepareCloth(const ModelHandle& model, const Mat4& world,
         std::span<const std::uint32_t> pins, const ClothMaterial& material,const EvaluatedPose* pose=nullptr);
     std::shared_ptr<detail::ClothInstance> RefitCloth(ObjectId id,const ModelHandle& model,const Mat4& world,
         std::span<const std::uint32_t> pins,const ClothMaterial& material) const;
     ObjectId GarmentWearer(const SceneObject& object) const;
-    const GarmentData* WornHeels(const SceneObject& wearer) const;
+    struct PoseCache {
+        std::unordered_map<ObjectId, std::shared_ptr<const EvaluatedPose>> Poses;
+        using Sample = std::tuple<const ModelAsset*, std::optional<std::size_t>, double>;
+        std::map<Sample, std::shared_ptr<const EvaluatedPose>> Samples;
+        std::optional<std::unordered_map<ObjectId, const GarmentData*>> Heels;
+        bool GroundPrepared = false;
+    };
+    const GarmentData* WornHeels(const SceneObject& wearer, PoseCache* cache = nullptr) const;
     void CopyGarmentClothTo(Scene& target) const;
     bool measureParticleUpdates_ = false;
     bool refineClothRenderMesh_ = true;
@@ -359,7 +373,6 @@ private:
     void EraseParticleEffect(ObjectId id) noexcept;
     void CopyParticleEffectsTo(Scene& snapshot) const;
     void ReuseParticlePreviewsFrom(Scene& previous) noexcept;
-    using PoseCache = std::unordered_map<ObjectId, std::shared_ptr<const EvaluatedPose>>;
     std::shared_ptr<const EvaluatedPose> ResolvePose(ObjectId id, PoseCache& cache) const;
     Mat4 AttachmentTransform(const SceneObject& object, PoseCache* cache = nullptr) const;
     void ValidateSocketModel(ObjectId id, const ModelHandle& model) const;

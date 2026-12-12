@@ -316,18 +316,25 @@ Bounds AnimationPlayer::GetBounds(const EvaluatedPose& pose) const {
     Require(model_ && pose.Global.size() == model_->Skeleton.Joints.size(), "Bounds pose must match the bound model node count.");
     for (const auto& matrix : pose.Global) { (void)matrix.NormalMatrix(); }
     Bounds bounds; bool first = true;
+    std::vector<Mat4> palette;
     for (const auto& part : model_->Parts) {
         const auto matrix = part.Node == NoJoint ? part.Transform : pose.Global.at(part.Node);
+        if (part.SkinIndex) {
+            const auto& skin = model_->Skins.at(*part.SkinIndex);
+            palette.resize(skin.Joints.size());
+            for (std::size_t j=0; j<palette.size(); ++j) {
+                palette[j] = pose.Global.at(skin.Joints[j]) * skin.InverseBindMatrices.at(j);
+            }
+        }
         for (const auto& primitive : model_->Meshes.at(part.MeshIndex).Primitives) {
             const auto geometry=primitive.MorphTargets.empty() ? MeshData{}:EvaluateMorph(primitive,EvaluateMorphWeights(part.Node));
             const auto& vertices=primitive.MorphTargets.empty() ? primitive.Geometry.Vertices:geometry.Vertices;
             for (const auto& vertex : vertices) {
                 const Vec3 p{vertex.Position[0],vertex.Position[1],vertex.Position[2]}; Vec3 point;
                 if (part.SkinIndex) {
-                    const auto& skin = model_->Skins.at(*part.SkinIndex);
                     for (std::size_t k=0;k<4;++k) {
-                        const auto index = vertex.Joints[k];
-                        const auto transformed = (pose.Global.at(skin.Joints.at(index))*skin.InverseBindMatrices.at(index)).TransformPoint(p);
+                        if (vertex.Weights[k] == 0) { continue; }
+                        const auto transformed = palette.at(vertex.Joints[k]).TransformPoint(p);
                         point.X += transformed.X*vertex.Weights[k]; point.Y += transformed.Y*vertex.Weights[k]; point.Z += transformed.Z*vertex.Weights[k];
                     }
                 } else { point = matrix.TransformPoint(p); }

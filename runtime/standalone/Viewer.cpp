@@ -220,8 +220,20 @@ Result<std::optional<Error>> Viewer::GetAssetLoadError() const {auto ready=Ready
 Result<std::size_t> Viewer::PollHotReload(double now) {
     auto ready=Ready(*state_);if (!ready) {return Result<std::size_t>::Failure(ready.Error());}std::size_t count=0;if (!state_->HotReload) {return Result<std::size_t>::Success(0);}
     try {state_->Watcher.Synchronize(state_->Assets.Models());std::vector<ModelHandle> resubmit;
-        const auto submit=[&](ModelHandle model) {if (!state_->Loader) {state_->Loader=std::make_unique<AssetLoader>();}auto r=state_->Loader->Submit(model->SourcePath,model->Settings,state_->Assets.Importers());if (!r) {state_->LastAssetError=r.Error();return;}state_->Reloads.push_back({r.Value(),std::move(model)});};
-        for (auto id:state_->Watcher.Poll(now)) {auto it=std::find_if(state_->Reloads.begin(),state_->Reloads.end(),[&](const auto& r) {return r.Before->Id == id;});if (it != state_->Reloads.end()) {it->Again=true;}else {submit(state_->Assets.Find(id));}}
+        const auto submit = [&](ModelHandle model) {
+            if (!state_->Loader) { state_->Loader = std::make_unique<AssetLoader>(); }
+            state_->Reloads.reserve(AssetLoader::MaxRetainedJobs);
+            const auto job = state_->Loader->Submit(model->SourcePath,model->Settings,state_->Assets.Importers());
+            if (!job) { state_->LastAssetError = job.Error(); return; }
+            state_->Reloads.push_back({job.Value(),std::move(model)});
+        };
+        const auto available = AssetLoader::MaxRetainedJobs - state_->PendingModels.size() - state_->Reloads.size();
+        for (const auto id : state_->Watcher.PollBatch(now,available)) {
+            const auto pending = std::find_if(state_->Reloads.begin(),state_->Reloads.end(),
+                [&](const auto& reload) { return reload.Before->Id == id; });
+            if (pending != state_->Reloads.end()) { pending->Again = true; }
+            else { submit(state_->Assets.Find(id)); }
+        }
         for (std::size_t i=0;i<state_->Reloads.size();) {auto r=state_->Reloads[i];const auto job=state_->Loader->Poll(r.Job);if (!job) {throw std::runtime_error(job.Error().Message);}if (job.Value().State == AssetLoadState::Queued || job.Value().State == AssetLoadState::Importing) {++i;continue;}
             if (state_->Assets.Find(r.Before->Id) == r.Before) {if (job.Value().State == AssetLoadState::Ready) {try {auto registry=state_->Assets;const auto model=registry.ReplacePrepared(r.Before->Id,job.Value().Model);(void)state_->World.ReplaceModel(r.Before,model);state_->Assets=std::move(registry);++count;state_->LastAssetError.reset();if (state_->Invalidate) {state_->Invalidate();}}catch (...) {state_->LastAssetError=detail::CurrentException(ErrorCode::InvalidData,"Hot Reload retained the previous compatible asset.");}}else if (job.Value().Failure) {state_->LastAssetError=job.Value().Failure;}}
             (void)state_->Loader->Forget(r.Job);state_->Reloads.erase(state_->Reloads.begin()+i);if (r.Again) {const auto current=state_->Assets.Find(r.Before->Id);if (current) {resubmit.push_back(current);}}

@@ -373,6 +373,12 @@ ModelHandle BuildHumanModel(HumanPreset preset, const HumanMeasurements& request
 }
 } // namespace
 
+std::array<float, 3> detail::TorsoSectionHeights(const HumanBody& body) {
+    const Shaper shape(Source(body.Preset), body.Preset, body.Measurements, 1.f);
+    return {shape.Height(shape.Landmarks[Chest]), shape.Height(shape.Landmarks[Waist]),
+            shape.Height(shape.Landmarks[Hips])};
+}
+
 const char* HumanModelName(HumanPreset preset) {
     switch (preset) {
         case HumanPreset::Male: return "Human (Male)";

@@ -126,6 +126,11 @@ void EditorUI::GarmentControls(ObjectId id,ModelHandle model) {
         garmentDraftObject_ = id;
         garmentDraftSource_ = model;
         draft = garment.Spec;
+        garmentMeasurements_.reset();
+        if (IsFabricGarment(draft.Style) || draft.Style==GarmentStyle::Custom) {
+            try { garmentMeasurements_=MeasureGarment(model); }
+            catch (const std::invalid_argument&) { /* A partial imported rig can have no complete torso section. */ }
+        }
         garmentContacts_.reset();
         garmentAlignmentSpec_.reset();
         showGarmentAlignment_ = false;
@@ -134,6 +139,37 @@ void EditorUI::GarmentControls(ObjectId id,ModelHandle model) {
     auto& fit = draft.Fit;
     const bool custom = draft.Style == GarmentStyle::Custom;
     ImGui::BeginDisabled(Document.IsEditing());
+    if (!custom && !garmentSourceDirectory_.empty() && IsFabricGarment(draft.Style)) {
+        const auto region=GetGarmentRegion(draft.Style);
+        const char* selected="Generated pattern";
+        if (draft.Source) {
+            selected="Imported pattern";
+            for (const auto& item:GarmentCatalog()) {
+                if (draft.Source->SourcePath.filename()==item.Filename) { selected=item.Name; break; }
+            }
+        }
+        if (ImGui::BeginCombo("Garment",selected)) {
+            for (const auto& item:GarmentCatalog()) {
+                if (GetGarmentRegion(item.Style)!=region || !IsFabricGarment(item.Style)) { continue; }
+                const auto path=garmentSourceDirectory_/item.Filename;
+                std::error_code ec;
+                if (!std::filesystem::is_regular_file(path,ec)) { continue; }
+                if (ImGui::Selectable(item.Name,draft.Source && draft.Source->SourcePath.filename()==item.Filename)) {
+                    try {
+                        auto source=garmentSources_.LoadModel(path);
+                        const auto sizing=draft.Fit;
+                        draft={};
+                        draft.Style=item.Style;
+                        draft.Source=std::move(source);
+                        draft.Fit=sizing;
+                    } catch (const std::exception& e) {
+                        ShowError({ErrorCode::AssetLoad,e.what(),"Check the garment catalog.",path},id);
+                    }
+                }
+            }
+            ImGui::EndCombo();
+        }
+    }
     if (!custom && ImGui::BeginCombo("Pattern",GarmentName(draft.Style))) {
         const auto region = GetGarmentRegion(draft.Style);
         for (unsigned index = 0; index <= static_cast<unsigned>(GarmentStyle::HoodedCloak); ++index) {
@@ -205,6 +241,29 @@ void EditorUI::GarmentControls(ObjectId id,ModelHandle model) {
     const auto& [low,high] = applied.RestBoundsMeters;
     ImGui::Text("Applied %s mesh (W x H x D) %.1f x %.1f x %.1f cm",applied.BodyAdapted ? "body-fit" : "fixed",
                 100*(high.X-low.X),100*(high.Y-low.Y),100*(high.Z-low.Z));
+    if (garmentMeasurements_) {
+        const auto& measured=*garmentMeasurements_;
+        ImGui::TextDisabled("Applied garment  /  reference pose in cm");
+        if (ImGui::BeginTable("##applied-fit",4,ImGuiTableFlags_RowBg|ImGuiTableFlags_SizingStretchSame)) {
+            for (const auto* label:{"Section","Body","Fabric","Ease"}) { ImGui::TableSetupColumn(label); }
+            ImGui::TableHeadersRow();
+            const auto section=[](const char* label,const FitSection& s) {
+                if (!s.GarmentCm) { return; }
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(label);
+                ImGui::TableNextColumn(); ImGui::Text("%.1f",s.BodyCm);
+                ImGui::TableNextColumn(); ImGui::Text("%.1f",*s.GarmentCm);
+                ImGui::TableNextColumn(); ImGui::Text("%+.1f",*s.EaseCm);
+            };
+            section("Chest",measured.Chest);
+            section("Waist",measured.Waist);
+            section("Hips",measured.Hips);
+            ImGui::EndTable();
+        }
+        if (measured.LengthCm) { ImGui::Text("Length %.1f cm",*measured.LengthCm); }
+        if (measured.SleeveLengthCm) { ImGui::Text("Sleeve %.1f cm",*measured.SleeveLengthCm); }
+        if (measured.InseamCm) { ImGui::Text("Inseam %.1f cm",*measured.InseamCm); }
+        if (draft!=garment.Spec) { ImGui::TextWrapped("Apply fitting to update these measurements."); }
+    }
     if (custom || IsFabricGarment(draft.Style)) { ImGui::Checkbox("Simulate fabric",&fit.SimulateCloth); }
     if (custom && fit.SimulateCloth && ImGui::TreeNode("Fabric settings")) {
         auto& m = draft.CustomFabric;

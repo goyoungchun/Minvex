@@ -8,7 +8,7 @@ on:
         description: Existing release tag to build and publish
         type: string
         required: true
-        default: v1.4.2
+        default: v2.0.0
       verify_existing:
         description: Verify archives from this revision for an existing release
         type: boolean
@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: false
 env:
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
-  RELEASE_SOURCE: ${{ inputs.verify_existing && github.sha || inputs.tag || github.ref_name }}
+  RELEASE_SOURCE: ${{ inputs.verify_existing && github.sha || format('refs/tags/{0}', inputs.tag || github.ref_name) }}
   VERIFY_EXISTING: ${{ inputs.verify_existing }}
 jobs:
   sdk:
@@ -34,6 +34,11 @@ jobs:
         with:
           ref: ${{ env.RELEASE_SOURCE }}
           fetch-depth: ${{ inputs.verify_existing && '0' || '1' }}
+      - name: Check release tag and package versions
+        shell: pwsh
+        run: |
+          cmake "-DRELEASE_TAG=$env:RELEASE_TAG" -P cmake/VerifyReleaseVersion.cmake
+          exit $LASTEXITCODE
       - name: Prepare verified MuJoCo SDK
         shell: pwsh
         run: ./tools/PrepareMuJoCoSdk.ps1 -Destination (Join-Path $env:RUNNER_TEMP 'minvex-mujoco')
@@ -45,9 +50,8 @@ jobs:
             git merge-base --is-ancestor "refs/tags/$env:RELEASE_TAG" HEAD
             if ($LASTEXITCODE -ne 0) { throw 'The verification revision must descend from the release tag.' }
           }
-          cmake "-DRELEASE_TAG=$env:RELEASE_TAG" -P cmake/VerifyReleaseVersion.cmake
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $options = @('-S', '.', '-B', 'out/release', '-DCMAKE_BUILD_TYPE=Release', '-DBUILD_TESTING=ON', '-DMINVEX_INSTALL_DOCS=ON',
+            '-DMINVEX_BUILD_EDITOR=ON', '-DMINVEX_BUILD_EXAMPLES=ON', '-DMINVEX_INSTALL_VIEWERS=ON', '-DMINVEX_INSTALL_SKILL=ON',
             '-DMINVEX_BUILD_ROBOTICS=ON', '-DMINVEX_BUILD_VEHICLES=ON')
           if ($IsMacOS) { $options += @('-DCMAKE_OSX_ARCHITECTURES=arm64', '-DCMAKE_OSX_DEPLOYMENT_TARGET=14.0') }
           else { $options += @('-A', 'x64') }
@@ -76,7 +80,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ env.RELEASE_TAG }}
+          ref: refs/tags/${{ env.RELEASE_TAG }}
       - uses: actions/download-artifact@v8
         with:
           pattern: Minvex-*
@@ -106,12 +110,15 @@ jobs:
 
           The Windows archive filename includes the required MSVC compiler major.minor (for example, MSVC-19.51). Check your compiler with cl /Bv. If the versions differ, select the matching MSVC toolset or build the SDK from this release tag with your compiler.
 
-          New in 1.4.2
+          New in 2.0.0
 
-          - Simulate a robot workcell with driven hinges and gripper slides, joint limits, and contact forces. The workcell shows how an obstacle or another link can stop a driven joint.
-          - Drive a four-wheel test car with rear-wheel or all-wheel drive, or a two-wheel motorcycle with optional balance assistance. Inspect suspension travel, wheel loads, and the effect of road grip.
-          - Inspect rigid part surface crossings in a product assembly. The gearbox catalog and comparison scene demonstrate clear and crossing sensor placements.
-          - Try the revised Wardrobe Fitting example in the native viewer or build its browser variant from source.
+          - Open a ready-to-run viewer from `bin` or use the Editor to create a self-contained project. Choose from eight examples covering a camera, a robot workcell, a flexible connector, alpine surveying, a fitting room, vehicles, port navigation and rigid-body physics.
+          - Use the included AI skill, C++ API guide and `scenes.json` to adapt an example. Run `minvex_scene_check` to inspect before-and-after PNGs, JSON measurements and an interactive HTML report at 1280 × 720.
+          - Compare two outfits with a catalog of 23 garments, shoes and accessories. Adjust body dimensions, size and fabric color, then export 150 measurement rows for 15 garments across five sizes and two body presets.
+          - Review each fit in motion. Use the on-screen controls or press `0` to stand, `1` to walk, `2` to run and `3` to sit. Press `P` to pause or resume.
+          - Drive a sports coupe or motorcycle with the included preview. Explore road grip, steering, braking, wheel contact and traction assistance in the optional MuJoCo vehicle demo.
+
+          Migrating from 1.x? Request `find_package(Minvex 2.0 CONFIG REQUIRED COMPONENTS viewer graphics)` and rebuild your application against the new headers and libraries.
 
           The native archives include the optional robotics and vehicle C++ components. To use them, point MINVEX_MUJOCO_ROOT at the separately downloaded MuJoCo 4.1.0 SDK for your platform. See the API guide for build settings and sample controls.
 

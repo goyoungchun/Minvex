@@ -30,8 +30,14 @@ struct GarmentPattern {
     std::vector<std::uint32_t> ChestAnchors;
     std::vector<std::int8_t> TrouserLegs; // Positive/negative leg ownership, zero for the shared waist and crotch.
     std::vector<SleeveVertex> Sleeves; // Armhole is the shared seam vertex on this lengthwise row.
-    float PanelJoinY = 0; // Waist of a dress or neckline of a cloak.
+    float PanelJoinY = 0; // Dress waist, trouser fork or cloak neckline.
 };
+
+struct PatternScale {
+    float Width, Length, Sleeve;
+    bool Sweatshirt, Joggers, DenimShorts;
+};
+PatternScale GradePattern(const GarmentSpec& spec);
 
 inline float CloakCollarY(const GarmentFigure& figure) { return figure.Joint("Neck").Y+.008f*figure.Height; }
 float DressWaist(const MeshData& mesh,std::span<const Vec3> points,const Bounds& bounds);

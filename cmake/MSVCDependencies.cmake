@@ -34,4 +34,15 @@ endfunction()
 
 if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND CMAKE_GENERATOR MATCHES "^Ninja")
     _minvex_configure_msvc_dependencies()
+    # Long link commands can put all SDK paths into a Ninja response file.
+    # Only UTF-8 Ninja builds with non-ASCII paths need the link.exe adapter.
+    if(NOT CMAKE_CXX_LINKER_LAUNCHER AND
+       "${CMAKE_CURRENT_LIST_DIR};${CMAKE_SOURCE_DIR};${CMAKE_BINARY_DIR}" MATCHES "[^ -~]")
+        execute_process(COMMAND "${CMAKE_MAKE_PROGRAM}" -t wincodepage
+            OUTPUT_VARIABLE _minvex_ninja_encoding ERROR_QUIET)
+        if(_minvex_ninja_encoding MATCHES "UTF-8")
+            set(CMAKE_CXX_LINKER_LAUNCHER "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_LIST_DIR}/MinvexMSVCLink.cmake" --)
+        endif()
+        unset(_minvex_ninja_encoding)
+    endif()
 endif()

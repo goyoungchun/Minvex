@@ -8,7 +8,7 @@
 namespace lv {
 
 // Writes the Scene version required by its features. Dress and HoodedCloak use v31.
-// Reads v1..30, including external model references and embedded terrain, human and garment recipes.
+// Reads v1..31, including external model references and embedded terrain, human and garment recipes.
 // Runtime ObjectId/AssetId values are remapped when opening an archive.
 struct SceneArchive {
     Scene World;

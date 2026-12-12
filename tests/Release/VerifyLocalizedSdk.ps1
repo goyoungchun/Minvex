@@ -92,6 +92,7 @@ $SdkData = Join-Path $localizedSdk ([System.IO.Path]::GetRelativePath($SdkRoot, 
 $SdkHeader = Join-Path $localizedSdk ([System.IO.Path]::GetRelativePath($SdkRoot, $SdkHeader))
 $build = Join-Path $verificationRoot '빠른 시작 빌드'
 $options = @('-S', (Join-Path $SdkData 'examples/QuickStart'), '-G', 'Ninja', "-DCMAKE_MAKE_PROGRAM=$ninja",
+    '-DMINVEX_BUILD_COMPAT_EXAMPLES=ON',
     "-DCMAKE_PREFIX_PATH=$localizedSdk", "-DCMAKE_BUILD_TYPE=$Configuration",
     "-DCMAKE_TRY_COMPILE_CONFIGURATION=$Configuration", '-DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF')
 $manifest = Get-Content -LiteralPath (Join-Path $SdkData 'sdk-manifest.json') -Raw | ConvertFrom-Json
@@ -107,6 +108,22 @@ if (($prefix -join '') -notmatch '[^\u0000-\u007f]') {
 & $CMake --build $build --parallel 4
 if ($LASTEXITCODE -ne 0) { throw 'Korean Ninja Quick Start build failed.' }
 $object = Join-Path $build 'CMakeFiles/minvex_quickstart_skinning.dir/Skinning.cpp.obj'
+# Small CI paths may keep the link command below Ninja's response-file threshold.
+# Exercise a real UTF-8 response file even on those hosts.
+if ((& $ninja -t wincodepage) -match 'UTF-8') {
+    $launcher = Get-ChildItem -LiteralPath $localizedSdk -Recurse -Filter 'MinvexMSVCLink.cmake' -File
+    if (@($launcher).Count -ne 1 -or !(Select-String -LiteralPath (Join-Path $build 'CMakeFiles/rules.ninja') -SimpleMatch 'MinvexMSVCLink.cmake' -Quiet)) {
+        throw 'Expected the UTF-8 MSVC linker launcher for the Korean SDK path.'
+    }
+    Push-Location -LiteralPath $build
+    try {
+        Set-Content -LiteralPath 'CMakeFiles/localized.rsp' -Value ('"' + $object + '"') -Encoding utf8NoBOM
+        & $CMake -P $launcher.FullName -- link.exe /lib /nologo '@CMakeFiles/localized.rsp' /out:localized.lib
+        if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath 'localized.lib')) { throw 'Korean MSVC response-file link failed.' }
+    } finally {
+        Pop-Location
+    }
+}
 $timestamp = (Get-Item -LiteralPath $object).LastWriteTimeUtc
 & $CMake --build $build --target minvex_quickstart_skinning
 if ($LASTEXITCODE -ne 0 -or (Get-Item -LiteralPath $object).LastWriteTimeUtc -ne $timestamp) {
@@ -168,6 +185,7 @@ $headlessBuild = Join-Path $verificationRoot '콘솔 없는 빌드'
 if ($Configuration -eq 'Release' -and $manifest.runtime -eq 'MultiThreadedDLL') {
     Invoke-HeadlessCMake @('-S', (Join-Path $SdkData 'examples/QuickStart'),
         '--preset', 'windows-release-examples', '-B', $headlessBuild, "-DMinvex_ROOT=$localizedSdk",
+        '-DMINVEX_BUILD_COMPAT_EXAMPLES=ON',
         '-DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF')
 } else {
     Invoke-HeadlessCMake ($options + @('-B', $headlessBuild))

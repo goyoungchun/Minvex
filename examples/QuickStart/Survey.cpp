@@ -1,9 +1,9 @@
-#include <minvex/Terrain.h>
-#include <minvex/Viewer.h>
+#include "SurveyScene.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <optional>
 
 namespace {
 template<class T> T Require(lv::Result<T> result) {
@@ -12,51 +12,40 @@ template<class T> T Require(lv::Result<T> result) {
 }
 void Check(bool condition, const char* message) { if (!condition) { throw std::runtime_error(message); } }
 
-lv::TerrainGrid SurveyLandscape() {
-    const lv::TerrainLayout layout{129,97,1,1,{3500000,7200000,1000}};
-    const lv::MountainPreset relief{28,0.8,42};
-    lv::TerrainGrid grid(layout);
-    grid.GenerateMountain(relief);
-#ifndef MINVEX_SURVEY_LEGACY_LANDSCAPE
-    // A second ridge gives the survey two distinct crests and a saddle to measure.
-    for (std::size_t row=0; row<layout.Rows; ++row) {
-        for (std::size_t col=0; col<layout.Columns; ++col) {
-            const double x=double(col)/(layout.Columns-1), z=double(row)/(layout.Rows-1);
-            const double ridgeOffset=(z-.20-.09*std::sin(8*x))/.18;
-            const double ridgeHeight=19+6*std::cos(11*x)+2*std::sin(23*x);
-            const double height=grid.Heights()[row*layout.Columns+col];
-            grid.SetHeight(col,row,height+ridgeHeight*std::exp(-ridgeOffset*ridgeOffset));
-        }
-    }
-    grid.SetSurface(lv::MakeTerrainSurface(lv::TerrainSurfacePreset::Alpine));
-    grid.GenerateSplatMap({.RockSlopeDegrees=39,.HighElevation=.70,.Seed=relief.Seed});
-#endif
-    return grid;
-}
-
 class SurveyViewer {
 public:
     SurveyViewer(lv::Viewer& viewer, lv::TerrainGrid grid, bool landscape)
-        : viewer_(viewer), grid_(std::move(grid)), landscape_(landscape), contours_(landscape) {
-        terrain_ = viewer.GetScene().AddModel(lv::MakeTerrainModel(grid_));
-#ifndef MINVEX_SURVEY_LEGACY_LANDSCAPE
-        if (landscape_) { viewer.GetScene().SetAtmospherePreset(lv::AtmospherePreset::Day); }
-#endif
+        : viewer_(viewer), grid_(std::move(grid)), landscape_(landscape) {
+        terrain_ = survey::Build(viewer.GetScene(),grid_,landscape_);
         lv::UiElement label;
         label.Kind = lv::UiKind::Text;
-        label.Layout = {16,16,620,50};
-        label.Normal.Fill.fill({0.05f,0.08f,0.12f,0.93f});
+        label.Layout = {16,12,592,38};
+        label.Typography.Size = 15;
+        label.Typography.Weight = 550;
+        label.Normal.Fill.fill({.025f,.05f,.08f,.85f});
+        label.Normal.Radius.fill(7);
         label.BlocksInput = false;
         label_ = Require(viewer.GetUi().Add(label));
-        SetView(false);
         Refresh();
     }
 
     bool Input(const lv::ViewerInputEvent& input) {
         using enum lv::ViewerInputType;
         if (input.Type == KeyDown && !input.Repeat) {
-            if (input.Key == lv::ViewerKey::O) { SetView(!top_); return true; }
+            if (input.Key == lv::ViewerKey::O) { SetView(!top_); Refresh(); return true; }
             if (input.Key == lv::ViewerKey::C) { contours_ = !contours_; Refresh(); return true; }
+            if (input.Key == lv::ViewerKey::Backspace) { points_.clear(); Refresh(); return true; }
+#ifndef MINVEX_SURVEY_LEGACY_LANDSCAPE
+            // Picks always hit the terrain. Expose the lake bed without moving either point.
+            if (input.Key == lv::ViewerKey::W && landscape_) {
+                auto& scene = viewer_.GetScene();
+                const auto visible = scene.GetWaterSurface();
+                scene.SetWaterSurface(hiddenWater_);
+                hiddenWater_ = visible;
+                Refresh();
+                return true;
+            }
+#endif
         }
         if (input.Type == FocusLost) { measuring_ = false; }
         if (input.Button != lv::ViewerMouseButton::Left) { return false; }
@@ -79,6 +68,41 @@ public:
     }
 
     void Exercise(std::uint64_t frame) {
+        if (landscape_) {
+            const auto key=[&](lv::ViewerKey button) {
+                lv::ViewerInputEvent event;
+                event.Type=lv::ViewerInputType::KeyDown;
+                event.Key=button;
+                Require(viewer_.ProcessInput(event));
+            };
+            if (frame==0) {
+                key(lv::ViewerKey::O);
+                Check(top_,"Expected the orthographic map.");
+            } else if (frame==1) {
+                key(lv::ViewerKey::C);
+                key(lv::ViewerKey::W);
+                Check(contours_,"Expected visible contours.");
+#ifndef MINVEX_SURVEY_LEGACY_LANDSCAPE
+                Check(hiddenWater_.has_value(),"Expected the lake to be hidden.");
+#endif
+            } else if (frame==2) {
+                Check(Require(viewer_.GetRenderDebugInfo()).LineCount>0,"Missing contour lines.");
+                const auto x=static_cast<float>(grid_.Width()/2), z=static_cast<float>(grid_.Depth()/2);
+                Click({x-10,0,z});
+                Click({x+10,0,z});
+                Check(points_.size()==2 && std::abs(Distance().Horizontal-20)<.001,"Unexpected map measurement.");
+                key(lv::ViewerKey::C);
+                key(lv::ViewerKey::W);
+            } else if (frame==3) {
+                key(lv::ViewerKey::Backspace);
+                key(lv::ViewerKey::O);
+                Check(!top_ && !contours_ && points_.empty(),"Expected the initial survey view.");
+#ifndef MINVEX_SURVEY_LEGACY_LANDSCAPE
+                Check(viewer_.GetScene().GetWaterSurface().has_value(),"Expected the lake to be restored.");
+#endif
+            }
+            return;
+        }
         if (frame == 0 || frame == 1) {
             SetView(frame == 1);
             const auto target = Require(viewer_.WorldToScreen(viewer_.GetScene().MainCamera.Target));
@@ -113,22 +137,7 @@ public:
 private:
     void SetView(bool top) {
         top_ = top;
-        auto camera = viewer_.GetScene().MainCamera;
-        const auto [low,high] = std::minmax_element(grid_.Heights().begin(),grid_.Heights().end());
-        const float width = static_cast<float>(grid_.Width()), depth = static_cast<float>(grid_.Depth());
-        const float span = std::max({width,depth,static_cast<float>(*high-*low)});
-        camera.Target = {width/2,static_cast<float>((*low+*high)/2),depth/2};
-        camera.Projection = top ? lv::CameraProjection::Orthographic : lv::CameraProjection::Perspective;
-        camera.Up = top ? lv::Vec3{0,0,-1} : lv::Vec3{0,1,0};
-        camera.Position = top ? lv::Vec3{camera.Target.X,camera.Target.Y+2*span,camera.Target.Z}
-                              : lv::Vec3{camera.Target.X-0.9f*span,camera.Target.Y+1.1f*span,camera.Target.Z+1.4f*span};
-        if (landscape_ && !top) {
-            camera.Position = {.19f*width,static_cast<float>(*high)*.67f,.99f*depth};
-        }
-        camera.OrthographicHeight = 1.5f*span;
-        camera.NearPlane = span*0.001f;
-        camera.FarPlane = span*6;
-        Require(viewer_.SetCamera(camera));
+        Require(viewer_.SetCamera(survey::Camera(grid_,landscape_,top_)));
     }
     lv::SurveyPoint Point(std::size_t index) const {
         const auto& hit = points_.at(index);
@@ -137,9 +146,9 @@ private:
     lv::SurveyDistance Distance() const { return lv::MeasureSurvey(Point(0),Point(1)); }
     void Refresh() {
         lv::DebugDraw lines;
-        const auto [low,high] = std::minmax_element(grid_.Heights().begin(),grid_.Heights().end());
         if (contours_) {
-            const auto interval = std::max(0.00001,(*high-*low)/10);
+            const auto [low,high] = std::ranges::minmax(grid_.Heights());
+            const auto interval = landscape_ ? 10.0 : std::max(0.00001,(high-low)/10);
             const auto lift = static_cast<float>(std::min(grid_.Layout().SpacingX,grid_.Layout().SpacingZ)*0.005);
             for (auto line : grid_.Contours(interval,lv::MaxDebugLines-128)) {
                 line.Start.Y += lift;
@@ -153,11 +162,19 @@ private:
         if (points_.size() == 2) {
             lines.DrawLine(points_[0].Position,points_[1].Position,{1,0.65f,0.1f,1});
             const auto d = Distance();
-            std::snprintf(label,sizeof label,"Horizontal %.3f m    Rise %+.3f m    Straight %.3f m",d.Horizontal,d.ElevationChange,d.Straight);
+            std::snprintf(label,sizeof label,"Horizontal %.3f m    Rise %+.3f m    Straight %.3f m    |    Backspace  Clear",d.Horizontal,d.ElevationChange,d.Straight);
         } else if (points_.size() == 1) {
             const auto p = Point(0);
             std::snprintf(label,sizeof label,"E %.3f   N %.3f   Elev %.3f m   |   Shift+click second point",p.Easting,p.Northing,p.Elevation);
-        } else { std::snprintf(label,sizeof label,"Shift+click two points   |   O: Map / Perspective   C: Contours"); }
+        } else {
+            const char* water = "";
+#ifndef MINVEX_SURVEY_LEGACY_LANDSCAPE
+            if (landscape_) { water = hiddenWater_ ? "    |    W  Show lake" : "    |    W  Hide lake"; }
+#endif
+            std::snprintf(label,sizeof label,"Shift+click two ground points    |    O  %s    |    C  %s%s",
+                          top_ ? "Perspective" : "Map", contours_ ? "Hide contours" :
+                          landscape_ ? "10 m contours" : "Contours",water);
+        }
         Require(viewer_.SetDebugDraw(lines));
         Require(viewer_.GetUi().SetRuntimeText(label_,label));
     }
@@ -180,6 +197,9 @@ private:
     lv::ObjectId terrain_ = lv::NoObject;
     lv::UiId label_ = lv::NoUi;
     bool top_ = false, measuring_ = false, contours_ = false;
+#ifndef MINVEX_SURVEY_LEGACY_LANDSCAPE
+    std::optional<lv::WaterSurface> hiddenWater_;
+#endif
     float startX_ = 0, startY_ = 0;
     std::vector<lv::SurfaceHit> points_;
 };
@@ -207,11 +227,9 @@ int main(int argc, char* argv[]) {
             else { throw std::invalid_argument("Usage: minvex_survey [grid.csv] [--exercise | --save-scene FILE]"); }
         }
         if (exercise && !sceneOutput.empty()) { throw std::invalid_argument("Choose --exercise or --save-scene."); }
-        if (exercise && csv.empty()) { throw std::invalid_argument("Pass SurveySlope.csv with --exercise."); }
-        auto grid = csv.empty() ? SurveyLandscape() : lv::LoadTerrainCsv(csv);
-        lv::ViewerOptions options;
-        options.Title = "Minvex | Terrain Survey";
-        options.AutoFrame = false;
+        auto grid = csv.empty() ? survey::Landscape() : lv::LoadTerrainCsv(csv);
+        auto options = survey::Options();
+        if (!csv.empty()) { options.Title = "Minvex | Terrain survey"; }
         lv::Viewer viewer(options);
         SurveyViewer survey(viewer,std::move(grid),csv.empty());
         if (!sceneOutput.empty()) {
@@ -221,11 +239,14 @@ int main(int argc, char* argv[]) {
         lv::ViewerRunOptions run;
         run.OnInput = [&](lv::Viewer&,const lv::ViewerInputEvent& input) { return survey.Input(input); };
         if (exercise) {
-            run.FrameLimit = 3;
+            run.FrameLimit = csv.empty() ? 5 : 3;
             run.OnFrame = [&](lv::Viewer&,const lv::ViewerFrameInfo& frame) { survey.Exercise(frame.FrameNumber); };
         }
         Require(viewer.Run(run));
-        if (exercise) { std::puts("Measured horizontal 5 m, elevation change +12 m, straight 13 m."); }
+        if (exercise) {
+            std::puts(csv.empty() ? "Measured 20 m on the map and restored perspective."
+                                 : "Measured horizontal 5 m, elevation change +12 m, straight 13 m.");
+        }
         return 0;
     } catch (const std::exception& error) {
         std::fprintf(stderr,"%s\n",error.what());

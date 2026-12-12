@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Minvex · 장면 검증</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f5f6f8;color:#1c2a39;font:15px/1.5 system-ui,sans-serif;word-break:keep-all}
+header{border-bottom:1px solid #dfe4e9;background:white}
+header div,main{width:min(1450px,94%);margin:auto}
+header div,nav,.row,footer{display:flex;align-items:center;gap:16px}
+header div{height:72px}
+header strong{font-size:23px;letter-spacing:-1px}
+header span{border-left:1px solid #ccd4dc;padding-left:16px}
+#result{margin-left:auto;background:#def4ec;color:#106952;padding:5px 13px;border-radius:7px;white-space:nowrap}
+#result.fail,tr.fail{background:#fee9e3;color:#a53811}
+nav{gap:8px;overflow-x:auto;padding:28px 0 20px}
+button,a{font:inherit;cursor:pointer;color:inherit}
+button{padding:10px 16px;border:1px solid #d7dee4;background:white;border-radius:8px;font-weight:600;white-space:nowrap}
+button:hover{border-color:#13816f}
+button[aria-pressed=true]{color:white;background:#1c2a39;border-color:#1c2a39}
+button:focus-visible,input:focus-visible{outline:3px solid #17ac92;outline-offset:2px}
+article{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(432px,1fr);gap:24px;align-items:start}
+figure,aside{background:white;border:1px solid #dfe4e9;border-radius:14px;overflow:hidden;margin:0}
+#photo{position:relative;aspect-ratio:16/9;background:#1b2637;--split:50%}
+#photo img{width:100%;position:absolute;inset:0}
+#before{clip-path:inset(0 calc(100% - var(--split)) 0 0)}
+#divider{position:absolute;left:var(--split);height:100%;width:2px;background:white}
+#divider:after{content:"↔";position:absolute;top:50%;transform:translate(-50%,-50%);background:white;border-radius:24px;padding:6px 10px;font-weight:bold}
+input[type=range]{position:absolute;inset:0;cursor:ew-resize;width:100%;height:100%;opacity:0;margin:0}
+#photo:focus-within{outline:3px solid #17ac92;outline-offset:-3px}
+#states{padding:16px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+#states button{padding:4px 4px 6px;min-width:0;font-size:13px}
+#states img{width:100%;display:block;margin-bottom:5px;border-radius:4px}
+.row{justify-content:space-between;padding:0 18px 16px;flex-wrap:wrap}
+#compare{font-size:14px;padding:7px 11px;color:#0b705f;background:#fff}
+#compare[aria-pressed=true]{background:#dbf3ed;border-color:#12816b}
+a{font-size:14px;text-underline-offset:4px}
+aside{padding:20px}
+h1{font-size:20px;margin:0}
+#count{color:#517083;font-size:14px;font-weight:500;margin-left:12px}
+table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums;margin-top:14px}
+th,td{border-top:1px solid #e5ebef;text-align:right;padding:11px 3px}
+th{color:#617386;font-weight:500}
+td:first-child,th:first-child{text-align:left}
+td:nth-child(2){font-weight:650}
+td:last-child{color:#08715e;font-size:12px;font-weight:650}
+.fail td:last-child,.bad{color:#b3310c}
+footer{justify-content:space-between;font-size:13px;color:#50667b;margin:22px 0}
+@media(max-width:1000px){article{grid-template-columns:1fr}aside{padding:14px}}
+@media(max-width:540px){header span{display:none}nav{padding:14px 0}nav button{padding:8px;font-size:13px}#states{padding:10px;gap:7px}th,td{font-size:12px}footer{gap:6px}}
+</style>
+<header><div><strong>Minvex</strong><span>장면 검증</span><b id="result"></b></div></header>
+<main>
+<nav aria-label="장면"></nav>
+<div id="variants" role="group" aria-label="차종" hidden style="margin-bottom:15px"></div>
+<article>
+  <figure>
+    <div id="photo">
+      <img id="after" alt="">
+      <img id="before" alt="" hidden>
+      <span id="divider" hidden></span>
+      <input type="range" min="0" max="100" value="50" aria-label="첫 상태와 선택 상태의 비교 경계" hidden>
+    </div>
+    <div id="states" role="group" aria-label="렌더링 상태"></div>
+    <div class="row"><button id="compare" aria-pressed="false">첫 화면과 비교</button><a id="original" target="_blank" rel="noopener">원본 PNG 열기 ↗</a></div>
+  </figure>
+  <aside>
+    <h1>측정 결과<span id="count"></span></h1>
+    <table><thead><tr><th>검사 항목</th><th>측정값</th><th>허용 범위</th><th>판정</th></tr></thead><tbody></tbody></table>
+  </aside>
+</article>
+<footer><span id="meta"></span><a href="results.json">results.json</a></footer>
+</main>
+<script id="data" type="application/json">@RESULTS@</script>
+<script>
+const el = selector => document.querySelector(selector);
+const report = JSON.parse(el('#data').textContent);
+const names = {camera:'카메라',robot:'로봇 작업대',skin:'커넥터',survey:'고산 측량',fitting:'피팅룸',
+  vehicle:'차량',car:'쿠페 · 프리뷰',bike:'모터사이클 · 프리뷰',route:'경로 탐색',physics:'물리 실험'};
+const poses = {
+  'studio-camera':'조립','camera-open':'분해','camera-amber':'색상 변경',
+  'robot-ready':'대기','studio-robot':'이송 2초','robot-placed':'도착',
+  'skin-straight':'0°','studio-skin':'45°','skin-bent':'90°','alpine-survey':'원근','survey-map':'정사영',
+  'studio-fitting':'기본 착장','fit-sized':'M / XL 비교','fit-turn':'체형 변경 · 회전',
+  'fit-walk':'걷기','fit-run':'달리기','fit-sit':'앉기',
+  'studio-route':'출발 경로','route-detour':'차단기 우회','route-arrival':'도착',
+  'studio-physics':'시작','physics-stop':'1 g · 2초','physics-half':'0.5 g · 2초',
+  'studio-car':'정차','studio-bike':'정차','car-chase':'주행 1초','bike-chase':'주행 1초'
+};
+const labels = {
+  spinAfter1s:'1초 회전각',frontPick:'렌즈 선택',apertureTravel:'조리개 이동',focusTravel:'초점 링 이동',
+  finishPixels:'색상 변화',resetError:'초기화 오차',changedPixels:'전후 변화',frameMargin:'화면 여백',
+  liftAt2s:'상승량',yawAt2s:'회전각',gapAt2s:'집게 간격',bufferSlots:'사용 버퍼',attachedAt2s:'화물 고정',
+  releasedAtB:'도착 후 분리',placementError:'배치 오차',returnError:'복귀 오차',
+  mixedVertices:'혼합 정점',unweighted:'미할당 정점',maxWeightError:'가중치 오차',tipError45:'끝점 오차 45°',
+  tipError90:'끝점 오차 90°',loopError:'반복 오차',width:'지형 폭',depth:'지형 깊이',waterLevel:'수면 높이',
+  terrainLayers:'표면 레이어',heightError:'표고 오차',mapPickError:'선택 오차',
+  bodyChest:'가슴둘레',mediumEase:'M 가슴 여유',hipEase:'하의 엉덩이 여유',matchedSize:'추천 상의 · 18 cm',matchedPants:'추천 하의 · 17 cm',
+  easeGain:'M → XL 여유 증가',lengthGain:'총장 증가',sleeveGain:'소매 길이 증가',
+  targetError:'목표 18 cm 편차',refitChest:'변경 후 가슴둘레',referenceFrozen:'기준 착장 유지',
+  pauseHeld:'일시정지 유지',seatedDrop:'앉은 자세 골반 하강',seatedHold:'착석 후 정지 · A 유지',
+  direct:'초기 경로 길이',firstMetres:'1초간 이동',extraDistance:'우회 추가 거리',replanned:'정지 후 재탐색',
+  unreachable:'모든 통로 차단 인식',arrived:'재개 후 도착',goalError:'도착 오차',
+  dropTime:'첫 바닥 접촉',impactTime:'첫 충돌',momentumError:'운동량 오차',smooth:'마찰 0.10 이동',
+  rough:'마찰 0.50 이동',halfGravityDrop:'0.5 g 낙하 시간',extraTravel:'0.5 g 추가 이동',
+  wheelbase:'축간거리',speedAt1s:'1초 후 속도',turnOffset:'왼쪽 이동량',brakingSpeed:'제동 1초 후 속도',
+  steerDifference:'좌우 앞바퀴 조향각 차이',reverseSpeed:'후진 0.5초 후 속도'
+};
+const units = {bool:'',ratio:'',vertices:'개',slots:'개',layers:'개',units:'단위',mps:'m/s',kgmps:'kg·m/s',size:''};
+const num = x => x==null ? '누락' : (Number.isInteger(x) ? x.toLocaleString('ko-KR') : Number(x.toPrecision(6)).toString());
+const group = id => id==='car'||id==='bike' ? 'vehicle' : id;
+const tabs = [...new Set(report.checks.map(c => group(c.scene)))];
+const variants=el('#variants');
+let carType='car';
+for (const id of ['car','bike']) {
+  const button=document.createElement('button');
+  button.textContent=names[id]+(report.checks.some(r=>r.scene===id && !r.pass)?' · 실패':'');
+  button.onclick=()=>selectTab(id);
+  variants.append(button,' ');
+}
+const passed = rows => rows.filter(row => row.pass).length+' / '+rows.length;
+el('#result').textContent = report.status+'   '+passed(report.checks);
+el('#result').classList.toggle('fail',report.status!=='PASS');
+el('#meta').textContent = 'Minvex '+report.engineVersion+'   ·   '+report.backend+'   ·   '+report.width+' × '+report.height;
+const slider = el('input');
+slider.oninput = () => el('#photo').style.setProperty('--split', slider.value+'%');
+function compare(show) {
+  el('#compare').setAttribute('aria-pressed',show);
+  el('#compare').textContent = show ? '비교 종료' : '첫 화면과 비교';
+  el('#before').hidden = el('#divider').hidden = slider.hidden = !show;
+  slider.value = 50;
+  slider.oninput();
+  if (show) slider.focus();
+}
+function selectTab(id) {
+  const rows = report.checks.filter(c => c.scene===id);
+  const images = rows.filter(c => c.file && c.actual!=null);
+  [...el('nav').children].forEach((b,i) => b.setAttribute('aria-pressed',tabs[i]===group(id)));
+  const active=el('nav button[aria-pressed=true]');
+  if (active) el('nav').scrollLeft=active.offsetLeft-el('nav').offsetLeft-16;
+  variants.hidden=group(id)!=='vehicle';
+  if (!variants.hidden) {
+    carType=id;
+    [...variants.children].forEach((b,i)=>b.setAttribute('aria-pressed',id===['car','bike'][i]));
+  }
+  el('#count').textContent = '수치 '+passed(rows.filter(c=>!c.file))+'  ·  화면 '+passed(rows.filter(c=>c.file));
+  el('tbody').replaceChildren();
+  for (const row of rows.filter(c => !c.file || !c.pass)) {
+    const tr = el('tbody').insertRow();
+    tr.classList.toggle('fail',!row.pass);
+    tr.title = row.name+' = '+row.actual+' '+row.unit;
+    const unit = units[row.unit] ?? row.unit;
+    const value = x => row.unit==='bool' && x!=null ? (x?'예':'아니요') :
+      row.unit==='size' && x!=null ? (['S','M','L','XL','XXL'][x+1] ?? num(x)) : num(x);
+    const range = row.min===row.max ? value(row.min) : num(row.min)+' – '+num(row.max);
+    for (const text of [labels[row.name] ?? row.name,value(row.actual)+' '+unit,range,row.pass?'통과':'실패']) {
+      tr.insertCell().textContent = text;
+    }
+  }
+  el('figure').hidden = !images.length;
+  if (!images.length) return;
+  const states = el('#states');
+  states.replaceChildren();
+  function select(i) {
+    compare(false);
+    const shot=images[i];
+    el('#after').src = el('#original').href = shot.file;
+    el('#after').alt = (names[id] ?? id)+' '+(poses[shot.name] ?? shot.name);
+    [...states.children].forEach((b,j) => b.setAttribute('aria-pressed',i===j));
+    el('#compare').disabled = images.length<2;
+    el('#compare').onclick = () => {
+      if (!i) select(images.length-1);
+      compare(slider.hidden);
+    };
+  }
+  images.forEach((shot,i) => {
+    const button=document.createElement('button');
+    const img=new Image();
+    img.src=shot.file;
+    img.alt='';
+    button.append(img,poses[shot.name] ?? shot.name);
+    button.classList.toggle('bad',!shot.pass);
+    button.onclick=()=>select(i);
+    states.append(button);
+  });
+  el('#before').src=images[0].file;
+  select(Math.min(images.length-1,id==='robot'||id==='skin'?1:0));
+}
+for (const id of tabs) {
+  const button=document.createElement('button');
+  button.textContent = names[id] ?? id;
+  if (report.checks.some(r=>group(r.scene)===id && !r.pass)) button.textContent+=' · 실패';
+  button.onclick=()=>selectTab(id==='vehicle'?carType:id);
+  el('nav').append(button);
+}
+selectTab(report.checks.find(c=>!c.pass)?.scene ?? report.checks[0].scene);
+</script>
+</html>

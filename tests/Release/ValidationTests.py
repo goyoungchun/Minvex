@@ -64,6 +64,8 @@ class EvidenceTests(unittest.TestCase):
     def test_cpu_and_desktop_tests_are_disjoint(self):
         steps, _ = validation.plan(self.output)
         by_name = {s.name: s for s in steps}
+        for config in ("debug", "release"):
+            self.assertIn("-DMINVEX_ENABLE_EXTENDED_TESTS=ON", by_name[config + "-configure"].command)
         self.assertIn("-LE", by_name["debug-tests"].command)
         self.assertIn("-L", by_name["debug-metal"].command)
         self.assertEqual(by_name["debug-metal"].command[by_name["debug-metal"].command.index("--parallel") + 1], "1")
@@ -109,14 +111,32 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(report["gates"]["G0"], "FAIL")
 
     def test_stall_is_not_erased_by_focus_event(self):
-        self.write("p01-dense-dynamic-1.json", {"frames": 6000, "over33ms": 3, "maxMs": 1043.513, "inputInterruptions": 1})
+        self.write("p01-dense-dynamic-1.json", {"ui": "dense-dynamic", "animation": False, "width": 1280, "height": 720,
+                                                "frames": 6000, "over33ms": 3, "maxMs": 1043.513, "inputInterruptions": 1})
         report = self.assess({"p01-dense-dynamic-1": {"gate": "G7", "status": "PASS"}}, manual={"P01-foreground": {"status": "PASS", "evidence": "operator"}})
         self.assertEqual(report["gates"]["G7"], "FAIL")
 
     def test_invalid_or_missing_performance_data_fails(self):
-        self.write("p02-morph-1.json", {"frames": 6000, "meanMs": float("nan"), "p95Ms": 2})
-        report = self.assess({"p02-morph-1": {"gate": "G7", "status": "PASS"}})
+        morph = {"frames": 6000, "width": 1280, "height": 720, "animation": True, "ui": "none", "meanMs": 5, "p95Ms": 7}
+        for name, data in (("p02-morph-1", dict(morph, meanMs=float("nan"))), ("p02-morph-1", ["bad report"]),
+                           ("p02-morph-1", dict(morph, animation=1)), ("p02-cubes-1", morph),
+                           ("p02-equipment-1", dict(morph, quality="low", vsync=False, targetFps=0)),
+                           ("p01-static-1", dict(morph, maxMs=20, over33ms=0))):
+            with self.subTest(name=name, data=data):
+                self.write(name + ".json", data)
+                report = self.assess({name: {"gate": "G7", "status": "PASS"}})
+                self.assertEqual(report["gates"]["G7"], "FAIL")
+
+    def test_matching_but_incomplete_gpu_reports_cannot_pass(self):
+        for prefix in ("p04-", "baseline-"):
+            for run in (1, 2, 3):
+                self.write(prefix + f"near-{run}.json", {"completedMeanMs": 1})
+        self.assertEqual(self.assess({})["comparisons"]["near"]["status"], "PENDING")
+
+    def test_manual_performance_failures_are_not_downgraded(self):
+        report = self.assess({}, manual={"P05": {"status": "FAIL"}, "G8-thermal": {"status": "FAIL"}})
         self.assertEqual(report["gates"]["G7"], "FAIL")
+        self.assertEqual(report["gates"]["G8"], "FAIL")
 
     def test_short_probe_does_not_complete_long_stability_gate(self):
         self.write("g8-lifecycle.json", {"cycles": 100, "soakSeconds": 2, "elapsedSeconds": 30, "failures": 0})
@@ -143,8 +163,21 @@ class EvidenceTests(unittest.TestCase):
         results = {s.name: {"gate": s.gate, "status": "PASS", "validationRequested": s.validation} for s in steps}
         for step in steps:
             name = step.name
-            if name.startswith("p01-") and name != "p01-trace": self.write(name + ".json", {"frames": 18000 if name == "p01-continuous" else 6000, "over33ms": 0, "maxMs": 20})
-            if name.startswith("p02-"): self.write(name + ".json", {"frames": 6000, "width": 1280, "height": 720, "meanMs": 5, "p95Ms": 7, "animation": True, "quality": "low", "vsync": False, "targetFps": 0})
+            if name.startswith("p01-") and name != "p01-trace":
+                self.write(name + ".json", {"frames": int(step.command[3]), "ui": step.command[2], "animation": False,
+                                            "width": 1280, "height": 720, "over33ms": 0, "maxMs": 20})
+            if name.startswith("p02-cubes-"):
+                self.write(name + ".json", {"format": "MinvexBenchmark", "version": 2, "engine": "Minvex",
+                    "scenario": "shared-cubes-v2-unbatched", "objects": 1000, "warmupFrames": 120, "measuredFrames": 6000,
+                    "width": 1280, "height": 720, "vsync": False, "msaa": 1, "shadows": False, "lod": False,
+                    "instancing": False, "frustumCulling": True, "postProcessing": False, "compression": "none",
+                    "cadenceMeanMs": 5, "cadenceP95Ms": 7})
+            if name.startswith("p02-equipment-"):
+                self.write(name + ".json", {"format": "MinvexEquipmentProfile", "version": 1, "samples": 6000,
+                    "width": 1280, "height": 720, "meanFrameMs": 5, "p95FrameMs": 7, "quality": "low", "vsync": False, "targetFps": 0})
+            if name.startswith("p02-morph-"):
+                self.write(name + ".json", {"frames": 6000, "width": 1280, "height": 720, "meanMs": 5, "p95Ms": 7,
+                                            "animation": True, "ui": "none"})
         for config in ("debug", "release"):
             self.write(config + "-variants.json", {"caseCount": 160, "unsupported": 0, "failures": 0, "cases": [{"status": "PASS"} for _ in range(160)]})
             (self.output / (config + "-metal.log")).write_text("Metal API Validation Enabled\nMetal GPU Validation Enabled\n", encoding="utf-8")

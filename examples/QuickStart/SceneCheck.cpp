@@ -1,0 +1,456 @@
+#include "CameraScene.h"
+#include "ProceduralScene.h"
+#include "SkinningScene.h"
+#include "SurveyScene.h"
+#include "FitStudio.h"
+#include "VehicleScene.h"
+#ifdef MINVEX_CHECK_ROUTE
+#include "RouteScene.h"
+#endif
+#ifdef MINVEX_CHECK_PHYSICS
+#include "PhysicsLab.h"
+#endif
+#include "NativeReadback.h"
+#include "SavePng.h"
+#include <minvex/Version.h>
+
+#include <cstdio>
+#include <iomanip>
+#include <map>
+#include <sstream>
+
+// Capture the same scene builders as the live viewers, without their UI or
+// wall-clock timing. Every declared rule must have exactly one measurement.
+namespace {
+constexpr int Width=1280, Height=720;
+using Pixels=std::vector<std::uint8_t>;
+using Path=std::filesystem::path;
+using Key=std::pair<std::string,std::string>;
+struct Rule { const char* Scene; const char* Name; const char* Unit; double Min,Max; };
+constexpr Rule Rules[]{
+#include "MinvexSceneRules.inc"
+};
+constexpr std::string_view Html=
+#include "MinvexSceneReport.inc"
+;
+constexpr std::string_view Marker="@RESULTS@";
+static_assert(Html.find(Marker)!=std::string_view::npos);
+template<class T> T Require(lv::Result<T> result) {
+    if (!result) { throw std::runtime_error(result.Error().Message + "\n" + result.Error().Hint); }
+    return std::move(result).Value();
+}
+double Distance(lv::Vec3 a,lv::Vec3 b) { return std::hypot(a.X-b.X,a.Y-b.Y,a.Z-b.Z); }
+
+// The product consists of rigid, single-part meshes. Exclude the floor and
+// backdrop and check actual projected vertices, including the detached lens.
+float FrameMargin(const lv::Scene& scene,lv::ObjectId root) {
+    float margin=Height;
+    for (const auto id:scene.ObjectIds()) {
+        auto parent=id;
+        while (parent!=root && parent!=lv::NoObject) { parent=scene.GetObject(parent).Parent; }
+        const auto& model=scene.GetObject(id).Model;
+        if (parent!=root || !model) { continue; }
+        const auto world=scene.GetWorldTransform(id);
+        for (const auto& primitive:model->Meshes.front().Primitives) {
+            for (const auto& vertex:primitive.Geometry.Vertices) {
+                const auto& p=vertex.Position;
+                const auto point=lv::WorldToScreen(scene.MainCamera,{Width,Height},world.TransformPoint({p[0],p[1],p[2]}));
+                margin=std::min({margin,point.X,point.Y,Width-point.X,Height-point.Y});
+            }
+        }
+    }
+    return margin;
+}
+std::size_t Changed(const Pixels& a,const Pixels& b) {
+    std::size_t count=0;
+    for (std::size_t i=0;i<a.size();i+=4) {
+        if (std::max({std::abs(a[i]-b[i]),std::abs(a[i+1]-b[i+1]),std::abs(a[i+2]-b[i+2])})>=16) { ++count; }
+    }
+    return count;
+}
+
+class Checks {
+    Path directory_;
+    capture::NativeReadback target_{Width,Height,true};
+    lv::EmbeddedRenderer renderer_;
+    lv::EmbeddedFrameOptions frame_;
+    std::map<Key,double> samples_;
+    std::string current_;
+public:
+    explicit Checks(Path directory) : directory_(std::move(directory)) {
+        const auto options=studio::Options();
+        Require(renderer_.Initialize(target_.Context(),{options.Quality}));
+        frame_.ClearColor=options.ClearColor;
+        frame_.ForceRedraw=true;
+    }
+    void Measure(const std::string& name,double value) {
+        if (!std::isfinite(value) || !samples_.emplace(Key{current_,name},value).second) {
+            throw std::runtime_error("Invalid or duplicate measurement: "+current_+"."+name);
+        }
+    }
+    Pixels Capture(lv::Scene& scene,const std::string& name) {
+        const auto result=Require(renderer_.Render(scene,target_.Target(),frame_));
+        if (!result.Presented || !result.SceneRendered || result.RenderWidth!=Width || result.RenderHeight!=Height) {
+            throw std::runtime_error("Expected a new 1280x720 frame: "+name);
+        }
+        auto pixels=target_.Pixels(renderer_);
+        capture::SavePng(directory_/(name+".png"),Width,Height,pixels);
+        // Require real spatial contrast in every image, even if two different
+        // blank frames would otherwise pass the before/after difference test.
+        std::size_t contrast=0;
+        for (std::size_t i=0;i<pixels.size();i+=4) {
+            contrast+=std::max({std::abs(pixels[i]-pixels[0]),std::abs(pixels[i+1]-pixels[1]),
+                                std::abs(pixels[i+2]-pixels[2])})>=16;
+        }
+        Measure(name,contrast>=Width*Height/50);
+        return pixels;
+    }
+
+    void Camera() {
+        current_="camera";
+        lv::Scene scene;
+        product::CameraScene camera;
+        camera.Build(scene);
+        const auto root=scene.FindObjectByUserKey("camera.root");
+        const auto lens=scene.FindObjectByUserKey("camera.glass");
+        const auto focus=scene.FindObjectByUserKey("camera.focus");
+        const auto aperture=scene.FindObjectByUserKey("camera.aperture");
+        const auto center=scene.GetWorldTransform(lens).TransformPoint({});
+        const lv::ViewportSize viewport{Width,Height};
+        const auto screen=lv::WorldToScreen(scene.MainCamera,viewport,center);
+        const auto hit=scene.PickSurface(lv::ScreenRay(scene.MainCamera,viewport,screen.X,screen.Y));
+        Measure("frontPick",hit && hit->Object==lens);
+        const auto first=Capture(scene,"studio-camera");
+        const auto initialMargin=FrameMargin(scene,root);
+        camera.Update(scene,1);
+        Measure("spinAfter1s",2*std::asin(scene.GetObject(root).LocalTransform.Rotation.Y));
+        camera.Reset(scene);
+        camera.Explode();
+        camera.Update(scene,.8);
+        // Root-relative displacement in dm converted to mm.
+        Measure("apertureTravel",100*scene.GetObject(aperture).LocalTransform.Position.Z);
+        Measure("focusTravel",100*scene.GetObject(focus).LocalTransform.Position.Z);
+        const auto open=Capture(scene,"camera-open");
+        Measure("frameMargin",std::min(initialMargin,FrameMargin(scene,root)));
+        camera.Finish(scene);
+        const auto finish=Capture(scene,"camera-amber");
+        Measure("finishPixels",static_cast<double>(Changed(open,finish)));
+        Measure("changedPixels",static_cast<double>(Changed(first,finish)));
+        camera.Reset(scene);
+        Measure("resetError",100*Distance(center,scene.GetWorldTransform(lens).TransformPoint({})));
+    }
+
+    void Robot() {
+        current_="robot";
+        lv::Scene scene;
+        ProceduralScene robot;
+        robot.Initialize(scene);
+        const auto load=scene.FindObjectByUserKey("robot.payload");
+        const auto position=[&] { return scene.GetWorldTransform(load).TransformPoint({}); };
+        const auto start=position();
+        const auto ready=Capture(scene,"robot-ready");
+        robot.Transfer();
+        robot.Update(scene,2);
+        Measure("liftAt2s",position().Y-start.Y);
+        Measure("gapAt2s",robot.Gap());
+        Measure("yawAt2s",robot.Angle());
+        Measure("attachedAt2s",robot.Transferring() && scene.GetObject(load).Parent!=lv::NoObject);
+        Capture(scene,"studio-robot");
+        Measure("bufferSlots",Require(renderer_.GetRenderDebugInfo()).GpuPools.Buffers.Used);
+        robot.Update(scene,3);
+        Measure("releasedAtB",!robot.Transferring() && robot.Station()==1 && scene.GetObject(load).Parent==lv::NoObject);
+        const lv::Vec3 stationB{-.70f+1.55f*std::cos(.45f),.31f,.33f-1.55f*std::sin(.45f)};
+        Measure("placementError",1000*Distance(position(),stationB));
+        Measure("changedPixels",static_cast<double>(Changed(ready,Capture(scene,"robot-placed"))));
+        robot.Transfer();
+        for (int i=0;i<240;++i) { robot.Update(scene,1./60); }
+        Measure("returnError",1000*Distance(position(),start));
+    }
+
+    void Skin() {
+        current_="skin";
+        lv::Scene scene;
+        const auto arm=skinning::Build(scene);
+        const auto stats=lv::InspectBoneInfluences(*scene.GetObject(arm).Model);
+        Measure("mixedVertices",static_cast<double>(stats.InfluenceCounts[2]));
+        Measure("unweighted",static_cast<double>(stats.UnweightedVertices));
+        Measure("maxWeightError",std::max(std::abs(stats.MinimumWeightSum-1),std::abs(stats.MaximumWeightSum-1)));
+        auto& player=scene.GetAnimation(arm);
+        player.Play(0);
+        const auto tip=[&] { return scene.EvaluatePose(arm).Global.at(2).TransformPoint({1,0,0}); };
+        const auto first=Capture(scene,"skin-straight");
+        player.Seek(.5);
+        Measure("tipError45",Distance(tip(),{1+std::sqrt(.5f),std::sqrt(.5f),0}));
+        Capture(scene,"studio-skin");
+        player.Seek(1);
+        Measure("tipError90",Distance(tip(),{1,1,0}));
+        Measure("changedPixels",static_cast<double>(Changed(first,Capture(scene,"skin-bent"))));
+        player.Seek(2);
+        Measure("loopError",Distance(tip(),{2,0,0}));
+    }
+
+    void Fitting(const Path& executable) {
+        current_="fitting";
+        lv::Scene scene;
+        fitting::Studio room;
+        room.Build(scene,executable);
+        const auto& b=room.B();
+        const auto medium=lv::MeasureGarment(scene.GetObject(b.Top).Model);
+        const auto& initial=medium.Chest;
+        Measure("bodyChest",initial.BodyCm);
+        Measure("mediumEase",initial.EaseCm.value());
+        Measure("hipEase",lv::MeasureGarment(scene.GetObject(b.Pants).Model).Hips.EaseCm.value());
+        Measure("matchedPants",room.ClosestSize(scene,17,true).value());
+        const auto first=Capture(scene,"studio-fitting");
+        room.Pin(scene);
+        const auto frozen=scene.GetClothSurface(room.A().Top);
+        if (!frozen) { throw std::runtime_error("Missing cloth surface for the reference outfit."); }
+        const auto revision=frozen->Revision;
+        const auto match=room.ClosestSize(scene,18).value();
+        Measure("matchedSize",match);
+        auto look=b.Style;
+        look.Size=match;
+        room.Edit(scene,look);
+        const auto larger=lv::MeasureGarment(scene.GetObject(b.Top).Model);
+        Measure("lengthGain",larger.LengthCm.value()-medium.LengthCm.value());
+        Measure("sleeveGain",larger.SleeveLengthCm.value()-medium.SleeveLengthCm.value());
+        Measure("easeGain",larger.Chest.EaseCm.value()-initial.EaseCm.value());
+        Measure("targetError",std::abs(larger.Chest.EaseCm.value()-18));
+        Capture(scene,"fit-sized");
+        look.Chest=96.5f;
+        look.Top=1;
+        look.Finish=2;
+        room.Edit(scene,look);
+        Measure("refitChest",lv::MeasureGarment(scene.GetObject(b.Top).Model).Chest.BodyCm);
+        Measure("referenceFrozen",scene.GetClothSurface(room.A().Top)==frozen && frozen->Revision==revision);
+        room.Turn(scene,.93f);
+        Measure("changedPixels",static_cast<double>(Changed(first,Capture(scene,"fit-turn"))));
+        room.Reset(scene);
+        Measure("resetError",std::abs(lv::MeasureGarment(scene.GetObject(b.Top).Model).Chest.EaseCm.value()-initial.EaseCm.value()));
+        room.Turn(scene,-.53f);
+        const auto pelvis=lv::FindSkeletonJoint(scene.GetObject(b.Wearer).Model->Skeleton,"Pelvis");
+        const auto height=[&] { return scene.EvaluatePose(b.Wearer).Global.at(pelvis).TransformPoint({}).Y; };
+        const float standing=height();
+        const auto reference=scene.GetClothSurface(room.A().Top);
+        const auto pose=[&](unsigned clip,int frames,const char* name) {
+            room.SelectMotion(scene,clip);
+            for (int i=0;i<frames;++i) { room.Tick(scene,1./30); }
+            Capture(scene,name);
+        };
+        pose(1,9,"fit-walk");
+        room.TogglePlayback(scene);
+        const auto held=scene.GetClothSurface(b.Top);
+        const auto pausedHeight=height();
+        room.Tick(scene,1./30);
+        Measure("pauseHeld",!room.Playing() && height()==pausedHeight && scene.GetClothSurface(b.Top)==held);
+        pose(2,5,"fit-run");
+        pose(3,72,"fit-sit");
+        Measure("seatedDrop",100*(standing-height()));
+        Measure("seatedHold",room.Ended() && !room.Playing() && scene.GetClothSurface(room.A().Top)==reference);
+    }
+
+    // The portable viewer integrates a kinematic arc. Contact and tyre loads
+    // are tested separately by the optional MuJoCo simulation suite.
+    void Vehicle(bool bike) {
+        current_=bike?"bike":"car";
+        lv::Scene scene;
+        vehicle::Display display;
+        display.Build(scene,bike,false);
+        vehicle::Preview drive(bike);
+        const auto options=vehicle::Options();
+        Require(renderer_.SetQuality(options.Quality,scene));
+        frame_.ClearColor=options.ClearColor;
+        const auto wheel=[&](int i) {
+            return scene.GetWorldTransform(scene.FindObjectByUserKey("vehicle.wheel."+std::to_string(i))).TransformPoint({});
+        };
+        const auto start=wheel(0);
+        Measure("wheelbase",Distance(start,wheel(bike?1:2)));
+        const auto first=Capture(scene,"studio-"+current_);
+        for (int i=0;i<100;++i) { drive.Advance(.01,1,.2,0); }
+        display.Update(scene,drive.Current(),true);
+        Measure("speedAt1s",drive.Speed());
+        const auto moving=drive.Current();
+        Measure("turnOffset",-moving.Chassis.Position.Z);
+        if (!bike) {
+            const auto heading=[&](int i) {
+                const auto axle=lv::Mat4::Rotation(moving.Wheels[i].Rotation).TransformPoint({0,0,1});
+                return std::atan2(axle.X,axle.Z);
+            };
+            Measure("steerDifference",heading(0)-heading(1));
+        }
+        Measure("changedPixels",static_cast<double>(Changed(first,Capture(scene,current_+"-chase"))));
+        for (int i=0;i<100;++i) { drive.Advance(.01,0,0,1); }
+        Measure("brakingSpeed",std::abs(drive.Speed()));
+        for (int i=0;i<50;++i) { drive.Advance(.01,-1,0,0); }
+        Measure("reverseSpeed",drive.Speed());
+        drive.Reset();
+        display.Update(scene,drive.Current(),false);
+        Measure("resetError",1000*Distance(start,wheel(0)));
+    }
+
+#ifdef MINVEX_CHECK_ROUTE
+    void Route() {
+        current_="route";
+        lv::Scene scene;
+        route::RouteScene port;
+        port.Build(scene);
+        const auto options=route::Options();
+        Require(renderer_.SetQuality(options.Quality,scene));
+        frame_.ClearColor=options.ClearColor;
+        Measure("direct",port.Distance());
+        const auto ready=Capture(scene,"studio-route");
+        port.Advance(scene,1.);
+        const auto atGate=port.State().Position;
+        Measure("firstMetres",Distance(route::Start,atGate));
+        const auto before=port.Distance();
+        port.SetGate(scene,true);
+        Measure("extraDistance",port.Distance()-before);
+        port.Advance(scene,1./60);
+        const auto state=port.State();
+        Measure("replanned",state.LastPlanReason==lv::AgentReason::SolidBlocked && Distance(atGate,state.Position)<1.e-5);
+        Measure("changedPixels",static_cast<double>(Changed(ready,Capture(scene,"route-detour"))));
+        port.SetGate(scene,true,1);
+        port.Advance(scene,.2);
+        Measure("unreachable",port.State().Status==lv::AgentStatus::Unreachable && port.Path().empty());
+        port.SetGate(scene,false,1);
+        port.Advance(scene,9.);
+        Measure("arrived",port.State().Status==lv::AgentStatus::Arrived);
+        Measure("goalError",1000*Distance(port.State().Position,route::Goal));
+        Capture(scene,"route-arrival");
+        port.Reset(scene);
+        Measure("resetError",1000*Distance(port.State().Position,route::Start));
+    }
+#endif
+
+#ifdef MINVEX_CHECK_PHYSICS
+    void PhysicsLab() {
+        current_="physics";
+        lv::Scene scene;
+        physics_lab::Lab lab;
+        lab.Build(scene);
+        const auto options=physics_lab::Options();
+        Require(renderer_.SetQuality(options.Quality,scene));
+        frame_.ClearColor=options.ClearColor;
+        const auto first=Capture(scene,"studio-physics");
+        lab.Advance(scene,2.);
+        const auto normal=lab.Read();
+        Measure("dropTime",normal.DropTime);
+        Measure("impactTime",normal.ImpactTime);
+        Measure("momentumError",normal.MomentumError);
+        Measure("smooth",normal.SmoothTravel);
+        Measure("rough",normal.RoughTravel);
+        Measure("changedPixels",static_cast<double>(Changed(first,Capture(scene,"physics-stop"))));
+        lab.Reset(scene,true);
+        lab.Advance(scene,2.);
+        const auto low=lab.Read();
+        Measure("halfGravityDrop",low.DropTime);
+        Measure("extraTravel",low.SmoothTravel-normal.SmoothTravel);
+        Capture(scene,"physics-half");
+    }
+#endif
+
+    void Survey() {
+        current_="survey";
+        lv::Scene scene;
+        const auto terrain=survey::Build(scene);
+        const auto& grid=*scene.GetObject(terrain).Model->Terrain;
+        const auto options=survey::Options();
+        Require(renderer_.SetQuality(options.Quality,scene));
+        frame_.ClearColor=options.ClearColor;
+        Measure("width",grid.Width());
+        Measure("depth",grid.Depth());
+        Measure("waterLevel",scene.GetWaterSurface().value().Center.Y);
+        Measure("terrainLayers",static_cast<double>(grid.Surface().value().Layers.size()));
+        const auto view=Capture(scene,"alpine-survey");
+        scene.MainCamera=survey::Camera(grid,true,true);
+        const auto ray=lv::ScreenRay(scene.MainCamera,{Width,Height},Width/2,Height/2);
+        const auto hit=scene.PickSurface(ray,terrain);
+        if (!hit) { throw std::runtime_error("Map center missed the terrain."); }
+        const auto expected=grid.Sample(grid.Width()/2,grid.Depth()/2).value();
+        Measure("heightError",std::abs(grid.Layout().Origin.Elevation+hit->Position.Y-expected.Elevation));
+        Measure("mapPickError",std::hypot(hit->Position.X-grid.Width()/2,hit->Position.Z-grid.Depth()/2));
+        Measure("changedPixels",static_cast<double>(Changed(view,Capture(scene,"survey-map"))));
+    }
+
+    bool Report(std::ostream& out) {
+        Require(renderer_.Shutdown());
+        bool ok=true;
+        std::ostringstream rows;
+        rows<<std::setprecision(12);
+        for (const auto& rule:Rules) {
+            const auto sample=samples_.find({rule.Scene,rule.Name});
+            const bool found=sample!=samples_.end();
+            const bool pass=found && sample->second>=rule.Min && sample->second<=rule.Max;
+            if (!pass) {
+                ok=false;
+                std::fprintf(stderr,"FAIL %s.%s (required %.9g to %.9g %s)\n",
+                             rule.Scene,rule.Name,rule.Min,rule.Max,rule.Unit);
+            }
+            if (&rule!=Rules) { rows<<",\n"; }
+            rows<<"    {\"scene\":\""<<rule.Scene<<"\",\"name\":\""<<rule.Name<<"\",\"unit\":\""<<rule.Unit
+                <<"\",\"min\":"<<rule.Min<<",\"max\":"<<rule.Max<<",\"actual\":";
+            if (found) { rows<<sample->second; samples_.erase(sample); }
+            else { rows<<"null"; }
+            if (std::string_view(rule.Unit)=="image") { rows<<",\"file\":\""<<rule.Name<<".png\""; }
+            rows<<",\"pass\":"<<(pass?"true":"false")<<"}";
+        }
+        if (!samples_.empty()) { throw std::runtime_error("No rule for "+samples_.begin()->first.second); }
+        out<<"{\n  \"format\":\"MinvexSceneResults\",\"version\":1,\"engineVersion\":\""<<lv::Version
+           <<"\",\n  \"backend\":\""<<(target_.Context().Backend==lv::GraphicsBackend::D3D11 ? "D3D11":"Metal")
+           <<"\",\"width\":"<<Width<<",\"height\":"<<Height<<",\"status\":\""<<(ok?"PASS":"FAIL")
+           <<"\",\n  \"checks\":[\n"<<rows.str()<<"\n  ]\n}\n";
+        return ok;
+    }
+};
+
+int Run(const Path& output,const Path& executable) {
+    std::filesystem::create_directories(output);
+    std::ofstream file(output/"results.json",std::ios::trunc);
+    file.exceptions(std::ios::failbit|std::ios::badbit);
+    try {
+        // Invalidate the previous report before rendering into the same folder.
+        std::ofstream page(output/"index.html",std::ios::trunc);
+        page.exceptions(std::ios::failbit|std::ios::badbit);
+        Checks checks(output);
+        checks.Camera();
+        checks.Robot();
+        checks.Skin();
+        checks.Fitting(executable);
+        checks.Vehicle(false);
+        checks.Vehicle(true);
+#ifdef MINVEX_CHECK_ROUTE
+        checks.Route();
+#endif
+#ifdef MINVEX_CHECK_PHYSICS
+        checks.PhysicsLab();
+#endif
+        checks.Survey();
+        std::ostringstream json;
+        const bool ok=checks.Report(json);
+        const auto data=json.str();
+        constexpr auto split=Html.find(Marker);
+        // Only the validated ASCII identifiers and numeric values are embedded.
+        page<<Html.substr(0,split)<<data<<Html.substr(split+Marker.size());
+        page.close();
+        file<<data;
+        file.close();
+        std::printf("Minvex scene checks: %s (%zu rules). See index.html and results.json.\n",ok?"PASS":"FAIL",std::size(Rules));
+        return ok ? 0 : 1;
+    } catch (...) {
+        if (file) { file<<"{\"format\":\"MinvexSceneResults\",\"version\":1,\"status\":\"ERROR\"}\n"; }
+        throw;
+    }
+}
+} // namespace
+
+#if defined(_WIN32)
+int wmain(int argc,wchar_t** argv) {
+#else
+int main(int argc,char** argv) {
+#endif
+    if (argc!=2 || !*argv[1]) { std::fputs("Usage: minvex_scene_check <output-directory>\n",stderr); return 2; }
+    return capture::GraphicsScope([&] {
+        try { return Run(argv[1],argv[0]); }
+        catch (const std::exception& e) { std::fprintf(stderr,"%s\n",e.what()); return 1; }
+    });
+}

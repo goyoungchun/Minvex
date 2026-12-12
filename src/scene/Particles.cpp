@@ -1,6 +1,7 @@
 #include <minvex/Scene.h>
 #include "ParticleColliders.h"
 #include "ParticleGraph.h"
+#include "SurfaceIndex.h"
 
 #include <algorithm>
 #include <atomic>

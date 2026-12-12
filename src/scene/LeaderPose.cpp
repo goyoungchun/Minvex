@@ -194,15 +194,25 @@ EvaluatedPose FitHeeledPose(const SkeletonAsset& skeleton,const PoseBuffer& inpu
 }
 } // namespace
 
-const GarmentData* Scene::WornHeels(const SceneObject& wearer) const {
+const GarmentData* Scene::WornHeels(const SceneObject& wearer, PoseCache* cache) const {
     if (!wearer.Model || wearer.Model->Skins.empty() || wearer.Model->Garment || wearer.LeaderPose) { return nullptr; }
-    for (const auto id:order_) {
-        const auto& child=GetObject(id);
-        if (!child.Visible || child.Parent!=wearer.Id || !child.Model || !child.Model->Garment) { continue; }
-        const auto& garment=*child.Model->Garment;
-        if (garment.Body==wearer.Model && garment.Spec.Style==GarmentStyle::HighHeel && child.AttachmentSocket.empty()) {
-            return &garment;
+    // An evaluation can cover thousands of skinned instances. Index visible shoes
+    // once, keeping the first in creation order. No index survives a scene edit.
+    if (!cache || !cache->Heels) {
+        if (cache) { cache->Heels.emplace(); }
+        for (const auto id : order_) {
+            const auto& child = GetObject(id);
+            if (!child.Visible || !child.Parent || !child.Model || !child.Model->Garment ||
+                child.Model->Garment->Spec.Style != GarmentStyle::HighHeel) { continue; }
+            if (const auto parent = GarmentWearer(child)) {
+                if (cache) { cache->Heels->try_emplace(parent, child.Model->Garment.get()); }
+                else if (parent == wearer.Id) { return child.Model->Garment.get(); }
+            }
         }
+    }
+    if (cache) {
+        const auto found = cache->Heels->find(wearer.Id);
+        if (found != cache->Heels->end()) { return found->second; }
     }
     return nullptr;
 }
@@ -261,20 +271,20 @@ void Scene::SetLeaderPose(ObjectId follower, ObjectId leader) {
     objects_.at(follower).Animation.ClearAnimationEventQueue();
 }
 
-std::shared_ptr<const EvaluatedPose> Scene::ResolvePose(ObjectId id, PoseCache& cache) const {
-    (void)GetObject(id);
+std::shared_ptr<const EvaluatedPose> Scene::ResolvePose(ObjectId id, PoseCache& evaluation) const {
+    auto& cache = evaluation.Poses;
     const auto& requested = GetObject(id);
     if (const auto wearer = GarmentWearer(requested); wearer && !requested.Model->Skins.empty()) {
         if (const auto world=HandbagWorld(id)) {
             if (const auto it=cache.find(id);it!=cache.end()) { return it->second; }
-            auto pose=std::make_shared<EvaluatedPose>(*ResolvePose(wearer,cache));
+            auto pose=std::make_shared<EvaluatedPose>(*ResolvePose(wearer,evaluation));
             const auto& skin=requested.Model->Skins.front();
             const auto bone=requested.Model->Meshes.front().Primitives.front().Geometry.Vertices.front().Joints[0];
             pose->Global[skin.Joints[bone]]=GetWorldTransform(id).InverseAffine()*(*world)*skin.InverseBindMatrices[bone].InverseAffine();
             cache.emplace(id,pose);
             return pose;
         }
-        return ResolvePose(wearer,cache);
+        return ResolvePose(wearer,evaluation);
     }
     std::vector<ObjectId> chain;
     for (auto current = id; current && !cache.contains(current); current = GetObject(current).LeaderPose) { chain.push_back(current); }
@@ -282,15 +292,27 @@ std::shared_ptr<const EvaluatedPose> Scene::ResolvePose(ObjectId id, PoseCache& 
         const auto& object = GetObject(*it);
         if (!object.Model || object.Animation.Model() != object.Model) { throw std::invalid_argument("Scene pose requires its original model-bound player."); }
         if (!object.LeaderPose) {
-            const auto* heels=WornHeels(object);
-            std::shared_ptr<EvaluatedPose> pose;
+            const auto* heels=WornHeels(object,&evaluation);
+            const auto& player = object.Animation;
+            std::shared_ptr<const EvaluatedPose> pose;
             if (heels) {
                 if (!heelGround_) { heelGround_=std::make_unique<detail::ParticleColliders>(); }
-                heelGround_->PrepareGround(*this);
+                if (!evaluation.GroundPrepared) {
+                    heelGround_->PrepareGround(*this);
+                    evaluation.GroundPrepared = true;
+                }
                 const auto world=GetWorldTransform(object.Id);
                 const HeelGround ground{*heelGround_,world,world.InverseAffine()};
-                pose=std::make_shared<EvaluatedPose>(FitHeeledPose(object.Model->Skeleton,object.Animation.EvaluatePose(),*heels,ground));
-            } else { pose=std::make_shared<EvaluatedPose>(object.Animation.Evaluate()); }
+                pose=std::make_shared<EvaluatedPose>(FitHeeledPose(object.Model->Skeleton,player.EvaluatePose(),*heels,ground));
+            } else if (!player.Tree() && !player.Blend() && !player.Additive() && player.Overrides().Joints.empty() &&
+                       player.IKTargets().empty() && !player.GetFullBodyIK()) {
+                // A plain clip (or rest pose) depends only on the immutable model,
+                // clip and exact time. Morph weights and event queues stay per player.
+                const PoseCache::Sample key{object.Model.get(),player.Clip(),player.Time()};
+                auto& sample = evaluation.Samples[key];
+                if (!sample) { sample = std::make_shared<EvaluatedPose>(player.Evaluate()); }
+                pose = sample;
+            } else { pose=std::make_shared<EvaluatedPose>(player.Evaluate()); }
             cache.emplace(*it,std::move(pose));
             continue;
         }

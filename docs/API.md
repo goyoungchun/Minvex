@@ -1,21 +1,125 @@
 # Minvex API
 
-**C++20 Graphics SDK · Version 1.4.2 · Namespace `lv`**
+**Minvex 2.0.0 · C++20 · 네임스페이스 `lv`**
 
-모듈별 주요 타입과 API를 정리한 사용 안내임. 전체 선언은 연결된 공개 헤더에서 확인할 수 있음.
+**[첫 실행](../README.md) · [AI 스킬](#ai-스킬) · [에디터 템플릿](#예시-프로젝트로-시작하기) · [장면 설계와 검증](#장면-설계와-검증) · [작업별 예제](#작업별-예제-찾기) · [공개 헤더 색인](#모듈별-주요-api)**
 
-설치·실행 요구사항과 기능 개요는 [README](../README.md)를 참고함. 이 문서는 공개 API의 동작·한도·소유권·오류·호환성을 설명함.
+| 필요한 결과 | 시작할 곳 | 함께 볼 API |
+|---|---|---|
+| 기존 앱에 3D 추가 | [CMake 연결](#sdk-연결) · [독립 창](#standalone-viewer) · [앱의 GPU 타깃](#embedded-runtime) | [소유권과 스레드](#소유권과-스레드) · [오류 처리](#오류-처리) |
+| 파일 불러오기·편집·다시 열기 | [에셋과 장면](#asset-로딩과-scene-구성) · [모델 배치와 저장](#모델에서-장면을-만들고-다시-열기) | [좌표와 변환](#좌표변환-계약) · [Editor](#editor-문서-통합) · [저장 형식](#저장-형식과-호환성) |
+| 제품 뷰어와 부품 조작 | [카메라](#카메라-시점과-객체-프레이밍) · [화면 UI](#화면-ui) · [표면 선택](#화면-좌표-변환과-표면-피킹) | [정비 절차](#glb-정비-매뉴얼-quick-start) · [조립 검사](#조립검사-모듈) · [간섭 검사](#3d-부품-조립-간섭-검사) · [버전 비교](#모델-버전-비교) |
+| 재질·조명·야외 표현 | [PBR 재질](#pbr-material) · [스튜디오 조명](#hdr-환경-조명과-스튜디오) · [그림자](#pcss-shadow) | [지형](#지형-격자와-측량) · [대기와 구름](#구형-대기와-볼류메트릭-구름) · [수면](#수면) · [파티클](#파티클-효과) |
+| 관절과 옷이 움직이는 모델 | [두 본 스키닝](#파일-없이-스켈레탈-메시-만들기) · [클립과 블렌딩](#animation--cross-fade) · [IK](#런타임-두-뼈-ik) | [인체 생성](#기본-인체-모델) · [의상 피팅](#의상-제작-및-피팅) · [천](#천-시뮬레이션) · [접촉 검수](#의상-피팅-검수) |
+| 설비·물류 시뮬레이션 | [항만 경로 탐색](#항만-경로-탐색) · [물리 실험](#물리-실험) · [차량](#차량-주행-시뮬레이션) | [적재](#상자-받침과-중력-미리보기) · [로봇 기록 재생](#로봇설비-상태-재생) · [로봇 동역학](#로봇팔-작업-셀-시뮬레이션) |
+| 품질과 성능 확인 | [품질](#카메라품질진단) · [안티앨리어싱](#렌더링-안티앨리어싱) · [프레임 제어](#프레임-제어) | [제출 통계](#viewer-실행-검사) · [GPU 풀](#standalone-viewer-gpu-풀) · [CPU 측정](#cpu-장면-성능-측정) |
+| 다른 언어와 플랫폼 | [Python](#python-binding) · [WebAssembly](#webassembly-binding) · [macOS Metal](#macos-metal-실행-조건) | [빌드와 실행](#빌드와-실행) · [지원 범위](#지원-범위) · [배포 고지](#라이선스와-배포-고지) |
+
+## AI 스킬
+
+AI에 `minvex-quickstart-validation` 스킬을 지정하세요. 스킬 이름을 인식하지 못하면 아래 경로의 지침을 읽고 작업하도록 요청할 수 있습니다.
+
+- **네이티브 릴리스 SDK**에는 `.agents/skills/minvex-quickstart-validation/SKILL.md`가 들어 있습니다.
+- **소스**에서는 `examples/QuickStart/MinvexSkill.in`을 읽습니다. 직접 설치하는 네이티브 SDK에 스킬을 넣으려면 CMake 옵션 `-DMINVEX_INSTALL_DOCS=ON -DMINVEX_INSTALL_SKILL=ON`을 지정하세요.
+
+스킬을 사용할 수 없는 환경에서는 다음 순서로 작업하세요.
+
+1. [기능을 조합하는 방법](#기능을-조합하는-방법)에서 결과를 표시할 환경과 장면을 갱신할 주체를 선택합니다.
+2. [작업별 예제](#작업별-예제-찾기)에서 입력 파일, 빌드 타깃, 공개 헤더를 확인합니다. 선택형 모듈은 설치 SDK의 `share/minvex/sdk-manifest.json`과 대조합니다.
+3. [장면 설계와 검증](#장면-설계와-검증)에서 입력과 조작별 기대값·단위·허용 오차를 정합니다. 실행한 뷰어의 결과와 같은 장면을 렌더링한 이미지를 함께 확인합니다.
+
+## 예시 프로젝트로 시작하기
+
+`minvex_editor`의 시작 화면이나 **File → New Project...**에서 예시를 누르고 상위 폴더를 고릅니다. **Vehicle** 선택은 쿠페와 모터사이클 사이에서 전환합니다. **File → Examples**에서도 같은 템플릿을 선택할 수 있습니다. **Blank project**는 빈 작업 공간을 만듭니다.
+
+| 카메라 | 로봇 작업대 | 커넥터 | 고산 측량 | 피팅룸 | 차량 | 경로 탐색 | 물리 실험 |
+|---|---|---|---|---|---|---|---|
+| `camera` | `robot` | `skin` | `survey` | `fitting` | `car` · `bike` | `route` | `physics` |
+
+창을 열지 않고 생성하려면 실행 파일 폴더에서 다음과 같이 입력합니다. 마지막 인자는 **이미 있는 상위 폴더**입니다.
+
+```sh
+./minvex_editor --list-templates
+./minvex_editor --create-project route .
+./minvex_editor ./route/scenes/route.mvxscene.json
+```
+
+예시마다 새 폴더를 만들고 같은 이름이 있으면 번호를 붙입니다. `scenes`의 장면과 `assets`의 원본을 함께 옮기세요. 에디터에서는 초기 배치와 장면 데이터를 편집합니다. 코드로 구성한 형상은 로컬 GLB로 저장합니다. 커넥터의 스킨과 클립, 지형과 수면, 피팅룸의 의상 레시피도 편집할 수 있습니다. 항만 경로 재탐색이나 차량 주행처럼 앱이 매 프레임 처리하는 동작은 [각 C++ 뷰어](#제품과-동작)에서 실행합니다.
+
+에디터는 `MINVEX_BUILD_EDITOR=ON`으로 빌드합니다. 경로 탐색은 `MINVEX_BUILD_SIMULATION`, 물리 실험은 `MINVEX_BUILD_PHYSICS`가 필요합니다. 해당 모듈을 뺀 빌드에서는 선택 카드가 비활성화됩니다.
+
+## 장면 설계와 검증
+
+**대표 예제 8개**는 동봉 자산으로 실행됩니다. 차량 예제는 쿠페와 바이크를 따로 검사하므로 전체 모듈을 포함한 보고서에는 **9개 변형**이 있습니다. 아래 이미지에서 장면을 고른 뒤 [빌드 타깃과 입력 코드](#작업별-예제-찾기)로 이동하세요. 이미지는 첫 화면 또는 지정한 시점에 UI를 제외하고 렌더링했습니다.
+
+| [카메라 분해](../examples/QuickStart/CameraScene.h) · `minvex_quickstart` | [로봇 작업대](../examples/QuickStart/ProceduralScene.h) · `minvex_quickstart_procedural` |
+|---|---|
+| ![렌즈와 상판을 분해한 카메라](../examples/QuickStart/reference/camera-amber.png) | ![이송 시작 2초 후 화물을 든 집게](../examples/QuickStart/reference/studio-robot.png) |
+| `E`로 분해하고 `C`로 색을 바꿉니다. 0.8초 후 조리개와 초점 링의 광축 이동량은 각각 63mm와 122mm입니다. [조립 상태](../examples/QuickStart/reference/studio-camera.png) | `G`로 이송을 시작합니다. 2초 후 화물 상승량은 0.42m, 집게 간격은 0.30m입니다. 도착·복귀 오차는 각각 0.1mm 이내입니다. 같은 시점의 `bufferSlots`로 [GPU 버퍼 사용량](#standalone-viewer-gpu-풀)도 확인합니다. |
+| **[커넥터 굽힘](../examples/QuickStart/SkinningScene.h) · `minvex_quickstart_skinning`** | **[고산 측량](../examples/QuickStart/SurveyScene.h) · `minvex_survey`** |
+| ![45도로 구부린 두 본 커넥터](../examples/QuickStart/reference/studio-skin.png) | ![수면과 눈 덮인 산악 지형](../examples/QuickStart/reference/alpine-survey.png) |
+| `0`·`1`·`2`로 0°·45°·90°를 고정합니다. 가중치 없는 정점은 0개, 두 본의 가중치 합과 1의 차이는 최대 0.00001입니다. | `O`로 512×448m 지형을 위에서 봅니다. 지도 중앙에서 선택한 지점의 수평 오차는 1cm, 격자 대비 표고 오차는 1mm 이내입니다. |
+
+| [의상 비교](../examples/QuickStart/FitStudio.h) · `minvex_fitting` | [쿠페·바이크](../examples/QuickStart/VehicleScene.h) · `minvex_vehicle_preview` |
+|---|---|
+| ![동일 체형의 후디 M과 XL](../examples/QuickStart/reference/fit-sized.png) | ![쿠페 모델과 검수 차선](../examples/QuickStart/reference/studio-car.png) |
+| [기본 착장](../examples/QuickStart/reference/studio-fitting.png)에서 B를 A에 복사한 뒤 목표 여유량을 18cm로 설정합니다. 가슴둘레 99cm인 기본 후디는 M에서 XL로 바뀌고 오차는 2cm 이내입니다. [의상 피팅 검수](#의상-피팅-검수) | [바이크](../examples/QuickStart/reference/studio-bike.png)는 `--bike`로 엽니다. 기구학 검사에서 가속 1, 좌회전 0.2를 0.01초씩 100회 입력하면 속도는 쿠페 4.65m/s, 바이크 3.65m/s입니다. [물리 주행](#차량-주행-시뮬레이션)은 별도 타깃입니다. |
+
+| [항만 경로 탐색](../examples/QuickStart/RouteScene.h) · `minvex_route` | [물리 실험](../examples/QuickStart/PhysicsLab.h) · `minvex_physics_lab` |
+|---|---|
+| ![항만 화물과 운반차의 이동 경로](../examples/QuickStart/reference/studio-route.png) | ![낙하탑과 충돌·마찰 실험대](../examples/QuickStart/reference/studio-physics.png) |
+| 출발 전 `G`로 중앙 통로를 닫으면 경로가 17.657 m에서 21.071 m로 늘어납니다. `B`로 우회로까지 막은 뒤 `Space`로 출발을 시도하세요. [경로와 상태 확인](#항만-경로-탐색) | `Space`로 시작합니다. 1.25 m 낙하와 비탄성 충돌, 마찰계수 0.10·0.50의 이동 거리를 함께 관찰합니다. `G`로 같은 시각의 결과를 중력 절반에서 비교하세요. [측정 방법](#물리-실험) |
+
+### AI에게 전달할 양식
+
+아래 항목을 채우고 [scenes.json](../examples/QuickStart/scenes.json)에서 가장 가까운 장면을 고릅니다. 카메라 제품의 길이 단위는 dm, 로봇·지형·차량·인체·항만·물리 실험은 m입니다. 의상 둘레는 cm로 표시합니다. 외부 모델을 쓸 때는 모델의 단위를 먼저 확인하세요.
+
+```text
+목적과 입력  로봇 작업대에서 화물을 A에서 B로 옮긴다. 내장 모델을 사용한다.
+실행 환경    Windows x64 독립 창, minvex_quickstart_procedural
+조작과 시점  G 입력 직전, 2초 후, 도착 후
+관찰 대상    robot.payload의 월드 Y 변화와 부모 객체, 도착점과의 거리
+합격 기준    2초에 0.42 ± 0.0001 m 상승, 도착 후 부모 없음, 오차 ≤ 0.1 mm
+산출물       상태별 1280×720 PNG, 비교 화면 index.html, 측정값과 판정을 담은 results.json
+```
+
+### 검사 실행과 확장
+
+**네이티브 릴리스 SDK**의 루트에서 Windows는 `./bin/minvex_scene_check.exe ./scene-results`, macOS는 `./bin/minvex_scene_check ./scene-results`를 실행합니다. `bin`과 `share/minvex/examples/assets`의 상대 위치를 유지하세요. 각 뷰어의 입력을 재현하려면 [예제별 `--exercise` 명령](#예제별-동작-기준)을 사용하세요. 별도 도구인 `minvex_wardrobe_fitting`의 창 검사는 `--exercise-window`입니다.
+
+소스에서 SDK에 실행 파일을 포함하려면 `-DMINVEX_BUILD_EXAMPLES=ON -DMINVEX_INSTALL_VIEWERS=ON`을 지정하세요. 에디터도 함께 설치하려면 `-DMINVEX_BUILD_EDITOR=ON`을 추가합니다.
+
+[소스 빌드](../README.md#소스에서-빌드-및-실행)를 구성한 뒤 저장소 루트에서 실행합니다. macOS의 경우 프리셋·경로를 `macos-release`로 바꾸고 `.exe`를 뺍니다. [설치 SDK의 명령](#설치-sdk의-추가-예제)은 별도 빌드 폴더를 사용합니다.
+
+```powershell
+cmake --build --preset windows-release --target minvex_scene_check
+./out/build/windows-release/bin/minvex_scene_check.exe ./scene-results
+```
+
+출력 폴더의 **`index.html`**을 브라우저에서 열고 장면과 시점을 고릅니다. **첫 화면과 비교**를 누르면 경계선을 끌거나 방향키로 이동해 변화를 볼 수 있습니다. 측정 행에 마우스를 올리면 원본 키와 값을 볼 수 있습니다. 웹 서버가 필요 없으며 공유할 때는 PNG와 JSON을 포함한 폴더를 함께 전달하세요.
+
+1. **장면과 입력**을 정합니다. `id`, `intent`, `target`, `source`, `entry`, `controls`에는 목적, 실행 타깃, 생성 함수와 조작을 적습니다. [Studio.h](../examples/QuickStart/Studio.h)의 재질·조명·받침대와 [작업대 형상](../examples/QuickStart/Workcell.h)·[커넥터 형상](../examples/QuickStart/FlexCoupling.h)을 재사용할 수 있습니다.
+2. **기대값**을 적습니다. `states`는 확장자를 뺀 고유 PNG 이름 목록입니다. `measurements`에는 `"liftAt2s": {"unit":"m","min":0.4199,"max":0.4201}`처럼 양 끝을 포함한 허용 범위를 적습니다. 단위 환산은 측정 코드에서 수행합니다.
+3. **같은 생성 함수**를 뷰어와 [SceneCheck.cpp](../examples/QuickStart/SceneCheck.cpp)에서 호출합니다. 새 검사 함수에서 `current_`에 장면 ID를 지정하고, 고정 시간으로 상태를 갱신한 뒤 `Capture`와 `Measure`를 호출합니다. `Run`에 이 함수를 등록하고 다시 빌드하세요. [CMake](../examples/QuickStart/StudioTargets.cmake)가 JSON 변경을 감지해 검사 기준을 갱신합니다. JSON만 바꿔 새 동작이나 외부 모델 검사가 실행되지는 않습니다.
+4. **보고서와 화면**을 대조합니다. `results.json`의 `checks`에서 이름·단위·범위·실측값(`actual`)·판정(`pass`)을 확인합니다. 누락된 값은 `null`로 실패합니다. 정상 통과는 `PASS`와 종료 코드 0, 범위 이탈은 `FAIL`과 1, 실행 오류는 1, 잘못된 인자는 2입니다. 보고서를 쓸 수 있는 경우 실행 오류는 `ERROR`로 기록됩니다. 같은 폴더로 재실행하면 같은 이름의 파일을 덮어씁니다.
+
+화면 검사는 선형 RGB8의 한 채널이라도 16 이상 차이 나는 픽셀을 셉니다. 각 PNG는 왼쪽 위 픽셀과 다른 영역이 2% 이상이어야 합니다. `changedPixels`는 첫 상태와 지정한 비교 상태의 차이입니다. 경로 탐색에서는 우회가 시작된 `route-detour`, 물리 실험에서는 기본 중력으로 2초가 지난 `physics-stop`, 나머지 장면에서는 마지막 상태를 비교합니다. 카메라의 `finishPixels`는 같은 분해 자세에서 색상만 바꾼 두 화면의 차이입니다. `frameMargin`은 조립·분해 두 자세의 제품 정점을 투영해 얻은 최소 가장자리 여백입니다. PNG는 sRGB로 저장됩니다. 렌더 품질은 이미지로 확인하고 FPS는 [프레임 제어](#프레임-제어) 기준으로 따로 측정하세요.
 
 ## SDK 연결
 
 ```cmake
-find_package(Minvex 1.0 CONFIG REQUIRED COMPONENTS viewer graphics)
+cmake_minimum_required(VERSION 3.24)
+project(MyViewer LANGUAGES CXX)
+find_package(Minvex 2.0.0 CONFIG REQUIRED COMPONENTS viewer graphics)
 include("${Minvex_DIR}/MinvexMSVCDependencies.cmake" OPTIONAL)
 add_executable(my_viewer main.cpp)
+target_compile_features(my_viewer PRIVATE cxx_std_20)
 target_link_libraries(my_viewer PRIVATE minvex::viewer)
 ```
 
-| 통합 목적 | 요청할 component | 관련 예제 |
+**기존 프로젝트를 2.0으로 전환할 때**는 `find_package`의 요청 버전을 `2.0.0`으로 바꾸고 `CMAKE_PREFIX_PATH`에 새 SDK 루트를 지정하세요. Minvex의 CMake 패키지는 요청 버전 이상이면서 주 버전이 같은 경우에 호환됩니다. 정확히 이 릴리스만 허용하려면 `2.0.0 EXACT`를 사용하세요. 같은 빌드의 헤더와 정적 라이브러리를 함께 교체하고, 새 빌드 폴더에서 앱과 관련 모듈을 다시 빌드합니다. [파일 형식 호환성](#저장-형식과-호환성)
+
+| 통합 목적 | 요청할 컴포넌트 | 관련 예제 |
 |---|---|---|
 | 독립 창과 카메라·입력 | `viewer graphics` | [Standalone Viewer](#standalone-viewer) |
 | 앱이 관리하는 GPU 타깃에 그리기 | `embedded graphics` | [Embedded Runtime](#embedded-runtime) |
@@ -23,11 +127,13 @@ target_link_libraries(my_viewer PRIVATE minvex::viewer)
 | 본·포즈·클립 평가 | `animation` | [Pose Blending Core](#pose-blending-core) |
 | UI와 Scene·애니메이션 조작 | `viewer graphics` | [화면 UI](#화면-ui) |
 
-각 모듈을 `minvex::<모듈명>`으로 연결합니다. `graphics`는 네이티브 그래픽 SDK를 확인하는 component입니다. `viewer`와 `embedded`는 CPU 패키지에서도 연결할 수 있고, 이 구성에서 창이나 GPU가 필요한 호출은 `UnsupportedFeature`를 반환합니다. MSVC·Ninja에서는 위의 설치 모듈을 `find_package()` 뒤에 불러와 헤더 의존성 추적을 설정합니다.
+코드에서 사용하는 모듈은 `minvex::<모듈명>`으로 연결합니다. `graphics`는 네이티브 그래픽 지원 여부를 확인하는 컴포넌트라 연결할 타깃이 없습니다. CPU 전용 SDK에서도 `viewer`와 `embedded`를 연결할 수 있지만 창이나 GPU가 필요한 호출은 `UnsupportedFeature`를 반환합니다. MSVC와 Ninja를 함께 쓰면 `find_package()` 다음의 `include`로 헤더 의존성 추적을 설정합니다.
 
-설치 SDK의 `Minvex_DATA_DIR` CMake 변수는 예제·라이선스·`sdk-manifest.json`이 있는 디렉터리를 가리킵니다. manifest의 `components` 배열에서 해당 패키지에 요청할 수 있는 component를 확인할 수 있습니다. Windows SDK에는 필요한 MSVC `major.minor`가 `msvcToolset`에 기록됩니다. `find_package()`가 다른 MSVC 계열을 진단하면 SDK에 맞는 도구 집합을 선택하거나 같은 릴리스 태그를 현재 컴파일러로 빌드합니다.
+`Minvex_DATA_DIR`은 예제와 라이선스 고지, `sdk-manifest.json`이 있는 디렉터리입니다. 매니페스트의 `components`에서 제공 모듈을, Windows의 `msvcToolset`에서 필요한 MSVC 주·부 버전을 확인하세요. `find_package()`가 컴파일러 불일치를 보고하면 호환 툴셋을 선택하거나 같은 릴리스의 SDK를 현재 컴파일러로 빌드하세요.
 
-공개 헤더 경로는 `<minvex/...>`, CMake 옵션 접두사는 `MINVEX_`, SDK 데이터 경로는 `share/minvex`임. 이전 이름의 패키지·타깃·헤더 별칭은 제공하지 않으므로 SDK 소비자는 참조를 갱신하고 다시 빌드해야 함. 문서 형식은 새 저장 시 Minvex 식별자를 쓰며 이름 변경 이전의 Scene·Pose·Quality·Editor 설정 식별자는 읽기 호환을 유지함. C++ 네임스페이스는 기존 `lv`를 사용함.
+다중 구성 생성기에서 Release 전용 SDK를 사용하려면 `-DCMAKE_CONFIGURATION_TYPES=Release`로 구성하고 `cmake --build build --config Release`로 빌드합니다. [Windows 빌드 문제 해결](#windows-빌드-문제-해결)
+
+공개 헤더 경로는 `<minvex/...>`, CMake 옵션 접두사는 `MINVEX_`, C++ 네임스페이스는 `lv`입니다. 패키지·타깃·헤더는 현재 이름을 사용하세요. 기존 Scene·Pose·Quality·Editor 설정 파일의 식별자는 계속 읽을 수 있고 저장 시 Minvex 식별자를 사용합니다.
 
 ## 기능을 조합하는 방법
 
@@ -40,7 +146,8 @@ target_link_libraries(my_viewer PRIVATE minvex::viewer)
 | 입력에 반응하는 움직임·효과 | 입력 콜백이 동작을 선택하고 프레임 콜백은 경과 시간으로 장면을 갱신합니다. 애니메이션·천·파티클을 직접 진행하는 항목은 해당 `ViewerRunOptions::Advance*`를 끕니다. | [입력과 갱신](../examples/QuickStart/Procedural.cpp) · [스키닝](../examples/QuickStart/Skinning.cpp) · [파티클](../examples/Particles/Main.cpp) |
 | 전신의 충돌 줄이기 | `MakeHumanoidIK()` 또는 직접 만든 `FullBodyIK`에 장애물을 추가하고 `SetFullBodyIK()`로 등록합니다. | [전신 충돌 회피 IK](#전신-충돌-회피-ik) · [의자 예제](../examples/QuickStart/SeatedAgent.cpp) |
 | 재생 중 손·발을 목표에 맞추기 | 애니메이션 갱신 후 `EvaluatePoseBeforeIK()`에서 목표를 정하고 `SetIKTargets()`를 호출합니다. 이어서 천을 갱신하면 옷과 몸이 같은 자세를 사용합니다. | [두 뼈 IK](#런타임-두-뼈-ik) · [손과 허벅지 접촉 예제](../examples/QuickStart/WardrobeScene.h) |
-| 경로 탐색 결과를 3D로 재생 | `lv::Simulation`에서 이동 명령과 고정 틱을 처리합니다. 에이전트의 위치를 Scene 객체에 반영하면 배치 실행과 대화형 재생에서 이동 로직을 공유할 수 있습니다. | [시뮬레이션 API](#시뮬레이션-에이전트와-경로-탐색) · [공장 예제](../examples/QuickStart/Factory.cpp) |
+| 경로 탐색 결과를 3D로 재생 | `lv::Simulation`에서 이동 명령과 고정 틱을 처리하고 남은 경로와 운반차의 위치를 Scene에 반영합니다. | [항만 예제](../examples/QuickStart/RouteScene.h) · [시뮬레이션 API](#시뮬레이션-에이전트와-경로-탐색) · [공장 예제](../examples/QuickStart/Factory.cpp) |
+| 물체의 운동과 충돌 거리 측정 | `lv::StepRigidBoxes`가 반환한 `Boxes`로 다음 틱을 진행합니다. 물체 ID별 자세를 갱신하고 `Contacts`에서 첫 충돌 시각을 구합니다. | [실험대와 물체](../examples/QuickStart/PhysicsLab.h) · [물리 실험](#물리-실험) |
 | 기존 앱의 뷰포트 또는 오프스크린 이미지 | 호스트가 장치와 렌더 타깃을 소유합니다. 정지 화면은 로드 후 `Render`를 호출하고, 재생은 호스트 시간에 맞춰 `Update` 후 `Render`를 호출합니다. | [장면 캡처](../examples/QuickStart/SceneHandoff.cpp) · [Embedded 수명 계약](#embedded-runtime) |
 | 브라우저와 네이티브 앱이 공유하는 장면 | 장면 초기화와 업데이트를 `Scene&`을 받는 C++ 코드에 두고 창의 입력이나 브라우저 메시지를 호스트에서 연결합니다. | [공유 장면](../examples/QuickStart/ProceduralScene.h) · [브라우저 진입점](../examples/QuickStart/WebScene.cpp) · [WebAssembly](#webassembly-binding) |
 
@@ -58,13 +165,55 @@ Windows에서는 SDK와 같은 MSVC x64 Developer PowerShell에서 실행하고 
 
 ## 작업별 예제 찾기
 
-Editor에서 바로 열려면 [고산 측량 씬](#지형-격자와-측량)이나 [전망대·물가 씬](#수면)을 선택하세요. C++에서 동작을 구현할 때는 아래 예제 소스에서 시작하세요.
+[대표 예제](#제품과-동작) · [조작과 판정 기준](#예제별-동작-기준) · [기능별 보조 예제](#기능별-보조-예제) · [설치 SDK에서 빌드](#설치-sdk의-추가-예제)
 
-아래 타깃은 설치 SDK에서 빌드할 이름입니다. 첫 장면은 Quick Start 기본 구성, 다른 Quick Start 장면은 전체 예제 구성에서 선택합니다. 입력 파일 이름은 함께 제공되는 `examples/assets` 기준입니다. 필요한 컴포넌트와 저장 형식은 사용하는 SDK의 `share/minvex/sdk-manifest.json`에서 확인하세요. 창을 여는 앱은 `minvex::viewer`를 연결합니다. 아래의 추가 타깃은 해당 기능을 앱에 넣을 때 사용합니다.
+**C++로 실행**하려면 [첫 장면](../README.md#설치-sdk로-첫-장면-실행) 또는 [추가 예제](#설치-sdk의-추가-예제)를 빌드합니다. **Editor에서 편집**하려면 [예시 프로젝트](#예시-프로젝트로-시작하기)를 만듭니다.
+
+표는 설치 SDK의 타깃 이름을 사용합니다. 파일명은 소스의 `examples/assets` 또는 설치 SDK의 `share/minvex/examples/assets` 기준이며 실행할 때 경로를 포함하세요. 창을 여는 앱은 `minvex::viewer`를 연결합니다. 추가 모듈은 각 행에서 확인하세요.
+
+### 제품과 동작
 
 | 하고 싶은 일 | 빌드 타깃과 소스 | 첫 공개 헤더 · 추가 타깃 | 실행 입력 |
 |---|---|---|---|
-| 창에 모델 표시 | `minvex_quickstart` · [Main.cpp](../examples/QuickStart/Main.cpp) | [Viewer.h](../include/minvex/Viewer.h) | `--frames 3` 또는 모델 경로 |
+| 카메라 제품 분해·색상 변경 또는 모델 열기 | `minvex_quickstart` · [Main.cpp](../examples/QuickStart/Main.cpp) | [Viewer.h](../include/minvex/Viewer.h) | 기본 장면에서 `E`·`C`. 외부 모델은 첫 인자로 경로 지정. `--frames 3`으로 자동 종료 |
+| 로봇 암 수동 회전·자동 이송 | `minvex_quickstart_procedural` · [작업대](../examples/QuickStart/ProceduralScene.h) · [입력](../examples/QuickStart/Procedural.cpp) | [Scene.h](../include/minvex/Scene.h) · [Ui.h](../include/minvex/Ui.h) | `←`·`→`로 관절 회전, `G`로 이송. 물리 기반 제어는 [로봇 동역학](#로봇팔-작업-셀-시뮬레이션) 참조 |
+| 두 본과 정점 가중치로 커넥터 변형 | `minvex_quickstart_skinning` · [스키닝](../examples/QuickStart/SkinningScene.h) · [재생](../examples/QuickStart/Skinning.cpp) | [Animation.h](../include/minvex/Animation.h) · [가중치와 클립](#파일-없이-스켈레탈-메시-만들기) | `0`·`1`·`2`로 0°·45°·90° 고정, `W`로 가중치 표시 |
+| 야외 지형 만들기·두 점 측량 | `minvex_survey` · [Survey.cpp](../examples/QuickStart/Survey.cpp) | [Terrain.h](../include/minvex/Terrain.h) · [Environment.h](../include/minvex/Environment.h) | 인자 없이 고산 지형, 수치 확인은 `SurveySlope.csv --exercise` |
+| 체형별 착장 A/B 비교·여유량·사이즈 선택 | `minvex_fitting` · [Fitting.cpp](../examples/QuickStart/Fitting.cpp) | [FitReview.h](../include/minvex/FitReview.h) · `minvex::fit_review` · [Ui.h](../include/minvex/Ui.h) | [피팅 조작](#의상-피팅-검수) · `--exercise --frames 3`으로 입력과 교체 재현 |
+| 쿠페·바이크 조향과 추적 시점 | `minvex_vehicle_preview` · [조작](../examples/QuickStart/VehicleDemo.cpp) · [차체와 바퀴](../examples/QuickStart/VehicleModels.h) | [기구학과 카메라](../examples/QuickStart/VehicleScene.h) · `minvex::viewer` | 기본 쿠페, `--bike` 모터사이클. `WASD`·`Space`·`C` |
+| 항만 운반차의 경로 탐색·우회 | `minvex_route` · [항만](../examples/QuickStart/RouteScene.h) · [입력](../examples/QuickStart/Route.cpp) | [Simulation.h](../include/minvex/Simulation.h) · `minvex::simulation` | 클릭으로 도착지 지정, `Space`로 출발, `G`·`B`로 통로 변경. [경로 판정](#항만-경로-탐색) |
+| 낙하·충돌·마찰 실험 | `minvex_physics_lab` · [실험대](../examples/QuickStart/PhysicsLab.h) · [입력](../examples/QuickStart/PhysicsLab.cpp) | [Physics.h](../include/minvex/Physics.h) · `minvex::physics` | `Space`로 시작, `N`으로 한 틱 진행, `G`로 중력 전환. [측정 기준](#물리-실험) |
+
+**검증 도구**는 별도 창 없이 동작 전후를 캡처합니다. [`minvex_scene_check`](../examples/QuickStart/SceneCheck.cpp)에 출력 폴더를 지정하면 [PNG와 JSON 보고서](#장면-설계와-검증)를 만듭니다. [EmbeddedRenderer.h](../include/minvex/EmbeddedRenderer.h)와 `minvex::embedded`, `minvex::fit_review`를 사용합니다. `minvex::simulation`이 있으면 경로 탐색을, `minvex::physics`가 있으면 물리 실험을 포함합니다. 소스에서 두 옵션은 각각 `MINVEX_BUILD_SIMULATION`, `MINVEX_BUILD_PHYSICS`입니다.
+
+### 예제별 동작 기준
+
+`--exercise`는 뷰어에서 입력을 재현하고 결과를 검사합니다. 표의 수치는 **동봉한 예제의 기대값**입니다. 모델이나 단위를 바꾸면 기준값도 다시 정하세요.
+
+| 실행 파일과 인자 | 확인하는 동작 | 예제의 판정 기준 |
+|---|---|---|
+| `minvex_quickstart --exercise` | `Space` → `E` → `C` → `R` | 회전을 멈추고 분해한 뒤 외장을 황토색으로 변경. 초기화 시 조립·색상·회전 복원 |
+| `minvex_quickstart_procedural --exercise` | `G`로 A → B, 다시 `G`로 B → A 이송 | 각 방향에서 2초에 이송 중, 4초에 도착 |
+| `minvex_quickstart_skinning --exercise` | 고정 각도·가중치 표시·재생·정지 | 0°·45°·90° 자세, `W`로 가중치 표시와 재질 복원, 정지 시 첫 자세 |
+| `minvex_survey --exercise` | 지도에서 등고선을 켜고 호수를 숨긴 뒤 측정·복원 | 수평 거리 20 m, 절대 오차 0.001 m 미만. 측정점을 지운 뒤 수면과 원근 복원 |
+| `minvex_fitting --exercise --frames 3` | 네 가지 체형 치수 입력, A에 복사, B의 다섯 부위 착용과 세 가지 동작 전환 | 입력값 96.5·82·98·42cm, Low 1280×720에서 치수선 3개와 UI 표시. 카메라를 돌려도 선택 유지, B를 편집해도 A 유지 |
+| `minvex_vehicle_preview --exercise`와 `minvex_vehicle_preview --bike --exercise` | 전진·추적 시점·제동·초기화 | 가속 1초 후 전방 속도 0.5 m/s 초과. 1.25초 제동 후 전방 속도의 절댓값은 제동 전의 30% 미만 |
+| `minvex_route --exercise` | 주행 중 중앙 통로 차단, 우회로 차단과 재개방 | 1초 주행 후 남은 우회 거리 약 18.071 m. 양쪽 차단 시 `Unreachable`, 재개방 후 `Arrived` |
+| `minvex_physics_lab --exercise` | 기본 중력과 절반 중력으로 낙하·충돌·마찰 비교 | 첫 낙하 시간 약 0.504 s와 0.713 s. 두 조건 모두 [운동량 오차](#물리-실험) 0.0001 kg·m/s 미만 |
+
+### 기능별 보조 예제
+
+[보조 예제 빌드](#보조-예제-빌드)에서 필요한 타깃을 추가하세요. 창 없이 실행하는 `SdkConsumer` 예제는 별도로 구성합니다.
+
+<details>
+<summary>파일과 조립 검사, 설비와 시뮬레이션, 인체와 의상 예제 및 판정 기준 보기</summary>
+
+[파일과 조립 검사](#파일과-조립-검사) · [설비와 시뮬레이션](#설비와-시뮬레이션) · [인체와 의상](#인체와-의상) · [보조 예제의 동작 기준](#보조-예제의-동작-기준)
+
+#### 파일과 조립 검사
+
+| 하고 싶은 일 | 빌드 타깃과 소스 | 첫 공개 헤더 · 추가 타깃 | 실행 입력 |
+|---|---|---|---|
 | 창 없이 GLB 검사 | `minvex_sdk_cpu` · [Cpu.cpp](../examples/SdkConsumer/Cpu.cpp) | [Asset.h](../include/minvex/Asset.h) · 모델 로드·검사는 `minvex::assets` | 모델 경로와 출력 디렉터리. SdkConsumer에서 빌드 |
 | 창 없이 모델을 배치해 장면 저장 | `minvex_compose_scene` · [ComposeScene.cpp](../examples/SdkConsumer/ComposeScene.cpp) | [Viewer.h](../include/minvex/Viewer.h) · `minvex::viewer` | 출력 `.mvxscene.json` 경로, 모델 경로 한 개 이상. SdkConsumer에서 빌드 |
 | GLB 정비 매뉴얼·부품 분해 | `minvex_maintenance` · [Maintenance.cpp](../examples/QuickStart/Maintenance.cpp) | [Viewer.h](../include/minvex/Viewer.h) · [Ui.h](../include/minvex/Ui.h) | `MaintenanceGearbox.glb`, 대체 모델은 `--replacement`로 지정 |
@@ -72,19 +221,45 @@ Editor에서 바로 열려면 [고산 측량 씬](#지형-격자와-측량)이�
 | 제품 옵션 적용 | `minvex_product_viewer` · [Product.cpp](../examples/QuickStart/Product.cpp) | [ProductConfigurator.h](../include/minvex/ProductConfigurator.h) · `minvex::product_configurator` | `AccessoryStand.mvxcatalog.json` |
 | 장착 부품 표면 교차 검사 | `minvex_product_viewer` · [Product.cpp](../examples/QuickStart/Product.cpp) | [Inspection.h](../include/minvex/Inspection.h) · `minvex::inspection` | `GearboxInterference.mvxcatalog.json --inspect --part sensor clear` |
 | 모델 두 버전 비교 | `minvex_comparison_viewer` · [Comparison.cpp](../examples/QuickStart/Comparison.cpp) | [ModelComparison.h](../include/minvex/ModelComparison.h) · `minvex::model_comparison` | `MaintenanceGearbox.glb`, 이어서 `MaintenanceGearboxAlt.glb` |
+| 장면 저장·다른 호스트에서 렌더링 | `minvex_scene_handoff` · [SceneHandoff.cpp](../examples/QuickStart/SceneHandoff.cpp) | [SceneIO.h](../include/minvex/SceneIO.h) · [EmbeddedRenderer.h](../include/minvex/EmbeddedRenderer.h) · `minvex::scene_io` · `minvex::embedded` | [장면 만들기·열기·캡처](#standaloneembeddededitor-사이의-장면-교환) |
+| 굽힘 전후의 두 자세 캡처 | `minvex_quickstart_capture` · [FrameCapture.cpp](../examples/QuickStart/FrameCapture.cpp) | [EmbeddedRenderer.h](../include/minvex/EmbeddedRenderer.h) · `minvex::embedded` | 작업 디렉터리에 `straight.ppm`·`bent.ppm` 저장 |
+
+#### 설비와 시뮬레이션
+
+| 하고 싶은 일 | 빌드 타깃과 소스 | 첫 공개 헤더 · 추가 타깃 | 실행 입력 |
+|---|---|---|---|
 | 설비의 관절·센서 기록 재생 | `minvex_robot_replay` · [RobotReplay.cpp](../examples/QuickStart/RobotReplay.cpp) | [RobotReplay.h](../include/minvex/RobotReplay.h) · `minvex::robot_replay` | `RobotArm.mvxreplay.json` |
 | 로봇 관절·접촉 동역학 | `minvex_robot_workcell` · [RobotWorkcell.cpp](../examples/QuickStart/RobotWorkcell.cpp) | [RobotSimulation.h](../include/minvex/RobotSimulation.h) · `minvex::robotics` | `RobotWorkcell.xml` · MuJoCo 4.1.0과 `MINVEX_BUILD_ROBOTICS=ON` |
-| 자동차·모터사이클 주행과 노면 접촉 | `minvex_vehicle_demo` · [VehicleDemo.cpp](../examples/QuickStart/VehicleDemo.cpp) | [VehicleSimulation.h](../include/minvex/VehicleSimulation.h) · `minvex::vehicle` | `VehicleCar.xml` 또는 `VehicleMotorcycle.xml --bike` · `MINVEX_BUILD_VEHICLES=ON` |
+| 자동차·모터사이클 접지·현가장치·미끄럼 | `minvex_vehicle_demo` · [VehicleDemo.cpp](../examples/QuickStart/VehicleDemo.cpp) | [VehicleSimulation.h](../include/minvex/VehicleSimulation.h) · `minvex::vehicle` | 기본 쿠페, `--bike` 모터사이클. [MuJoCo 설정](#차량-주행-시뮬레이션) |
+| 로봇의 경로·장애물 / 보행 후 착석 | `minvex_factory` · [Factory.cpp](../examples/QuickStart/Factory.cpp) / `minvex_seated_agent` · [SeatedAgent.cpp](../examples/QuickStart/SeatedAgent.cpp) | [Simulation.h](../include/minvex/Simulation.h) · `minvex::simulation` · 착석은 `minvex::fit_review`도 필요 | 공장은 인자 없이 실행. 착석은 [동작 팩과 모듈](#에이전트-착석과-의상-검수) 참조 |
+| 상자 적재·중력 미리보기 | `minvex_load_planning` · [LoadPlanning.cpp](../examples/QuickStart/LoadPlanning.cpp) | [Physics.h](../include/minvex/Physics.h) · `minvex::physics` | `--exercise`. `physics` 컴포넌트 필요 |
+
+#### 인체와 의상
+
+| 하고 싶은 일 | 빌드 타깃과 소스 | 첫 공개 헤더 · 추가 타깃 | 실행 입력 |
+|---|---|---|---|
 | 한 캐릭터의 의상·성별·동작 선택 | `minvex_wardrobe_fitting` · [WardrobeFitting.cpp](../examples/QuickStart/WardrobeFitting.cpp) | `minvex::viewer` · `minvex::scene_io` · [Garment.h](../include/minvex/Garment.h) | 버튼으로 제자리 걷기·달리기·앉기와 착장 교체. `--precise`로 정밀 천 접촉 |
 | 인체 착장 비교 / 접촉 검사 | `minvex_wardrobe` · [Wardrobe.cpp](../examples/QuickStart/Wardrobe.cpp) / `minvex_fit_review` · [FitReview.cpp](../examples/QuickStart/FitReview.cpp) | [Garment.h](../include/minvex/Garment.h) · [FitReview.h](../include/minvex/FitReview.h) · 검수는 `minvex::fit_review` · `minvex::embedded` | 각각 `--showcase` / `--sizes S L`. 동봉한 의상 사용 |
 | 바람과 몸의 움직임에 반응하는 천 | `minvex_cloth` · [Cloth.cpp](../examples/QuickStart/Cloth.cpp) | [Cloth.h](../include/minvex/Cloth.h) · [Scene.h](../include/minvex/Scene.h) | 인자 없이 실행. W로 바람 전환 |
 | FBX 인체 동작 재생 | `minvex_human_motion` · [HumanMotion.cpp](../examples/QuickStart/HumanMotion.cpp) | [HumanAnimation.h](../include/minvex/HumanAnimation.h) | `MINVEX_HUMAN_ANIMATION_DIR`에 로컬 FBX 팩 지정 |
-| 로봇의 경로·장애물 / 보행 후 착석 | `minvex_factory` · [Factory.cpp](../examples/QuickStart/Factory.cpp) / `minvex_seated_agent` · [SeatedAgent.cpp](../examples/QuickStart/SeatedAgent.cpp) | [Simulation.h](../include/minvex/Simulation.h) · `minvex::simulation` · 착석은 `minvex::fit_review`도 필요 | 공장은 인자 없이 실행. 착석은 아래 [FBX·컴포넌트 조건](#에이전트-착석과-의상-검수) 참조 |
-| 야외 지형 만들기·두 점 측량 | `minvex_survey` · [Survey.cpp](../examples/QuickStart/Survey.cpp) | [Terrain.h](../include/minvex/Terrain.h) · [Environment.h](../include/minvex/Environment.h) | 인자 없이 고산 지형, 수치 확인은 `SurveySlope.csv --exercise` |
-| 상자 적재·중력 미리보기 | `minvex_load_planning` · [LoadPlanning.cpp](../examples/QuickStart/LoadPlanning.cpp) | [Physics.h](../include/minvex/Physics.h) · `minvex::physics` | `--exercise`. `physics` 컴포넌트 필요 |
-| 장면 저장·다른 호스트에서 렌더링 | `minvex_scene_handoff` · [SceneHandoff.cpp](../examples/QuickStart/SceneHandoff.cpp) | [SceneIO.h](../include/minvex/SceneIO.h) · [EmbeddedRenderer.h](../include/minvex/EmbeddedRenderer.h) · `minvex::scene_io` · `minvex::embedded` | `create MODEL DIRECTORY`, `view DIRECTORY_OR_SCENE [FRAMES]`, `capture DIRECTORY_OR_SCENE OUTPUT.ppm` |
+| 착장 정면·측면과 원단 비교 | `minvex_wardrobe_capture` · [WardrobeCapture.cpp](../examples/QuickStart/WardrobeCapture.cpp) | [Garment.h](../include/minvex/Garment.h) · `minvex::embedded` · `minvex::scene_io` | [기본 캡처와 `--compare` 등](#후디와-와이드진-quick-start) |
 
-소스 루트에서 설비 재생과 피팅 검수의 **빌드 타깃**은 각각 `minvex_robot_replay_viewer`, `minvex_fit_review_viewer`입니다. 실행 파일 이름은 위 표와 같습니다. 기본 큐브는 설치 SDK용 Quick Start 프로젝트에서 빌드합니다. [빌드 위치와 실행 방법](../README.md#설치-sdk로-첫-장면-실행)
+소스 루트에서 설비 재생과 피팅 검수의 **빌드 타깃**은 각각 `minvex_robot_replay_viewer`, `minvex_fit_review_viewer`입니다. 실행 파일 이름은 표와 같습니다. `SdkConsumer`와 `QuickStart`는 [각각 구성](#빌드와-실행)할 수 있습니다.
+
+#### 보조 예제의 동작 기준
+
+입력 파일이 필요하면 예제의 `assets` 디렉터리에서 실행하거나 파일 경로를 지정하세요.
+
+| 실행 파일과 인자 | 확인하는 동작 | 예제의 판정 기준 |
+|---|---|---|
+| `minvex_survey SurveySlope.csv --exercise` | 원근·정사영에서 같은 경사면의 두 점을 선택 | 수평 5 m, 고도 차 +12 m, 직선 13 m. 각각 절대 오차 0.0001 m 미만 |
+| `minvex_maintenance MaintenanceGearbox.glb --replacement MaintenanceGearboxAlt.glb --exercise` | 분해 도중 역전하고 부품 순서가 다른 모델로 교체 | 마지막 단계 3에 도달하고 단계 0으로 복귀. 두 모델을 전환할 때 카메라 행렬 유지 |
+| `minvex_load_planning --exercise` | 기울어진 상자의 낙하를 미리 본 뒤 취소·적용 | 적용 전의 배치 유지. 최종 받침 위 상자 중심의 Y좌표는 1.15 m에서 오차 0.003 m 미만 |
+| `minvex_factory --exercise` | 이동 경로에 장애물을 추가하고 다시 제거 | 추가 후 240틱에서 `Blocked`와 `Transient`, 제거 후 180틱에서 `Arrived` |
+| `minvex_vehicle_demo VehicleCar.xml --exercise` | 1초 가속 후 1.25초 제동 | 가속 후 차체 기준 전방 속도 0.5 m/s 초과. 제동 후 전방 속도의 절댓값은 가속 종료 시점의 30% 미만. [MuJoCo 필요](#차량-주행-시뮬레이션) |
+| `minvex_seated_agent --exercise` | 보행·무릎 굽힘·착석과 천 접촉 검사 | 인체 관통 최대 20 mm, 상하의 교차 0쌍, 좌판 관통 최대 1 mm. [FBX 준비 및 CSV 결과](#에이전트-착석과-의상-검수) |
+
+</details>
 
 ## 모듈별 주요 API
 
@@ -182,7 +357,7 @@ if (added) {
 
 포커스된 필드는 ASCII 숫자, 맨 앞의 음수 부호, 소수점 `.`을 최대 384자로 받습니다. 글자는 끝에 추가합니다. Backspace는 마지막 글자를 지우고 Delete는 전체를 비웁니다. Ctrl+A 또는 Command+A 뒤에 입력하면 전체를 교체합니다. Escape는 현재 값을 유지하고 포커스를 해제합니다. 숫자 입력은 버튼 활성화 큐와 별개입니다. Embedded Host는 문자와 편집 키를 `UiInputType::Character`, `Backspace`, `ClearNumber`, `SelectAll`, `Dismiss`로 전달할 수 있습니다.
 
-런타임 입력은 동일한 숫자 필드 ID가 있는 동안 유지되며 저장·편집 이력·dirty 상태와 별개입니다. 저장에는 단위·범위·초깃값이 포함되며 로드된 필드는 초깃값에서 시작합니다. UI v3 문서는 v3 reader가 필요합니다. 기존 정적 SDK 소비자는 같은 SDK 패키지의 헤더와 라이브러리를 사용해 다시 빌드합니다.
+숫자 필드의 ID가 유지되면 실행 중 입력값도 유지됩니다. 이 값은 저장·편집 이력·변경 여부에 영향을 주지 않습니다. 문서에는 단위·범위·초깃값을 저장하고, 다시 열면 초깃값부터 시작합니다. 숫자 필드는 UI v3 이상이 필요합니다.
 
 UI는 이전 CPU bitmap을 보관하고 요소·상태·변환·상위 clip의 변경 영역을 갱신함. 이동·삭제 전의 영역도 지운 뒤 겹치는 요소를 paint 순서대로 다시 그리며, 정적 UI는 bitmap을 재사용함. 첫 raster·DPI/viewport 변경·Font 폴더 변경·`RefreshFonts()`는 전체를 다시 그림. 실패한 raster는 보관된 이미지를 부분 갱신하지 않으며 반환한 pixel 배열은 독립 복사본임.
 
@@ -257,7 +432,17 @@ Font/raster 실패는 UI 미리보기 오류로 표시하고 Scene 표시를 유
 | 재질·변형 | `GetMaterial/SetMaterial/ResetMaterial`은 인스턴스 재질 override를 관리함. `GetAnimation`의 Player로 Pose·Morph·재생 상태를 제어함. 원본 Asset은 변경하지 않음 |
 | 프로젝트 저장 | `SaveScene/LoadScene`은 Scene과 외부 모델 참조를 저장·복원함. `CopyModelToProject`는 모델 및 의존 자산을 프로젝트로 복사함. `SavePose/LoadPose`는 Skeleton에 대응하는 Pose를 저장·복원함 |
 
-CPU에서 직접 Scene을 사용할 때 `UpdateAnimations(deltaSeconds)`로 시간을 진행함. Viewer에서는 기본 실행 루프가 진행함. Scene 참조를 반환하는 조회는 객체 삭제·모델 교체·문서 편집 뒤 다시 수행함.
+CPU에서 직접 Scene을 사용할 때는 `UpdateAnimations(deltaSeconds)`로 시간을 진행합니다. Viewer에서는 기본 실행 루프가 진행합니다. Scene에서 받은 참조는 객체 삭제·모델 교체·문서 편집 뒤 다시 조회하세요.
+
+`Scene`과 `AssetHotReload`를 사용하는 C++ 프로젝트에서는 같은 빌드의 SDK 헤더와 라이브러리를 함께 적용하고, 해당 타입을 사용하는 모든 모듈을 다시 빌드하세요.
+
+`Scene::CollectRenderItems()`가 돌려주는 `RenderItem::Pose`는 읽기 전용 스냅샷입니다. 같은 모델·클립·재생 시점의 단순 재생이나 기준 자세는 한 번의 수집 안에서 같은 스냅샷을 참조할 수 있습니다. 객체 식별에는 `RenderItem::Object`를 사용하세요. 인스턴스마다 플레이어, 이벤트 큐, 모프 가중치와 월드 변환은 독립적으로 유지됩니다. 블렌딩·관절 오버라이드·IK·하이힐 보정은 각각의 설정을 반영합니다.
+
+`AssetLoader` 한 개가 보관하는 요청은 완료·취소 상태를 포함해 최대 64개(`AssetLoader::MaxRetainedJobs`)입니다. 한도를 넘으면 `Submit`은 `InsufficientResource`를 반환합니다. 결과를 사용한 뒤 `Forget`을 호출해 자리를 비우세요. 실행 중인 요청은 먼저 `Cancel`해야 합니다.
+
+`AssetHotReload::Synchronize`는 입력 목록의 Asset ID별로 원본, 읽은 의존 파일과 누락 파일을 감시합니다. 새 경로는 등록 시점의 상태를 기준으로 삼고, 같은 ID에 남아 있는 경로는 아직 조회하지 않은 변경을 유지합니다. `Poll(now)`은 초 단위의 단조 증가 시간으로 호출합니다. 1초에 한 번까지 파일 크기와 최종 수정 시각을 검사하며, 여러 파일이 바뀌어도 ID마다 한 번만 반환합니다. 크기와 수정 시각이 모두 같은 변경은 직접 재임포트하세요.
+
+가져오기 요청을 나눠 처리하려면 `PollBatch(now, limit)`에 이번에 받을 수 있는 ID 수를 전달하세요. 한도가 0이어도 파일 변경을 기록합니다. 남은 ID는 다음 파일 검사 전에 다시 호출해도 받을 수 있고 같은 ID의 연속 변경은 전달 전까지 하나로 합칩니다. `Synchronize`에서 빠진 ID의 대기 항목은 제거됩니다. Viewer와 Editor는 로딩 작업에 빈자리가 생기면 대기한 변경을 가져옵니다.
 
 ### 기본 인체 모델
 
@@ -281,9 +466,11 @@ scene.SetHumanMeasurements(person, body);
 
 키는 135–215cm, 몸무게는 35–155kg입니다. 다리와 몸통 길이를 함께 지정하면 머리와 목에 키의 12.5–22.5%가 남아야 합니다. 음수, 비유한 값, 모델의 관절 비율이나 단면 범위를 벗어난 조합은 `std::invalid_argument`로 거부합니다. Scene 편집은 해당 Scene의 호출자 스레드에서 실행합니다. 체형 교체 시 개별 재질, 소켓, 기준 자세에 대한 수동 본 변형을 보존하며 새 기준 자세와 호환되지 않는 공유 스켈레톤 바인딩은 교체 전에 거부합니다. 길이가 다른 모델에 저장된 Pose를 재사용하려면 대상 리그에 맞춰 리타기팅해야 합니다.
 
-Editor의 **Hierarchy → + Human**에서 모델을 추가한 뒤 **Inspector → Body measurements → Apply measurements**로 적용합니다. 장면 v21부터 프리셋과 입력 치수를 포함하며 열 때 메시와 리그를 복원합니다. Reader는 v1–v26를 지원합니다. 설치 SDK를 사용하는 C++ 프로젝트는 새 헤더와 라이브러리를 함께 적용해 다시 빌드합니다.
+Editor의 **Hierarchy → + Human**에서 모델을 추가한 뒤 **Inspector → Body measurements → Apply measurements**로 적용합니다. 장면 v21부터 프리셋과 입력 치수를 포함하며 열 때 메시와 리그를 복원합니다. 현재 SDK는 장면 v1부터 v31까지 읽을 수 있습니다.
 
 ### 인체 애니메이션 팩
+
+Mixamo 원본 FBX는 사용자가 로컬에 준비합니다. `MINVEX_HUMAN_ANIMATION_DIR`에 팩 디렉터리를 지정한 뒤 `minvex_human_motion`을 실행하세요. [Adobe Mixamo 라이선스 안내](https://community.adobe.com/questions-696/mixamo-faq-licensing-royalties-ownership-eula-and-tos-589400)
 
 - `LoadHumanAnimationPack(directory)`은 폴더의 Mixamo 호환 FBX를 파일명 순으로 읽어 불변 팩을 반환합니다. 파일 하나를 클립 하나로 읽고 확장자를 뺀 이름을 클립 이름으로 사용합니다. 여러 테이크가 있는 Mixamo 파일에서는 `mixamo.com` 테이크를 읽습니다. 팩은 최대 32개 파일, 파일당 32 MiB 및 120초, 전체 100만 본 샘플을 지원합니다. 팩을 읽은 뒤에는 데이터를 메모리에서 공유합니다.
 - `WithHumanAnimations(model, pack)`은 클립이 없는 Minvex 및 호환 Mixamo 스킨 리그에 팩을 적용한 불변 모델 핸들을 반환합니다. 재생 상태는 각 인스턴스의 `AnimationPlayer`에서 설정합니다. 리타기팅은 30Hz로 샘플링한 본 회전과 체형 비율을 반영한 골반 이동을 사용합니다. 손가락은 양쪽 리그에 해당 본이 있을 때 적용합니다.
@@ -313,7 +500,7 @@ scene.SetGarment(worn, shirt);
 scene.UpdateCloth(1.0 / 60.0);
 ```
 
-`Size`의 -1, 0, 1, 2, 3은 S, M, L, XL, XXL에 대응하며 중간값을 허용합니다. 사이즈 단계는 패턴의 그레이딩 비율입니다. `WidthPercent`와 `LengthPercent`는 75–135 범위입니다. 신발의 `ShoeLengthMm`는 230–290mm를 받습니다. **Fit to body**(`FollowBody=true`)는 입력한 체형에 맞춰 패턴을 다시 계산합니다. **Fixed pattern**(`FollowBody=false`)은 내장 의상에서 착용자와 같은 기본 인체 프리셋의 치수를 사용하고, 외부 의상에서 `ReferenceBody` 기준의 소스 패턴을 사용합니다. 상품별로 제작한 메시를 비교하려면 외부 의상과 고정 패턴을 함께 사용합니다. `Size=0`, `WidthPercent=100`, `LengthPercent=100`을 쓰면 추가 그레이딩 없이 배치합니다. 외부 신발은 고정 패턴에서도 `ShoeLengthMm`에 따라 길이 축이 맞춰집니다.
+`Size`의 -1, 0, 1, 2, 3은 S, M, L, XL, XXL에 대응하며 중간값을 허용합니다. 사이즈에 따른 변화량은 패턴별로 다릅니다. 상의는 어깨와 몸판·소매, 하의는 허리·힙과 바짓단을 구분해 조절합니다. 동봉한 패턴의 변화량은 예시용 추정치이며 제조사 실측표와 차이가 날 수 있습니다. `WidthPercent`와 `LengthPercent`는 75–135 범위입니다. 신발의 `ShoeLengthMm`는 230–290mm를 받습니다. **Fit to body**(`FollowBody=true`)는 입력한 체형에 맞춰 패턴을 다시 계산합니다. **Fixed pattern**(`FollowBody=false`)은 내장 의상에서 착용자와 같은 기본 인체 프리셋의 치수를 사용하고, 외부 의상에서 `ReferenceBody` 기준의 소스 패턴을 사용합니다. 상품별로 제작한 메시를 비교하려면 외부 의상과 고정 패턴을 함께 사용합니다. `Size=0`, `WidthPercent=100`, `LengthPercent=100`을 쓰면 추가 그레이딩 없이 배치합니다. 외부 신발은 고정 패턴에서도 `ShoeLengthMm`에 따라 길이 축이 맞춰집니다.
 
 현재 소스의 `GarmentFit::FollowPose`는 천 시뮬레이션의 스키닝 가이드와 자세별 늘어남·굽힘 기준을 제어합니다. 상품 패턴을 유지하면서 가이드를 사용하려면 `FollowBody=false`, `FollowPose=true`로 설정합니다. `FollowPose=false`는 가이드를 끄며 고정점·충돌은 계속 적용됩니다. 값을 비워 두면 `FollowBody`를 따릅니다. Scene v24는 명시한 값을 기록하고 이전 레시피는 이 기본 동작을 따릅니다. [Garment.h](../include/minvex/Garment.h)
 
@@ -337,7 +524,7 @@ auto fitted = lv::MakeGarmentModel(body, skirt);
 
 의상 스타일과 함께 `Source`를 지정하면 해당 스타일의 치수와 바인딩을 원본 에셋에 적용합니다. 카탈로그 원본은 +Y 위쪽, +Z 앞쪽입니다. 후디·셔츠·티셔츠와 운동용 반바지는 T포즈 기준 패턴에 맞춰 제작했습니다. 몸통과 소매, 골반과 바짓단은 각각 봉제선을 공유합니다. 목둘레·커프스·허리 고정점에서 멀어질수록 천이 자세를 따라갈 때 허용되는 변위가 커집니다. 상의는 면 원단, 운동용 반바지는 나일론 원단의 직조 질감과 광택을 사용합니다. `GarmentSourceFilename(style)`은 원본 파일 이름을, `FindGarmentSourceDirectory(executable)`는 실행 파일과 작업 디렉터리 근처의 에셋 폴더를 반환합니다. 원본 파일과 UV·텍스처를 보존합니다. 착장 메시에서는 일부 GLB의 막힌 허리·목·밑단을 열고, 한 짝으로 제공된 신발은 반대쪽에 대칭으로 배치합니다. 원단의 `GarmentData::SimulationMesh`는 물리용 정점과 렌더링 정점의 연결을 소유합니다. 이때 `Pins`는 물리 메시 정점 번호이며 `GetClothSurface`와 두 접촉 검사 API는 표시되는 LOD0 메시를 사용합니다.
 
-외부 의상 GLB를 사용할 때는 **Add garment → Fit imported asset → Pattern**에서 형태가 가까운 패턴을 고르고 가져온 에셋을 선택합니다. C++에서는 같은 패턴을 `GarmentSpec::Style`로 지정하고 `Source`에 원본 모델 핸들을 전달합니다. 한 재질의 정적 삼각형 프리미티브 하나를 사용하며 +Y가 위, +Z가 앞입니다. 소매를 내린 상의와 하의는 원본의 중심과 높이를 정규화하고 단면에서 몸판·소매·가랑이 위치를 추정합니다. 파일 이름을 바꿔도 같은 피팅을 적용합니다.
+외부 의상 GLB를 사용할 때는 **Add garment → Fit imported asset → Pattern**에서 형태가 가까운 패턴을 고르고 가져온 에셋을 선택합니다. C++에서는 같은 패턴을 `GarmentSpec::Style`로 지정하고 `Source`에 원본 모델 핸들을 전달합니다. 한 재질의 정적 삼각형 프리미티브 하나를 사용하며 +Y가 위, +Z가 앞입니다. 소매를 내린 상의와 하의는 원본의 중심과 높이를 정규화하고 단면에서 몸판·소매·가랑이 위치를 추정합니다. 파일 이름을 바꿔도 같은 피팅을 적용합니다. 기본 제공 맨투맨·폴로·조거·데님 쇼츠에는 원본 GLB의 `ModelAsset::ContentHash`로 해당 품목의 그레이딩을 선택합니다. 다시 내보내 내용이 달라진 파일이나 새로 가져온 파일은 지정된 스타일의 일반 패턴을 사용합니다.
 
 가져온 의상은 원본 재질의 양면 표시 설정을 따릅니다. 깊게 굽힌 팔꿈치에는 옷감 삼각형의 모서리와 중앙을 검사하고, 인접한 봉제면까지 확인해 관통을 보정합니다. 몸을 앞으로 숙여 앉으면 치마 허리단은 골반의 착용 위치를 따르고 아래 패널은 다리의 자세에 맞춰 변형됩니다. 미리보기에서도 상의 밑단과 하의의 변형된 렌더링 표면 사이에 간격을 확보하도록 보정합니다.
 
@@ -538,7 +725,7 @@ void EndShot(lv::Scene& scene) {
 }
 ```
 
-기본값과 다른 렌즈 설정은 Scene v20에 저장됩니다. 장면을 열면 흔들림과 페이드는 초기 상태로 시작합니다. 기존 정적 SDK 소비자는 헤더와 라이브러리를 함께 교체한 뒤 재빌드합니다. [CinematicCamera.h](../include/minvex/CinematicCamera.h)
+기본값과 다른 렌즈 설정은 Scene v20부터 저장합니다. 장면을 열면 흔들림과 페이드는 초기 상태로 시작합니다. [CinematicCamera.h](../include/minvex/CinematicCamera.h)
 
 ```cpp
 viewer.SetCameraView(lv::CameraView::Top).Value();
@@ -565,7 +752,11 @@ UI를 통과한 `MouseDown`의 `OnInput` 안에서 같은 버튼으로 `CaptureP
 
 `Scene::PickSurface(ray, object)` 및 `Viewer::PickSurface(x, y, object)`는 보이는 모델의 LOD0 삼각형을 양면에서 검사합니다. 객체 필터를 지정하면 해당 인스턴스와 조상 경로의 가시성·변환·포즈 의존성만 평가합니다. 적중 결과에는 `Object`, `Position`, Ray 원점 기준 `Distance`, `Part`, `Primitive`, `Triangle`, `Barycentric`이 포함됩니다. 포즈·스키닝·모프와 Scene 계층 변환을 반영합니다. CPU 삼각형 검사이며 재질의 알파 마스크와 현재 GPU LOD는 검사 범위에 포함되지 않습니다. 미적중·삭제된 ID·숨김·화면 밖은 빈 `std::optional`입니다. `PickObject()`는 경계 상자 선택을 제공합니다. [Scene.h](../include/minvex/Scene.h) · [Viewer.h](../include/minvex/Viewer.h)
 
+정적 메시를 처음 선택할 때 Scene이 원본 삼각형 순서에 따라 경계 상자 색인을 만들 수 있습니다. 같은 모델의 여러 인스턴스가 이 색인을 공유합니다. Scene당 경계 상자 데이터는 최대 16 MiB, 색인은 최대 1,024개이며 모델의 수명을 연장하지 않습니다. 모델 데이터는 게시한 뒤 불변으로 유지하고, 형상을 바꿀 때는 새 핸들을 `SetModel`이나 `ReplaceModel`로 연결하세요. 스키닝·모프·천 표면은 현재 정점을 직접 검사합니다. 같은 거리에 여러 삼각형이 적중하면 객체 생성 순서, 부품, 프리미티브, 원본 삼각형 순서로 먼저 나온 적중을 선택합니다.
+
 ### 조립·검사 모듈
+
+`minvex_inspection_viewer SharedBox.glb`에서 부품을 클릭하고 **Isolate part**로 격리합니다. **Section plane → Enable**로 절단면을 켜고 **Measure**로 두 점을 선택합니다. **Save view**와 **Restore view**는 `<모델>.mvxinspection.json`을 사용합니다. `--view <경로>`로 위치를 지정할 수 있습니다.
 
 `find_package(Minvex CONFIG REQUIRED COMPONENTS inspection)`으로 선택형 C++ 모듈을 가져오고 `minvex::inspection`을 연결합니다. `AssemblyInspection`은 기존 `Scene`과 유효한 모델 객체에 연결되며, Standalone과 Embedded는 같은 Scene 상태를 렌더링합니다. 호출자가 Scene의 수명을 관리하고, 검사 모듈은 불변 모델 핸들을 공유합니다. Scene 소유 스레드에서 호출합니다. 모델 교체나 객체 제거 뒤에는 새 검사 인스턴스를 연결합니다. [Inspection.h](../include/minvex/Inspection.h) · [독립 검사 앱 예제](../examples/QuickStart/Inspection.cpp)
 
@@ -610,6 +801,8 @@ if (report) {
 
 ### 제품 옵션과 호환성
 
+`minvex_product_viewer AccessoryStand.mvxcatalog.json`에서 **Finish**와 슬롯별 **Part**를 고른 뒤 **Apply selection**으로 적용합니다. **Save selection**은 기본적으로 `<카탈로그>.mvxproduct.json`에 저장합니다. `--selection <경로>`로 위치를 선택하고 `--restore`로 시작 시 복원합니다.
+
 `find_package(Minvex CONFIG REQUIRED COMPONENTS product_configurator)`로 설치 SDK의 선택형 모듈을 가져오고 `minvex::product_configurator`를 연결합니다. `ProductConfigurator`는 기존 Scene의 제품 객체와 `AssetRegistry`에 연결됩니다. 호출자가 Scene과 레지스트리의 수명을 관리하고, 각 호출은 Scene 소유 스레드에서 실행합니다. 모듈이 만든 슬롯과 부착 객체는 Scene의 소유입니다. 다른 제품 모델로 바꾸면 새 구성기를 연결합니다. [ProductConfigurator.h](../include/minvex/ProductConfigurator.h) · [독립 실행 예제](../examples/QuickStart/Product.cpp)
 
 - **카탈로그**는 `MinvexProductCatalog` v1 JSON이며 최대 128 KiB입니다. `model`과 부품 경로는 카탈로그 파일 기준으로 해석합니다. 제품 ID, 기본 모델, 재질 인덱스 하나, 최대 마감 32개와 슬롯 8개, 슬롯별 옵션 16개를 지원합니다. 슬롯은 이름이 고유한 모델 노드를 기준으로 하며, 부착 프레임과 부품 상대 변환은 각각 `position`, XYZW `rotation`, `scale`로 구성합니다. [전시대 카탈로그](../examples/assets/AccessoryStand.mvxcatalog.json)
@@ -618,6 +811,8 @@ if (report) {
 - **저장과 복원**은 최대 16 KiB의 `MinvexProductSelection` v1 JSON을 사용합니다. 카탈로그 ID, 기본 모델의 내용 식별자, 마감 ID, 슬롯별 부품 ID를 저장합니다. `Load()`는 같은 카탈로그와 기본 모델인지 확인한 뒤 현재 카탈로그의 호환 규칙을 적용합니다.
 
 ### 모델 버전 비교
+
+`minvex_comparison_viewer MaintenanceGearbox.glb MaintenanceGearboxAlt.glb`에서 **Before / After**로 같은 시점을 비교합니다. 추가는 초록, 삭제는 빨강, 이동은 주황, 메시·재질 변경은 보라색 경계로 표시됩니다. **Isolate part**로 선택한 부품을 확인하고 `F`로 두 모델을 함께 화면에 맞춥니다.
 
 `find_package(Minvex CONFIG REQUIRED COMPONENTS model_comparison)`으로 CPU 비교 모듈을 가져오고 `minvex::model_comparison`을 연결합니다. `CompareModelVersions(before, after, options)`에 가져온 두 `ModelAsset`을 전달합니다. 입력을 읽는 동안 호출자가 두 에셋의 수명과 불변성을 유지합니다. 장면이나 GPU 컨텍스트가 필요하지 않습니다. [ModelComparison.h](../include/minvex/ModelComparison.h) · [독립 비교 앱](../examples/QuickStart/Comparison.cpp)
 
@@ -628,14 +823,55 @@ if (report) {
 
 ### 차량 주행 시뮬레이션
 
+[차량 뷰어](../examples/QuickStart/VehicleDemo.cpp)는 기본으로 쿠페를 엽니다. `--bike`를 붙이면 모터사이클을 표시합니다. [추가 예제 빌드](#설치-sdk의-추가-예제)에서 목적에 맞는 타깃을 선택하세요.
+
+| 실행 명령 | 동작 |
+|---|---|
+| `minvex_vehicle_preview [--bike]` | MuJoCo 없이 차체와 바퀴가 움직이는 기구학 예제입니다. [표시 코드](../examples/QuickStart/VehicleScene.h) |
+| `minvex_vehicle_demo [model.xml] [--bike]` | MuJoCo로 접촉과 주행을 계산합니다. XML을 생략하면 차종에 맞는 동봉 모델을 사용합니다. [차량과 로봇 예제 빌드](#mujoco-예제-빌드) |
+
+정차 중 제품 시점에서 마우스로 회전·확대할 수 있습니다. 기구학 미리보기는 후륜 축의 이동 경로와 각 바퀴의 회전 반경으로 조향과 구름을 계산합니다. 동봉 물리 모델에는 현가장치 시험용 요철이 있습니다. 물리 화면 오른쪽에는 바퀴별 현가장치 변위(mm), 노면 하중(N), 미끄럼 속도(m/s)가 표시됩니다. 다른 경로의 XML은 [지원하는 MJCF 기본 도형](../examples/QuickStart/PhysicsGeometry.h)을 모델 위치에 그립니다.
+
+`W`·`S`로 전진·후진, `A`·`D`로 좌우 조향합니다. 방향키로도 조작할 수 있습니다. `Space`는 제동, `R`은 초기화입니다. 전진이나 후진을 시작하면 추적 시점으로 바뀝니다. `C`로 제품 시점과 추적 시점을 전환합니다. 물리 예제의 `G`는 노면 마찰 계수 0.95·0.10, `L`은 미끄럼 보조를 전환합니다. 자동차는 `T`로 후륜·사륜 구동을, 모터사이클은 `B`로 균형 보조를 바꿉니다.
+
+`--frames N`은 지정한 프레임 수만큼 뷰어를 실행합니다. `--exercise`는 세 프레임에 걸쳐 입력을 재현합니다. 1초 가속 후 속도가 0.5 m/s를 넘고 1.25초 제동 후 속력은 제동 직전의 30% 미만이어야 합니다. 시점 전환과 초기화, 물리 예제에서는 마찰·구동 또는 균형·미끄럼 보조 전환도 확인합니다.
+
 차량 모듈은 MuJoCo 4.1.0을 사용하는 선택형 CPU 컴포넌트입니다. `MINVEX_BUILD_VEHICLES=ON`으로 구성하고 `MINVEX_MUJOCO_ROOT`를 지정합니다. 설치한 SDK에서는 같은 MuJoCo 경로를 준 뒤 `find_package(Minvex CONFIG REQUIRED COMPONENTS vehicle)`와 `minvex::vehicle`을 사용합니다. Windows에서는 `mujoco.dll`이 실행 파일과 함께 필요하며, 예제 빌드는 DLL을 복사합니다. Apple Silicon의 설치 경로는 `mujoco.framework`의 상위 디렉터리입니다. [MuJoCo SDK 설치 안내](https://mujoco.readthedocs.io/en/4.1.0/programming/index.html)
 
-- **차량 모델.** `VehicleSimulation::Load(path, layout)`은 `Car` 또는 `Motorcycle` 차체와 지정한 MJCF를 결합합니다. 차체는 `chassis`, 주 노면은 `road`, 선택형 요철은 `bump`입니다. +X가 전방입니다. 자동차 휠 접두사는 `front_left`, `front_right`, `rear_left`, `rear_right`이고 모터사이클은 `front`, `rear`입니다. 각 휠에 `_tire` 지오메트리, `_suspension`과 `_spin` 관절, `_motor` 토크 입력이 필요하고 앞바퀴에는 `_steer` 위치 입력이 더 필요합니다. 예제 MJCF의 입력 범위와 기어비를 차량 제어기가 사용합니다. [자동차 모델](../examples/assets/VehicleCar.xml) · [모터사이클 모델](../examples/assets/VehicleMotorcycle.xml)
-- **주행.** `SetControls()`의 구동·조향은 `[-1,1]`, 제동은 `[0,1]`입니다. 자동차 `SetDrive()`의 기본값 `RearWheel`은 뒤 두 바퀴에, `AllWheel`은 네 바퀴에 구동 토크를 나눕니다. 조향은 앞바퀴의 안팎 회전반경에 맞춰 각도를 달리하고, 제동은 모든 바퀴의 회전을 감속합니다. 2륜은 후륜 구동과 선택형 균형 보조를 사용합니다. 균형 보조를 켜면 코드에서 차체에 기울기 제어 토크를 가합니다.
-- **서스펜션과 마찰.** 질량·관성, 스프링 강성, 댐핑과 스트로크 한도는 MJCF에 정의합니다. `SetRoadGrip()`은 `road`와 `bump`의 무차원 미끄럼 마찰 계수를 `[0,3]`에서 바꿉니다. 예제는 노면 접촉 우선순위를 높여 노면 계수가 타이어와의 접촉에 적용되도록 합니다. 기본 접촉은 강체 타이어, 쿨롱 마찰, 회전·구름 마찰을 사용합니다. [MuJoCo 접촉 마찰](https://mujoco.readthedocs.io/en/4.1.0/computation/index.html#contact)
-- **갱신과 출력.** `Step(ticks)`는 MJCF 시간 간격으로 최대 10,000틱을 진행합니다. 샘플은 2ms 고정 간격입니다. `Chassis()`는 +Y 위쪽 월드 자세와 속도를, `Wheels()`는 각 바퀴의 서스펜션 변위(m), 회전 속도(rad/s), 실제 구동·제동 토크(N·m), 접촉 하중(N)을 반환합니다. 읽기 전용 `World()`에서 표시용 지오메트리 자세를 가져옵니다. 호출자는 한 인스턴스를 한 번에 한 스레드에서 사용합니다. `Reset()`은 배치와 시간을 되돌리고 조작 입력을 초기화합니다. 선택한 구동 모드·노면·균형 설정은 다시 출발할 때도 적용됩니다. [공개 헤더](../include/minvex/VehicleSimulation.h)
+**모델과 좌표계**는 [VehicleSimulation.h](../include/minvex/VehicleSimulation.h)와 두 MJCF 예제를 함께 참고하세요. `lv::VehicleSimulation::Load(path, layout)`에 `lv::VehicleLayout::Car` 또는 `Motorcycle`을 지정합니다. 차체 `chassis`의 전방은 +X, 왼쪽은 −Z이고 월드 위쪽은 +Y입니다. 주 노면은 `road`, 선택형 요철은 `bump`입니다.
+
+- [자동차](../examples/assets/VehicleCar.xml)의 바퀴 접두사는 `front_left`, `front_right`, `rear_left`, `rear_right`이고 [모터사이클](../examples/assets/VehicleMotorcycle.xml)은 `front`, `rear`입니다. 각 접두사에 `_tire` 지오메트리, `_suspension`·`_spin` 관절, `_motor` 토크 입력을 연결합니다. 앞바퀴에는 `_steer` 위치 입력도 필요합니다.
+- 제어기는 예제의 구동 기어비와 입력 범위를 사용합니다. 질량·관성, 스프링 강성, 댐핑과 스트로크 한도는 MJCF에서 정합니다. 예제는 강체 타이어의 접촉에 노면 마찰 계수가 적용되도록 노면 우선순위를 높였습니다. [MuJoCo 접촉 마찰](https://mujoco.readthedocs.io/en/4.1.0/computation/index.html#contact)
+
+**입력과 제어**는 `SetControls(lv::VehicleControls)`로 지정하며 다음 틱부터 새 입력을 줄 때까지 유지됩니다. 범위를 벗어난 값과 비유한 값은 `InvalidArgument`로 거부하고 이전 입력을 유지합니다.
+
+| 입력·설정 | 범위와 동작 |
+|---|---|
+| `Throttle` | −1은 후진, +1은 전진입니다. 진행 반대 방향으로 입력하면 `ForwardSpeed`의 절댓값이 0.12 m/s를 초과하는 동안 모든 바퀴를 제동하고, 그 이하가 되면 요청한 방향으로 구동합니다. |
+| `Brake` | 0~1입니다. 양수이면 구동 토크를 차단하고 모든 바퀴의 회전 반대 방향으로 제동합니다. |
+| `Steering` | −1은 우측, +1은 좌측 조향입니다. 후진 시에도 같은 쪽으로 앞바퀴가 향하고 차체 회전 방향은 반대가 됩니다. 조향 명령은 초당 최대 4만큼 변하며, 저속에서 중립부터 최대까지 0.25초가 걸립니다. 중심 조향각 한도는 자동차 ±0.45 rad, 모터사이클 ±0.38 rad이며 고속에서 줄어듭니다. 자동차는 애커먼 방식으로 안팎 바퀴의 목표각을 달리합니다. |
+| `SetDrive()` | 기본 `VehicleDrive::RearWheel`은 후륜 구동입니다. 자동차의 `AllWheel`은 네 바퀴에 구동 토크를 나눕니다. 모터사이클에 지정하면 `UnsupportedFeature`를 반환합니다. |
+| `SetRoadGrip()` | `road`와 `bump`의 미끄럼 마찰 계수입니다. 단위 없이 0~3이며 기본값은 0.95입니다. |
+| `SetTractionAssist(bool)` | 기본값은 `true`입니다. 바퀴 둘레의 속도와 선회 시 좌우 속도 차를 반영한 차축 속도를 비교해 구동 중 헛돌거나 제동 중 잠기는 바퀴의 토크를 줄입니다. |
+| `SetBalanceAssist(bool)` | 모터사이클에서 기본값은 `true`입니다. 차체 기울기와 회전 속도에 따라 균형을 잡는 토크를 가합니다. |
+
+**측정**은 `Step(ticks)` 성공 후 같은 틱에서 비교하세요. 한 번에 최대 10,000틱을 진행하며 `World().TimeStep()`은 틱당 초를 반환합니다. 예제의 1틱은 2 ms입니다. `Step(0)`은 시간·조향·누적 거리를 진행하지 않고 현재 상태를 갱신합니다. `Chassis()`는 월드 자세와 속도를 반환하고, 읽기 전용 `World()`에서 지오메트리 자세를 조회할 수 있습니다.
+
+| 조회 | 값과 단위 |
+|---|---|
+| `Telemetry()` → `lv::VehicleTelemetry` | `ForwardSpeed`·`LateralSpeed`는 차체 기준 전방·좌측 속도(m/s)입니다. 후진은 음수입니다. `YawRate`는 월드 +Y축 회전 속도(rad/s)로, 좌회전이 양수입니다. |
+| `Distance` | 초기화 이후 월드 XZ 평면의 이동 거리(m)를 틱마다 누적합니다. 후진도 양의 거리로 더합니다. |
+| `GroundedWheels`·`NormalLoad` | 현재 `RoadLoad`가 양수인 바퀴 수와 모든 바퀴의 `RoadLoad` 합계(N)입니다. |
+| `Steering`·`ChangingDirection` | 애커먼 보정 전 적용한 중심 조향각을 최대각으로 나눈 값과 반대 방향 입력에 따라 제동 중인지 여부입니다. |
+| `Wheels()` → `std::vector<lv::VehicleWheelState>` | `SuspensionTravel`은 기준 위치에서 위쪽으로 이동한 거리(m), `SpinRate`는 회전 속도(rad/s), `MotorTorque`는 제동을 포함한 실제 토크(N·m)입니다. |
+| 바퀴별 `NormalLoad`·`RoadLoad` | 각각 모든 접촉의 수직항력 합계(N), 그중 `road`·`bump`에서 받은 하중(N)입니다. |
+| 바퀴별 `SlipSpeed` | 정지한 노면에 대해 접촉점의 접선 속력(m/s)을 접촉 하중으로 가중 평균합니다. 미접지 상태이거나 타이어를 포함한 MJCF 바디에 이름이 없으면 0입니다. |
+
+한 인스턴스는 한 번에 한 스레드에서 사용합니다. `Reset()`은 배치·시간·조작·누적 거리를 초기화하고 구동 모드, 노면 마찰과 두 보조 설정은 유지합니다.
 
 ### 로봇팔 작업 셀 시뮬레이션
+
+`minvex_robot_workcell RobotWorkcell.xml`에서 **Blocked travel**과 **Free travel**은 목표각이 같을 때 장애물에 따라 관절각·모터 토크·접촉력이 어떻게 달라지는지 보여 줍니다. **Fold arm**으로 로봇 자체 접촉을 확인하고, **Open gripper**로 두 손가락을 구동합니다. [빌드 명령](#mujoco-예제-빌드)
 
 `RobotSimulation`은 MuJoCo 4.1.0의 강체 동역학과 접촉 제약을 사용하는 CPU 모듈입니다. 소스 빌드에서 `MINVEX_BUILD_ROBOTICS=ON`을 켜고 공식 SDK 경로를 `MINVEX_MUJOCO_ROOT`에 지정합니다. 같은 옵션으로 설치한 Minvex의 소비자는 `MINVEX_MUJOCO_ROOT`를 지정한 뒤 `find_package(Minvex CONFIG REQUIRED COMPONENTS robotics)`와 `minvex::robotics`를 사용합니다. Windows에서 사용자 실행 파일에는 MuJoCo의 `mujoco.dll`이 필요합니다. 소스와 설치 Quick Start는 Viewer 옆으로 DLL을 복사합니다. Apple Silicon에서는 공식 배포본의 `mujoco.framework`가 포함된 디렉터리 또는 MuJoCo의 헤더·동적 라이브러리 설치 폴더를 지정합니다. [MuJoCo 네이티브 SDK 안내](https://mujoco.readthedocs.io/en/4.1.0/programming/)
 
@@ -646,13 +882,60 @@ if (report) {
 
 ### 로봇·설비 상태 재생
 
+`minvex_robot_replay RobotArm.mvxreplay.json`에서 **Play / Pause**, 시간축, 초 단위 입력과 이벤트 이동으로 재생 시점을 설정합니다. 대상이 있는 이벤트를 선택하면 카메라가 해당 모델로 이동합니다. `--model arm.glb`로 관절 이름이 일치하는 GLB를 연결할 수 있습니다.
+
 `minvex::robot_replay`와 `<minvex/RobotReplay.h>`를 사용합니다. `LoadRobotRecording(path)`는 최대 16 MiB의 `MinvexRobotReplay` v1 JSON을 읽습니다. 관절 채널은 Scene 사용자 키와 모델의 고유한 노드 이름, 기준 로컬 회전축을 지정합니다. 최대 관절 128개, 센서 64개, 샘플 100,000개, 이벤트 4,096개를 지원합니다. 샘플 시간은 0초부터 엄격히 증가하고, 배열은 채널 순서를 따릅니다. [샘플 기록](../examples/assets/RobotArm.mvxreplay.json)
 
 `RobotReplay(scene, recording)`은 Scene 객체에 연결하고 0초를 적용합니다. `Seek(seconds)`는 기록 범위 내로 클램프하고 연속된 각도 샘플을 선형 보간합니다. 각도는 연속적인 도 단위이며, 센서 값은 다음 샘플까지 마지막 값을 유지합니다. `ActiveEvent()`는 현재 시점까지 도달한 마지막 이벤트 인덱스를, `SeekEvent(index)`는 이동한 이벤트의 대상 객체를 반환합니다. 대상이 없는 이벤트는 `NoObject`를 반환합니다. 호출자는 Scene 수명과 실행 루프를 소유하고 Scene 소유 스레드에서 호출합니다. 대상 모델을 교체하면 새 재생기를 연결합니다.
 
 ### 의상 피팅 검수
 
-`minvex::fit_review`와 `<minvex/FitReview.h>`의 `ReviewOutfit(scene, garments, toleranceMeters)`는 한 착용자의 서로 다른 의상 1–8개를 검사합니다. 의상별 적용 피팅 조건, 현재 포즈 또는 천 표면의 관통 샘플과 최대 깊이, 의상 쌍마다 교차 수와 표시용 선분을 반환합니다. 기본 인체 표면 허용 오차는 1 mm입니다. `DrawFitReview(review, draw)`는 의상별 깊은 관통 샘플 최대 96개와 교차 선분을 월드 좌표로 그립니다. 호스트는 기존 Standalone·Embedded 디버그 드로우 API로 표시합니다. Scene 조회는 소유 스레드에서 실행합니다.
+**두 착장을 나란히 비교하려면** [피팅 스튜디오](../examples/QuickStart/Fitting.cpp) `minvex_fitting`을 엽니다. 왼쪽 A는 기준 착장이고 B가 편집 대상입니다.
+
+1. 성별과 체형을 고릅니다. 가슴둘레 80~115, 허리둘레 60~110, 힙 둘레 80~125, 어깨폭 30~46을 cm로 입력하고 **체형 적용**을 누릅니다. 빈칸은 프리셋 기본값을 씁니다. 체형 비율도 인체 생성 범위 안에 있어야 합니다. **B → A 복사**를 누르면 같은 체형과 착장을 양쪽에 입힙니다.
+2. 오른쪽 인물의 아이템을 클릭하거나 **상의·하의·신발·머리·가방** 탭을 선택합니다. 상의 8종, 하의 7종, 신발 4종, 머리 액세서리 3종, 핸드백 1종을 입히거나 **벗기**로 해제합니다. 원피스나 망토를 선택하면 하의를 벗깁니다. 하의 탭에서 다시 조합할 수 있습니다.
+3. 상·하의는 각각 색상과 S~XXL을 지정합니다. 가슴 또는 힙의 목표 여유량을 0~45cm로 입력한 뒤 **가까운 사이즈**를 누릅니다. [선택 코드](../examples/QuickStart/FitStudio.h)는 각 사이즈의 메시를 재고 목표와의 절대 차이가 가장 작은 옷을 고릅니다. 측정 불가인 사이즈는 제외하고 동률이면 작은 쪽을 택합니다.
+4. 하단에서 **서기·걷기·달리기·앉기**를 선택하거나 `0`·`1`·`2`·`3`을 누릅니다. `P`로 일시정지·재개합니다. 걷기와 달리기는 반복하며, 앉기는 마지막 자세를 유지합니다. 정지 후 **다시 재생**을 누르면 처음부터 앉습니다. [동작 처리](../examples/QuickStart/FitMotion.h)는 B에 적용하며 A는 서 있는 기준을 유지합니다.
+5. `V`로 두 착장을 90°씩 돌리고 `C`로 선택한 옷의 색을 바꿉니다. `R`은 초기화합니다. 치수선은 서 있는 자세에서 측정 높이를 표시합니다. 재생 중에도 표는 기준 자세에서 계산한 값입니다. 앞이 열린 망토처럼 가슴둘레를 잴 수 없는 옷은 해당 부위의 자동 추천을 생략합니다.
+
+[걷기](../examples/QuickStart/reference/fit-walk.png) · [달리기](../examples/QuickStart/reference/fit-run.png) · [앉기](../examples/QuickStart/reference/fit-sit.png) · [별도 동작 검수 뷰어](../examples/QuickStart/WardrobeFitting.cpp)
+
+`minvex_fitting --check-catalog`는 창 없이 동봉된 카탈로그와 실제 착장 소스의 일치, 탈의·복사·초기화와 재생 전환을 검사합니다.
+
+**사이즈표 내보내기**는 `minvex_fitting --size-chart sizes.csv`로 실행합니다. 창을 열지 않고 기본 남녀 체형과 상의 8종·하의 7종의 S~XXL 조합을 계산합니다. CSV에 어깨폭, 신체와 의상의 둘레, 여유량, 총장, 소매와 인심을 cm로 씁니다. 측정할 수 없는 곳은 빈칸입니다. 같은 경로로 실행하면 파일을 덮어씁니다.
+
+`minvex::fit_review`를 링크하고 `<minvex/FitReview.h>`를 포함합니다. 사이즈별 **기준 자세의 여유량**은 `lv::MeasureGarment`로 비교하고, 착용자가 움직일 때의 **현재 표면 관통**은 `lv::ReviewOutfit`으로 확인합니다.
+
+`lv::GarmentMeasurements lv::MeasureGarment(const lv::ModelHandle& garment)`에는 `MakeGarmentModel`의 반환값이나 착용 중인 의상의 `scene.GetObject(worn).Model`을 전달합니다. 결과는 `Chest`(가슴), `Waist`(허리), `Hips`(엉덩이) 세 부위의 `lv::FitSection`을 값으로 담습니다.
+
+`LengthCm`은 어깨 윗선 또는 허리선에서 밑단까지의 총장, `SleeveLengthCm`은 위팔 관절부터 T자 자세의 팔 축으로 잰 좌우 소매 길이의 평균, `InseamCm`은 가랑이에서 바짓단까지의 인심입니다. 세 값은 기준 자세의 렌더 메시에서 추정한 `std::optional<float>`이며 단위는 cm입니다. 해당 부위가 없거나 계산할 수 없으면 값이 비어 있습니다.
+
+| `lv::FitSection` 필드 | 의미 |
+| --- | --- |
+| `float HeightMeters` | 착용자 모델 좌표계에서 수평 단면의 높이(m) |
+| `float BodyCm` | 생성 인체는 자동값까지 반영한 `HumanBody::Measurements`의 기준 둘레(cm). 호환 리그를 가져온 경우 관절 높이에서 신체 메시로 추정한 둘레(cm) |
+| `std::optional<float> GarmentCm` | 같은 높이에서 피팅된 의상 메시의 추정 둘레(cm) |
+| `std::optional<float> EaseCm` | `GarmentCm - BodyCm`(cm). 음수이면 해당 단면의 의상 둘레가 신체 기준 둘레보다 작음 |
+
+```cpp
+#include <minvex/FitReview.h>
+
+std::optional<float> HoodieChestEaseCm(const lv::ModelHandle& body, float size) {
+    lv::GarmentSpec spec;
+    spec.Style = lv::GarmentStyle::Hoodie;
+    spec.Fit.Size = size; // S = -1, M = 0, L = 1, XL = 2, XXL = 3
+    const auto garment = lv::MakeGarmentModel(body, spec);
+    return lv::MeasureGarment(garment).Chest.EaseCm;
+}
+```
+
+단면 중심에서 128방향으로 처음 만나는 표면을 찾고 팽팽한 줄자처럼 주름을 가로질러 둘레를 추정합니다. 가슴은 겨드랑이 아래의 몸통 폭도 참고해 소매 영향을 줄입니다. 의상이 해당 높이에 닿지 않거나 열린 단면 때문에 표면을 찾지 못하면 `GarmentCm`과 `EaseCm`이 모두 비어 있습니다. 이 부위는 사이즈 비교에서 제외합니다. 피팅된 의상이 아닌 모델을 전달하거나 착용자의 신체 단면을 측정할 수 없으면 `std::invalid_argument`가 발생합니다.
+
+장면의 배율, 애니메이션, 천 시뮬레이션은 측정값에 영향을 주지 않습니다. `FollowBody=true`이면 체형에 맞춘 결과를 측정합니다. 같은 패턴을 여러 체형에 대조할 때는 `FollowBody=false`로 설정하고 같은 기준 체형과 사이즈를 사용합니다. 여유량만으로 재단 전 원단의 치수, 착용 압력이나 동작 중의 간섭을 판단할 수 없습니다.
+
+`ReviewOutfit(scene, garments, toleranceMeters)`는 한 착용자의 서로 다른 의상 1–8개를 검사합니다. 의상별 적용 피팅 조건, 현재 포즈 또는 천 표면의 관통 샘플과 최대 깊이, 의상 쌍마다 교차 수와 표시용 선분을 반환합니다. 기본 인체 표면 허용 오차는 1 mm입니다. `DrawFitReview(review, draw)`는 의상별 깊은 관통 샘플 최대 96개와 교차 선분을 월드 좌표로 그립니다. 호스트는 기존 Standalone·Embedded 디버그 드로우 API로 표시합니다. Scene 조회는 소유 스레드에서 실행합니다.
+
+`minvex_fit_review --sizes S L --output ./fit-review`는 자세별 BMP와 `fit-review.csv`를 저장합니다. `--body female`로 체형을, `--pose seated`로 자세를 제한합니다. `--output`을 생략하면 직접 조작하는 창에서 결과를 확인합니다.
 
 비교 예제는 두 개의 동일한 인체에 고정 패턴 후디와 와이드진을 서로 다른 사이즈로 입혀 서기, 앉기, 걷기 자세에서 검사합니다. 출력 모드는 모든 자세에 같은 카메라를 사용하며 캡처에 좌우 사이즈를 표시합니다. CSV의 깊이는 mm로 기록하며, 교차 수는 두 옷 표면의 삼각형 쌍을 기준으로 집계합니다. [피팅 검수 예제](../examples/QuickStart/FitReview.cpp)
 
@@ -694,6 +977,7 @@ scene.SetClothEnvironment(cape, air);
 - `PeakPublishedDisplacement`는 마지막으로 진행한 호출 전후의 발행 메시에서 같은 정점을 비교한 최대 이동 거리(월드 m)입니다.
 - `UpdateCloth(dt, timing)`은 호출마다 `ClothUpdateTiming`을 초기화하고 인체 충돌면 준비와 입자 접촉(`BodyCollisionMs`), 겹 의상 충돌과 허리 피팅(`LayerCollisionMs`) 등에 걸린 시간을 작업별로 합산합니다. 단위는 ms입니다. 병렬 작업은 시간이 겹칠 수 있고 최종 렌더 삼각형의 관통 보정 등은 이 항목들에 포함되지 않습니다. 전체 비용은 `UpdateCloth` 호출 전후의 경과 시간으로 측정하세요. `minvex_wardrobe --benchmark run`과 `--benchmark sit`은 각각 달리기와 앉기에서 이 경과 시간과 프레임 시간의 95백분위수를 출력합니다.
 - `ResetCloth()`는 현재 객체 변환에서 정지 상태의 메시를 다시 만듭니다. 바람·충돌체·핀 목표 설정은 유지되고 다음 단계부터 적용됩니다. `ClearCloth()`, 대상 모델 교체와 객체 제거는 바인딩을 해제합니다.
+- `Scene::ResetOutfitCloth(ObjectId wearer)`는 선택한 착용자에게 연결된 천을 현재 자세로 재설정하고 렌더용 표면을 갱신합니다. `Scene::UpdateOutfitCloth(ObjectId wearer, double deltaSeconds)`는 해당 착용자의 의상만 진행합니다. 0초는 상태를 유지합니다. 두 함수는 Scene 소유 스레드에서 유효한 착용자 ID로 호출하세요. 호환되지 않는 모델은 `std::invalid_argument`입니다. 다른 착용자를 정지시켜 비교할 때는 `ViewerRunOptions::AdvanceCloth=false`로 전체 자동 갱신을 끕니다.
 
 한 장면당 천 16개, 인스턴스당 원본 정점 8,192개, 삼각형 16,384개, 캡슐 16개, 하위 단계당 1–16회 반복을 허용합니다. 입력 월드 좌표는 축별 ±1,000,000m, 중력은 ±1,000m/s², 바람은 ±100m/s입니다. 잘못된 형상·핀·시간·재질과 한도 초과는 `std::invalid_argument`로 보고합니다. 상세 재질 필드와 기본값은 공개 헤더를 참조합니다. [Cloth.h](../include/minvex/Cloth.h)
 
@@ -705,13 +989,15 @@ scene.SetClothEnvironment(cape, air);
 
 ### 지형 격자와 측량
 
+`minvex_survey`에서 `O`로 상면과 원근을 전환하고 `Shift+클릭`으로 두 점을 선택합니다. `Backspace`로 측정점을 지웁니다. 기본 고산 장면에서 `C`는 10m 간격의 등고선을, `W`는 호수를 켜거나 끕니다. 표고가 알려진 [SurveySlope.csv](../examples/assets/SurveySlope.csv)로 [기준 거리](#예제별-동작-기준)를 확인할 수 있습니다.
+
 `minvex::assets`의 `TerrainGrid`는 열·행, X·Z 간격(미터), `SurveyPoint` 원점과 행 우선 `double` 표고를 소유합니다. 로컬 +X는 easting, +Z는 northing, +Y는 원점 위의 표고입니다. `MakeTerrainModel()`은 같은 격자를 로컬 float 메시와 불변 표고 스냅샷으로 복사합니다. `Scene::AddModel()`로 배치하고 편집 후 `Scene::SetModel()`로 새 스냅샷을 게시합니다. `Sample()`과 `Contours()`가 메시와 같은 셀 대각선을 사용합니다. `SampleTriangle()`에는 필터링된 지형 적중의 `Triangle`과 `Barycentric`을 전달해 원본 좌표계의 점을 복원합니다. `MeasureSurvey()`는 수평 거리, 부호 있는 표고 차이 및 3차원 직선 거리를 반환합니다.
 
 `LoadTerrainCsv()`는 `easting,northing,elevation` 헤더와 누락·중복 없는 직사각형 정규 격자를 읽습니다. 행 순서는 자유입니다. 최소 easting·northing·elevation을 로컬 원점으로 사용합니다. `LoadTerrainHeightmap()`은 8/16비트 회색조 PNG를 읽어 검정(샘플 값 0)을 로컬 0, 최대 표현값을 `heightRange`에 대응시키고 첫 행을 로컬 Z=0에 놓습니다. 파일당 32 MiB, 격자당 262,144개 표본, 그리드 간격 최소 0.00001m, 로컬 폭·깊이 최대 10,000,000m와 로컬 표고 ±10,000,000m를 지원합니다. 3×3 이상에서 `GenerateMountain()`은 고정 시드로 지정한 최고 높이까지 표고를 재생성하고 `ApplyBrush()`는 Raise/Lower/Smooth를 적용합니다. 등고선 간격은 로컬 표고 원점을 기준으로 하며 최대 65,536개 선분을 반환합니다.
 
 독립 격자는 각각 호출 스레드에서 편집하고 게시한 `ModelHandle`은 읽기 전용으로 사용합니다. 잘못된 수치·레이아웃은 `std::invalid_argument`, 표고 인덱스 범위 초과는 `std::out_of_range`, 등고선 예산 초과는 `std::length_error`입니다. Editor의 **Window → Terrain**은 브러시 드래그를 Undo 한 단계로 묶고, Edit 중에 등고선과 측정 표고를 갱신합니다. Scene은 지형 격자를 v14 이상에 저장하고 기존 v1–v13도 읽습니다. [Terrain.h](../include/minvex/Terrain.h) · [측량 Quick Start](../examples/QuickStart/Survey.cpp)
 
-현재 소스와 이 소스에서 설치한 SDK의 고산 지형을 바로 편집하려면 Editor의 **Open Scene**으로 [AlpineSurvey.mvxscene.json](../examples/assets/AlpineSurvey.mvxscene.json)을 엽니다. 높이·표면·카메라·낮 하늘이 한 파일에 들어 있습니다. 측정 입력과 등고선 표시는 `minvex_survey` 실행 예제에서 제공합니다. 현재 소스의 `minvex_survey --save-scene <경로>`로 시작 장면을 다시 만들 수 있습니다. 이 파일에는 동적 하늘을 읽을 수 있는 Scene v28 이상이 필요합니다. [측량 첫 화면](../examples/QuickStart/reference/alpine-survey.png)
+현재 소스와 이 소스에서 설치한 SDK의 고산 지형을 바로 편집하려면 Editor의 **Open Scene**으로 [AlpineSurvey.mvxscene.json](../examples/assets/AlpineSurvey.mvxscene.json)을 엽니다. 2m 간격의 257×225 격자, 네 표면 레이어, 카메라, 동적 하늘과 수면(로컬 Y=18m)이 한 파일에 들어 있습니다. 측정 입력과 등고선 표시는 `minvex_survey` 실행 예제에서 제공합니다. 현재 소스의 `minvex_survey --save-scene <경로>`로 시작 장면을 다시 만들 수 있습니다. 이 파일에는 수면을 읽을 수 있는 Scene v29 이상이 필요합니다. [측량 첫 화면](../examples/QuickStart/reference/alpine-survey.png)
 
 ### 지형 표면과 Splatmap
 
@@ -734,6 +1020,34 @@ scene.AddModel(lv::MakeTerrainModel(grid));
 - `LoadTerrainSplatMap()`은 RGBA PNG를 읽습니다. PNG 첫 행은 로컬 Z=0 쪽이며 R/G/B/A가 레이어 0/1/2/3의 가중치입니다. `SetSplatMap()`은 합계를 픽셀당 255로 정규화하고 합이 0인 픽셀에는 R을 채웁니다. 가중치 맵은 각 축 2–256픽셀, 레이어의 색상·노멀 타일은 각 축 2–512픽셀입니다. 한 축이 256픽셀을 넘는 타일은 Scene v29에 저장합니다. 두 해상도 모두 높이 격자 크기와 독립적입니다. `ClearSurface()`로 높이 색상 모드로 돌아갑니다.
 - 잘못된 이미지·수치는 `std::invalid_argument`, 시작 표면 없이 가중치나 레이어를 변경하면 `std::logic_error`, 레이어 인덱스 범위 초과는 `std::out_of_range`가 발생합니다. Scene v25는 표면 설정, 최종 가중치와 사용자 색상 타일을 내장합니다. Scene v26은 레이어별 노멀맵, 노멀 강도와 반복 완화 설정을 추가합니다. v25는 두 강도를 0으로 복원합니다. `TerrainSplatRules`는 가중치 생성 입력으로 사용됩니다.
 
+### 물리 실험
+
+`minvex_physics_lab`은 한 실험대에서 낙하·충돌·마찰을 2초간 동시에 측정합니다. `Space`는 시작·일시정지·다시 재생, `N`은 한 틱 진행 후 정지, `T`는 1배·0.25배 재생, `R`은 초기화입니다. `1`·`2`·`3`은 각각 낙하탑·충돌 레일·마찰 레일을 확대하고 `Home`은 전체를 보여 줍니다. [조작 코드](../examples/QuickStart/PhysicsLab.cpp) · [물리 API](#상자-받침과-중력-미리보기)
+
+[PhysicsLab.h](../examples/QuickStart/PhysicsLab.h)의 `physics_lab::Setup()`은 모델 키와 강체 상자를 짝지은 9개 항목을 반환합니다. 고정 받침 4개와 이동 물체 5개의 로컬 경계는 각 `RigidBox::HalfExtents`에 맞췄습니다. `Lab::Advance`는 입력한 초를 누적하고 1/240초마다 `lv::StepRigidBoxes`를 호출합니다. `G`를 누르면 같은 시각까지 기본 중력 9.80665 m/s² 또는 그 절반으로 다시 계산합니다. 재생 속도 변경은 중력이나 계산 간격에 영향을 주지 않습니다.
+
+```cpp
+#include "PhysicsLab.h"
+
+lv::Scene scene;
+physics_lab::Lab lab;
+lab.Build(scene);
+lab.Advance(scene, 2.0);
+const auto normal = lab.Read();
+lab.Reset(scene, true);
+lab.Advance(scene, 2.0);
+const auto half = lab.Read();
+```
+
+| `Lab::Read()` 결과 | 시작 조건과 측정 기준 | 1 g와 0.5 g에서의 예제 값 |
+|---|---|---|
+| `DropTime` | 1 kg 물체 바닥과 받침 사이 1.25 m. 처음 접촉한 틱의 시간(s) | 약 0.504 s와 0.713 s |
+| `ImpactTime` | 마찰 없는 레일에서 1 kg 물체가 2 m/s로 출발해 1.16 m 떨어진 정지 상태의 2 kg 물체에 닿는 시각 | 둘 다 약 0.583 s |
+| `MomentumError` | 두 물체의 X축 운동량 합과 초기 2 kg·m/s 차이의 최대 절댓값 | 둘 다 0.0001 kg·m/s 미만 |
+| `SmoothTravel`·`RoughTravel` | 두 물체의 초기 속도는 2.2 m/s, 각 레일과 물체의 마찰계수는 각각 0.10·0.50. 2초간 X축으로 이동한 거리 | 1 g에서 약 2.62 m와 0.55 m, 0.5 g에서 약 3.51 m와 1.09 m |
+
+접촉 전에는 두 시각이 0입니다. 충돌은 반발계수 0인 비탄성 충돌입니다. `--exercise`는 낙하 시간과 위치, 충돌 순서와 운동량, 두 중력에서의 마찰 거리와 초기화를 확인합니다. [검사기의 허용 범위](../examples/QuickStart/scenes.json)에서 `extraTravel`은 기본 중력에 비해 절반 중력에서 마찰계수 0.10인 물체가 더 이동한 거리이며, 0.85~0.93 m입니다.
+
 ### 상자 받침과 중력 미리보기
 
 `find_package(Minvex CONFIG REQUIRED COMPONENTS physics)`와 `minvex::physics`로 CPU 기능을 연결합니다. `MINVEX_BUILD_PHYSICS=OFF`로 이 컴포넌트를 생략할 수 있습니다. `RigidBox`는 중심 위치, 회전 쿼터니언, 로컬 반길이, 질량(kg), 마찰계수, 월드 선속도(m/s)와 각속도(rad/s)를 담습니다. 질량이 0이면 위치와 회전이 고정되고 입력 속도는 시뮬레이션에서 무시됩니다. 양의 질량은 균일 밀도의 상자로 해석합니다.
@@ -744,7 +1058,39 @@ scene.AddModel(lv::MakeTerrainModel(grid));
 
 기존 `CheckBoxSupport()`는 축 정렬 상자의 수직 간격, 접촉 면적 비율 및 중심 투영의 접촉 여부를 반환합니다. `PreviewBoxGravity()`는 정지한 축 정렬 상자의 수직 미리보기를 제공합니다. 0–60초와 0–100m/s²를 지원하며, 이동 상자가 시작부터 다른 상자 내부와 겹치면 `std::invalid_argument`를 반환합니다. [Physics.h](../include/minvex/Physics.h) · [적재 Quick Start](../examples/QuickStart/LoadPlanning.cpp)
 
+### 항만 경로 탐색
+
+`minvex_route`는 한 변이 1 m인 19×11 격자에서 반경 0.39 m의 운반차를 이동시킵니다. 바닥을 클릭해 목적지를, `Shift`를 누른 채 클릭해 출발지를 고릅니다. 장애물과 겹치는 셀은 선택할 수 없습니다. `Space`로 출발·일시정지·재출발하며 `G`는 중앙 게이트, `B`는 우회로, `O`는 항만 시점과 상면 시점, `R`은 초기화입니다. [입력과 화면 피킹](../examples/QuickStart/Route.cpp) · [항만 모델](../examples/QuickStart/Port.h) · [시뮬레이션 API](#시뮬레이션-에이전트와-경로-탐색)
+
+[RouteScene.h](../examples/QuickStart/RouteScene.h)는 `NavigationGrid::FindPath`에서 A*로 찾은 경로를 출발 전에 표시합니다. 이동 중에는 1/60초 간격으로 `Simulation::Step()`을 호출하고 `RemainingPath()`의 경유점을 장면에 표시합니다. `Distance()`는 현재 위치부터 남은 경유점을 따라 XZ 평면에서 잰 거리(m)입니다.
+
+```cpp
+#include "RouteScene.h"
+
+lv::Scene scene;
+route::RouteScene port;
+port.Build(scene);
+const double initial = port.Distance();
+port.Advance(scene, 1.0);
+if (port.SetGate(scene, true)) {
+    port.Advance(scene, 1.0 / 60.0);
+    const double remaining = port.Distance();
+}
+```
+
+| 기본 경로에서 실행한 조작 | 관찰할 결과 |
+|---|---|
+| 출발 (−8, 0, 2) → 도착 (8, 0, −2) | 초기 경로 약 17.657 m. 출발 전에 중앙 게이트만 닫으면 약 21.071 m |
+| 두 통로를 열고 1초 이동 | 속도 3 m/s, X좌표 −5 m |
+| 이 위치에서 중앙 게이트를 닫고 한 틱 진행 | 위치를 유지한 채 `SolidBlocked`로 경로를 다시 계산합니다. 남은 우회 거리는 약 18.071 m입니다. |
+| 우회로도 닫고 0.2초 진행 | `AgentStatus::Unreachable`이 되고 남은 경로가 비어 있습니다. |
+| 우회로를 열고 8초 진행 | 운반차가 배송을 완료하고 `AgentStatus::Arrived`가 됩니다. |
+
+`SetGate(scene, closed, index)`에서 중앙 게이트는 인덱스 0, 우회로는 1입니다. 운반차나 선택한 두 지점이 차단 구역과 겹치면 게이트를 닫지 않고 `false`를 반환합니다. `--exercise`는 이동 도중의 우회·차단·도착과 출발지·목적지 피킹 및 초기화를 확인합니다. [검사기의 허용 범위](../examples/QuickStart/scenes.json)는 게이트를 닫을 때 늘어난 거리(`extraDistance`) 3.41~3.42 m, 도착 오차(`goalError`) 1 mm 이하입니다.
+
 ### 시뮬레이션 에이전트와 경로 탐색
+
+`minvex_factory`에서 바닥을 클릭해 목적지를 정합니다. **Close gate A/B**로 한 통로를 막으면 우회하고 두 통로를 막으면 대기합니다. **Add traffic**으로 이동 중 일시 정지와 재출발을 살펴보세요. **Patrol**과 **Random wander**로 행동을 바꾸고 **Pause**, **Step**, **Reset**으로 같은 동작을 재현합니다.
 
 `find_package(Minvex CONFIG REQUIRED COMPONENTS simulation)`와 `minvex::simulation`을 사용합니다. `MINVEX_BUILD_SIMULATION=OFF`로 컴포넌트를 생략할 수 있습니다. Scene과 렌더러 없이 호출 스레드에서 실행되며, 시뮬레이션 결과를 Scene에 적용할 때는 호스트가 객체의 변환과 애니메이션을 갱신합니다. [공개 헤더](../include/minvex/Simulation.h) · [스마트 팩토리 Quick Start](../examples/QuickStart/Factory.cpp)
 
@@ -839,22 +1185,13 @@ int main() {
 
 Quality v3는 명시적인 `fxaa` 값이나 100%를 넘는 렌더 배율을 저장합니다. Reader는 v1–v3을 지원합니다. [Quality.h](../include/minvex/Quality.h)
 
-네이티브 SDK의 `share/minvex/examples/QuickStart`를 `MINVEX_QUICKSTART_BUILD_EXTRAS=OFF`로 구성하면 `minvex_quickstart`만 빌드합니다. 첫 인자가 없으면 `MakeCube()`로 생성한 메시를 `Scene::AddModel()`로 배치합니다. GLB, glTF, OBJ 또는 FBX 경로를 주면 `Viewer::AddModel()`로 로드합니다. 두 경로 모두 `OnFrame`에서 경과 시간에 따라 회전합니다. [Quick Start 소스](../examples/QuickStart/Main.cpp) · [빌드 명령](../README.md#설치-sdk로-첫-장면-실행)
+### Quick Start 실행
 
-기본 구성에서는 다음 예제도 빌드합니다.
+초기 실행용 `minvex_quickstart`는 모델 경로를 생략하면 아날로그 카메라를 조립한 상태로 엽니다. `Space`로 회전을 멈추거나 다시 시작하고 `E`로 분해·재조립, `C`로 색상 변경, `R`로 초기화합니다. GLB·glTF·OBJ·FBX 경로를 첫 인자로 주면 `Viewer::AddModel()`로 외부 모델을 엽니다. 명령 끝에 `--frames N`을 붙여 자동 종료할 수 있습니다. [소스](../examples/QuickStart/Main.cpp) · [빌드 명령](../README.md#설치-sdk로-첫-장면-실행) · [다른 예제](#작업별-예제-찾기)
 
-| 실행 파일 | 통합 기능 |
-|---|---|
-| `minvex_quickstart_procedural` | `MakeCube()`, 부모·자식 Transform, 입력에 따른 관절 회전과 실시간 텍스트 |
-| `minvex_quickstart_skinning` | 두 본과 정점 가중치, **Space** 재생 및 **Shift+Space** 정지 |
-| `minvex_quickstart_capture` | Embedded 렌더링, `straight.ppm`·`bent.ppm` 비교 |
-| `minvex_fitting` | 숫자 입력, 객체 피킹, 모델 교체와 치수선 갱신. `--exercise --frames 3`으로 입력·교체를 재현 |
-| `minvex_wardrobe` | 남녀 M 착장, 달리기·앉기·한 프레임 진행, 기준 재단·자세·천 비교, 인체 및 겹 의상 접촉 검사 |
-| `minvex_human_motion` | 기본 남녀와 후디·와이드진, 로컬 FBX 클립 선택·일시정지·다시 재생, Scene 저장 |
-| `minvex_wardrobe_capture` | 같은 M 착장의 정면·측면을 PBR·1280×720 PPM으로 저장 |
-| `minvex_maintenance` | GLB 부품별 단계 이동·가시성·강조, 모델 교체, 한글 안내 및 부품 목록 |
-| `minvex_survey` | CSV 표고 격자, HiDPI 논리 좌표, 원근·직교 피킹, 등고선과 두 점 거리 |
-| `minvex_load_planning` | 포인터 캡처, 상자 받침, 팔레트 가장자리에서 기울고 떨어지는 강체 재생과 적용. `physics` 컴포넌트 필요 |
+`minvex_quickstart_procedural`은 부모 관절의 회전에 따라 집게와 화물의 위치를 갱신합니다. 좌우 방향키로 어깨의 목표각을 한 번에 0.45 rad씩 조절하며 범위는 ±1.35 rad입니다. 버튼에 포커스가 없을 때는 `Space`·`Shift+Space`도 사용할 수 있습니다. `G` 또는 **Transfer**로 두 지그 사이에서 화물을 옮기며, 3.2초의 이송 중에는 수동 회전 입력을 무시합니다. `Home`으로 카메라를 복원합니다. [로봇 동작 코드](../examples/QuickStart/ProceduralScene.h) · [물리 기반 로봇](#로봇팔-작업-셀-시뮬레이션)
+
+`minvex_quickstart_skinning`은 관절에 따라 주름 호스가 휘는 모습을 보여 줍니다. `Space`로 재생·일시정지, `Shift+Space`로 정지, `W`로 가중치 표시를 전환합니다. `0`·`1`·`2`를 누르면 0°·45°·90°에서 각각 멈춥니다. [본과 클립 설정](#파일-없이-스켈레탈-메시-만들기)
 
 #### 후디와 와이드진 Quick Start
 
@@ -868,18 +1205,21 @@ Quality v3는 명시적인 `fxaa` 값이나 100%를 넘는 렌더 배율을 저�
 
 #### GLB 정비 매뉴얼 Quick Start
 
-`minvex_maintenance <assembly.glb> [--replacement <variant.glb>]`는 강체 모델 한 개를 절차의 부품 단위로 나눠 표시합니다. 설치 SDK에는 샘플 `MaintenanceGearbox.glb`와 같은 ID를 다른 노드 순서로 구성한 `MaintenanceGearboxAlt.glb`가 포함됩니다. 두 경로와 `--exercise`를 전달하면 Viewer에서 정·역순 전환, 이동 중 역전, 연속 입력, 모델 교체를 자동으로 재현하고 종료합니다. [실행 명령](../README.md#glb-정비-매뉴얼-실행)
+`minvex_maintenance <assembly.glb> [--replacement <variant.glb>]`는 강체 모델 한 개를 절차의 부품 단위로 나눠 표시합니다. 설치 SDK에는 샘플 `MaintenanceGearbox.glb`와 같은 ID를 다른 노드 순서로 구성한 `MaintenanceGearboxAlt.glb`가 포함됩니다. 두 경로와 `--exercise`를 전달하면 Viewer에서 정·역순 전환, 이동 중 역전, 연속 입력, 모델 교체를 자동으로 재현하고 종료합니다.
+
+[보조 예제 빌드](#보조-예제-빌드)에서 `minvex_maintenance`를 빌드한 뒤 SDK 루트에서 아래처럼 실행합니다. **이전**, **다음**으로 분해·조립 단계를 이동하고 **모델 교체**로 GLB를 바꿉니다. 모델 영역은 드래그로 회전하고 휠로 확대·축소하며 안내 패널에서 휠을 돌리면 부품 목록이 스크롤됩니다.
+
+```powershell
+$assets = "./share/minvex/examples/assets"
+./build/windows-release-examples/minvex_maintenance.exe "$assets/MaintenanceGearbox.glb" --replacement "$assets/MaintenanceGearboxAlt.glb"
+```
 
 - **부품 ID.** GLB의 렌더링 노드 이름을 애플리케이션의 지속 ID로 사용합니다. 샘플은 `housing`, `cover`, `drive_gear`, `driven_gear`, `bolt_fl`, `bolt_fr`, `bolt_bl`, `bolt_br`를 각각 한 번 요구합니다. 부모 그룹의 이름은 자유입니다. 노드 순서와 메시 이름은 바꿀 수 있습니다. 입력의 누락·중복·추가 렌더링 노드나 강체 계약 위반은 로드 오류로 처리합니다. 부모 변환이 포함된 `ModelPart::Transform`은 TRS로 분해 가능해야 합니다. 자체 제품의 부품 구성이나 좌표계가 다르면 ID 목록, 단계별 상태, 이동 방향과 거리를 제품에 맞춰 정의합니다. [부품 매핑 소스](../examples/QuickStart/MaintenanceModel.h)
 - **Scene 연결.** 실행할 때 ID를 `Scene::AddModel()`로 받은 `ObjectId`에 연결합니다. 같은 GLB 메시를 쓰는 노드는 하나의 불변 `ModelHandle`을 공유하며, 이동·숨김·재질 강조는 각 `ObjectId`에 적용합니다. 모델 교체는 새 후보의 모든 부품을 검사한 뒤 `Scene::SetModel()`로 기존 객체에 연결합니다. 같은 단계의 위치·가시성·재질을 새 모델에 다시 적용하고 카메라를 유지합니다.
 - **단계 전환.** `UiCanvas::PollActivations()`를 순서대로 읽어 새 목표 단계를 정합니다. 새 움직임은 마지막으로 Scene에 적용한 위치에서 시작해 `ViewerFrameInfo::DeltaTimeSeconds`로 진행합니다. 단계 종료 위치는 GLB 조립 자세를 기준으로 계산하고, 분리된 부품은 목표 위치에 도달할 때 숨깁니다. 이전 단계로 돌아가면 그 위치에서 부품을 다시 표시합니다. [단계 전환 소스](../examples/QuickStart/Maintenance.cpp)
 - **한글 레이아웃.** 논리 창 크기를 기준으로 패널 너비와 안내 글자 크기를 조절합니다. 안내문은 `WidthSizing=Fill`과 `HeightSizing=Hug`로 줄 수가 달라질 때 높이를 다시 계산합니다. 샘플은 U+2060 WORD JOINER로 어절 내부의 줄바꿈을 억제하고 공백에서 줄을 나눕니다. 글자 크기와 최소 패널 너비는 가장 긴 어절이 들어가도록 선택합니다. 설명과 부품 목록은 세로 스크롤 영역에 두고 단계 버튼은 패널 하단에 둡니다. [UI 소스](../examples/QuickStart/Maintenance.cpp)
 
-macOS Metal에서 `VSync=false`는 display sync 해제를 요청함. 디스플레이 주사율이 `TargetFps`의 배수이면 Viewer가 디스플레이 링크에 해당 속도를 요청함. 활성 디스플레이 링크에서는 표시 타임스탬프로 프레임을 예약함. 실제 호출 빈도와 표시 FPS는 OS의 디스플레이 정책과 창 가림 상태의 영향을 받음.
-
-Standalone·Editor의 기본 창 아이콘은 실행 파일에 포함되며 별도 이미지 파일이나 실행 디렉터리에 의존하지 않음.
-
-#### Viewer 실행 검사
+### Viewer 실행 검사
 
 `ViewerRunOptions::FrameLimit`을 지정하면 자동 종료할 수 있습니다. `Run()` 성공 뒤 `GetTelemetry()`에서 종료 시점의 스냅샷을 읽습니다. 품질·디버그 설정을 유지하는 짧은 검사에서는 `Frames.TotalRenderedFrames`로 집계된 렌더 프레임 수를 확인할 수 있습니다.
 
@@ -910,13 +1250,27 @@ lv::Viewer viewer(options);
 
 ### Standalone·Embedded·Editor 사이의 장면 교환
 
+`minvex_scene_handoff`는 모델을 비동기로 가져와 사용자 키를 부여하고 같은 장면을 여러 호스트에서 다시 엽니다. `create MODEL DIRECTORY`는 장면과 UI를 저장하고, `view DIRECTORY_OR_SCENE [FRAMES]`와 `capture DIRECTORY_OR_SCENE OUTPUT.ppm`은 디렉터리 또는 장면 경로를 받습니다. 디렉터리를 지정하면 UI와 이벤트도 연결합니다. Windows 소스 루트에서 실행하는 예입니다.
+
+```powershell
+cmake --preset windows-release
+cmake --build --preset windows-release --target minvex_scene_handoff minvex_editor
+$bin = './out/build/windows-release/bin'
+& "$bin/minvex_scene_handoff.exe" create './examples/assets/SharedBox.glb' './out/handoff'
+& "$bin/minvex_scene_handoff.exe" view './out/handoff'
+& "$bin/minvex_scene_handoff.exe" capture './out/handoff' './out/handoff/embedded.ppm'
+& "$bin/minvex_editor.exe" './out/handoff/recovery.mvxscene.json' --ui './out/handoff/screen.mvxui.json'
+```
+
+Editor의 **Window → UI Designer**에서 레이아웃이나 스타일을 바꾸고 **Save UI**를 누릅니다. `sensor.reading`과 `sensor.toggle` 키를 유지하면 Viewer에서 센서 값 표시와 버튼 동작이 다시 연결됩니다.
+
 `Viewer::OpenScene(path)`는 호출 스레드에서 장면과 외부 에셋을 검증한 뒤 Viewer의 Scene과 에셋 레지스트리를 함께 교체합니다. 성공하면 저장된 카메라를 사용하고 진행 중인 이전 비동기 가져오기·Hot Reload 작업을 취소합니다. Hot Reload가 켜져 있으면 새 장면의 파일 참조를 감시합니다. 객체 ID는 재할당되므로 `FindObjectByUserKey`로 다시 찾습니다. 파일 기반 모델 인스턴스에는 `Viewer::ReimportModel`을 바로 호출할 수 있으며 같은 에셋을 공유하는 인스턴스에 함께 적용됩니다. 실패하면 기존 장면과 에셋을 유지합니다. `Viewer::SaveScene(path)`는 현재 장면과 열었던 에셋 라이브러리를 SceneIO 형식으로 저장합니다.
 
 Standalone은 Viewer가 에셋 레지스트리를 소유합니다. Embedded 앱은 자신의 `AssetRegistry`로 `LoadScene`을 호출하고 반환된 `SceneArchive::World`를 렌더러에 전달합니다. Editor 앱은 `EditorDocument::Open/Save`로 같은 장면의 에셋 라이브러리와 편집 상태를 관리합니다. UI는 별도 `.mvxui.json` 파일이며 `UiCanvas::Load` 후 키를 조회하고 `SetRuntimeText`와 `PollActivations`에 현재 ID를 사용합니다. Editor에서 `--ui`로 문서를 함께 열거나 UI Designer에서 열 수 있습니다. [장면 교환 Quick Start](../examples/QuickStart/SceneHandoff.cpp)
 
 ### 파일 없이 스켈레탈 메시 만들기
 
-`SkinningScene.h`는 정점이 두 본에 연결된 팔 메시를 생성합니다. Scene에 추가하기 전에 `ValidateModel()`로 메시·노드·스킨·클립의 참조와 한도를 확인합니다. 정점 가중치와 역바인드 행렬은 다음 기준으로 작성합니다. [예제 소스](../examples/QuickStart/SkinningScene.h)
+[SkinningScene.h](../examples/QuickStart/SkinningScene.h)의 `skinning::AddArm(scene)`은 두 본에 연결된 주름 호스를 만듭니다. `skinning::Build(scene)`은 여기에 조명과 고정 지그를 추가합니다. 양 끝의 플러그는 각각 하나의 본에 고정하고, 유연한 구간에서는 X축 위치로 계산한 비율 `t`에 `t²(3−2t)`를 적용해 두 번째 본의 가중치를 구합니다. Scene에 추가하기 전에 `ValidateModel()`로 메시·노드·스킨·클립의 참조와 한도를 확인합니다. [단면과 재질](../examples/QuickStart/FlexCoupling.h)
 
 | 데이터 | 두 본 예제의 값과 계약 |
 |---|---|
@@ -924,6 +1278,10 @@ Standalone은 Viewer가 에셋 레지스트리를 소유합니다. Embedded 앱�
 | 정점의 본과 가중치 | `Vertex::Joints`의 값은 `SkinAsset::Joints`의 슬롯을 가리킵니다. 예제의 팔레트는 `{1, 2}`입니다. 팔꿈치 중앙의 정점은 슬롯 0·1에 각각 0.5의 가중치를 둡니다. 정점당 최대 4개 슬롯의 가중치 합을 1로 맞추고, 사용하지 않는 슬롯에도 범위 내 인덱스를 둡니다. |
 | 역바인드 행렬 | 예제 정점은 모델 공간에 있습니다. 각 슬롯에는 해당 본의 모델 공간 바인드 행렬을 역행렬로 넣습니다. 팔꿈치의 바인드 행렬은 X축으로 1만큼 이동하므로 역바인드는 X축으로 −1만큼 이동합니다. 렌더러는 현재 본의 모델 공간 행렬과 역바인드를 곱해 정점에 적용합니다. |
 | 메시 연결과 재생 | 메시 프리미티브에 `HasSkinning`을 설정하고 렌더링하는 `ModelPart`에 메시 노드와 스킨 인덱스를 지정합니다. `PlayAnimation(arm, 0)`은 첫 클립을 재생하고 `StopAnimation(arm)`은 재생을 멈춰 클립의 첫 자세로 돌아갑니다. Viewer는 기본 설정에서 경과 시간에 맞춰 애니메이션을 진행합니다. |
+
+`Bend` 클립은 0·1·2초에 각각 0°·90°·0°입니다. 관절 X=1을 기준으로 끝점 (2, 0, 0)은 1초에 (1, 1, 0)으로 이동하고 2초에 처음 위치로 돌아옵니다. `minvex_quickstart_skinning --exercise`는 각도·가중치·재생 조작을 재현합니다.
+
+[캡처 예제](../examples/QuickStart/FrameCapture.cpp)는 `straight.ppm`과 `bent.ppm`을 1280×720으로 저장합니다. 각 정점의 가중치 합과 1의 차이는 0.00001 이하이고, 0·0.5·1·2초의 끝점 위치 오차도 0.00001 이하여야 합니다. 0°·90°의 선형 RGB에서 8비트 채널 하나 이상이 16 이상 달라진 픽셀이 전체의 2% 이상인지, `Stop()` 후 첫 화면이 복원되는지 확인합니다.
 
 같은 형상에 다른 색을 적용하는 객체에는 동일한 `ModelHandle`을 전달합니다. `Scene::GetMaterial()`로 재질을 복사한 뒤 `BaseColor`를 변경하고 `Scene::SetMaterial()`로 인스턴스에 적용합니다. 네이티브 렌더링의 메시 업로드가 GPU 리소스 풀 한도에 도달하면 `ErrorCode::InsufficientResource`와 함께 메시·프리미티브, 리소스 종류, 점유 슬롯 수와 한도가 표시됩니다.
 
@@ -971,7 +1329,7 @@ auto matrices = lv::ComposePose(skeleton, finalPose); // Local/Global 행렬
 
 `ValidatePoseBuffer()`는 실제 Skeleton 서명·정확한 배열 길이·채널 비트·활성 TRS·읽기 전용 노드를 검사함. 누락 채널의 저장 값은 무시함. 불일치·잘못된 시간/weight·비정상 Quaternion/Scale은 `std::invalid_argument`임. 함수는 입력을 수정하거나 보관하지 않으며, immutable 입력을 공유하는 별도 버퍼 평가는 병렬 사용 가능함. Player의 동시 수정/평가는 금지임.
 
-PoseBuffer와 채널 마스크는 평가 중간 결과이며 파일 저장 대상이 아님. 기존 Cross-fade의 live/frozen source·override 순서와 Morph 독립 채널을 유지함. 정적 SDK 소비자는 버전 변경 시 함께 재빌드해야 함.
+`PoseBuffer`와 채널 마스크는 평가 중에만 쓰며 파일에 저장하지 않습니다. 크로스 페이드의 실시간·고정 소스 처리와 재정의 순서는 유지됩니다. 모프는 별도 채널에서 평가합니다.
 
 ### 런타임 두 뼈 IK
 
@@ -1049,9 +1407,9 @@ Blend1D는 X 오름차순·Y=0인 1~64개 sample을 요구하며 인접 두 Clip
 
 `SetBlendParameter(name, value)`·`SeekBlendTree(phase)`·`BlendTreeDuration()`을 제공함. 파라미터는 유한한 값, phase는 [0,1]임. 파라미터 편집은 phase를 유지하며 Pause·속도·Loop·역재생은 기존 제어를 따름. Stop은 Tree·파라미터를 유지하고 phase=0, ResetPose는 Tree도 해제함. Play는 단일 Clip으로 전환하고 Tree에서 CrossFade하면 현재 base TRS/Morph를 frozen source로 사용함.
 
-Viewer·EditorDocument도 `PlayBlendTree/SetBlendParameter/SeekBlendTree` Result Facade를 제공함. Editor Animation Controls에서 이름·파라미터·Clip·threshold/좌표 편집과 Apply/Play, 현재 weight·2D 삼각분할 보기를 제공하며 편집은 Undo/Redo 대상임. Scene v13는 최대 1024개 공유 Tree 정의와 독립 phase/파라미터/재생 상태를 저장하며 reader는 v1~v31임. Reimport는 실제 Skeleton/Morph layout과 모든 참조 Clip index/name·Scale 호환성을 검사함.
+`Viewer`와 `EditorDocument`에서는 `PlayBlendTree`, `SetBlendParameter`, `SeekBlendTree`가 `Result`를 반환합니다. 에디터의 **Animation Controls**에서 이름·파라미터·클립·임계값·좌표를 편집하고 적용하거나 재생합니다. 각 가중치와 2D 삼각분할을 확인할 수 있고, 편집은 실행 취소·다시 실행을 지원합니다. Scene v13부터 공유 트리 정의 최대 1,024개와 각 인스턴스의 위상·파라미터·재생 상태를 저장합니다. 다시 가져올 때는 스켈레톤·모프 구조와 모든 참조 클립의 인덱스·이름·스케일 호환성을 확인합니다.
 
-잘못된 입력/호환성은 low-level API에서 `std::invalid_argument`임. 반환한 handle은 정의의 수명을 유지하며 `Tree()` 참조는 Player/Scene 편집 후 다시 조회함. immutable 정의의 동시 조회·서로 다른 Player 사용은 가능하고 같은 Player의 동시 수정/평가는 금지임. SDK 1.0.0 소비자는 함께 재빌드해야 하며 Pose v1·ImportVersion 6은 유지함.
+입력이 잘못됐거나 호환되지 않으면 하위 API가 `std::invalid_argument`를 던집니다. 반환된 핸들이 정의의 수명을 유지합니다. 플레이어나 장면을 편집한 뒤에는 `Tree()` 참조를 다시 얻으세요. 변경할 수 없는 정의를 동시에 읽거나 서로 다른 플레이어를 사용할 수 있습니다. 같은 플레이어의 수정과 평가는 한 번에 하나씩 수행하세요.
 
 ### Additive Animation
 
@@ -1072,9 +1430,9 @@ Player는 TRS Additive 레이어 1개를 보유함. `SetAdditiveAnimation(clip, 
 
 `Additive()`의 상태는 Clip·Time·Speed·Loop·Weight·State·Reference·JointMask임. 레이어 속도는 Player 속도와 곱해지고 playhead/loop는 base와 독립임. `RestoreAdditiveAnimation(state)`로 전체 설정을 검증·교체하며 `SetAdditiveWeight/SetAdditiveMask/SeekAdditive()`로 개별 편집함. Seek는 duration까지 clamp함. Pause/Resume은 base와 레이어를 함께 제어하고 Stop은 두 시간을 0으로 되돌리며 설정은 유지함. Play/PlayBlendTree/CrossFade는 레이어를 유지하고 ResetPose는 해제함. `ClearAdditiveAnimation()`은 base를 유지하며 레이어만 제거함.
 
-Viewer·EditorDocument에도 같은 제어의 Result Facade를 제공함. Editor는 Clip·Skeleton/현재 base/Clip sample 기준 선택, weight·시간·속도·loop, Joint/Subtree mask, Base/Delta/Final 비교를 제공함. 편집은 Undo/Redo 대상이며 Scene v13는 레이어 reference·mask·재생 상태를 저장하고 reader는 v1~v31임. Reimport는 Skeleton·레이어 Clip index/name·시간과 reference/Scale 호환성을 검사함. Pose v1은 최종 TRS snapshot만 저장함.
+`Viewer`와 `EditorDocument`의 제어 함수는 `Result`를 반환합니다. 에디터에서는 클립과 기준 자세(스켈레톤·현재 기본 자세·클립 샘플), 가중치·시간·속도·반복, 관절·하위 트리 마스크를 편집하고 **Base / Delta / Final**을 비교합니다. 편집은 실행 취소·다시 실행을 지원합니다. Scene v13부터 레이어의 기준 자세·마스크·재생 상태를 저장합니다. 다시 가져올 때는 스켈레톤, 레이어 클립의 인덱스·이름·시간, 기준 자세와 스케일의 호환성을 검사합니다. Pose v1에는 최종 TRS만 저장합니다.
 
-공유 Model/Clip은 수정하지 않으며 레이어·기준 Pose·mask는 Player별로 소유함. 상태 참조는 Player/Scene 편집 후 다시 조회하고 같은 Player의 동시 수정/평가는 금지임. weight 0 또는 전체 mask 0인 레이어의 시간 변화는 정적인 base의 On-Demand 이미지를 무효화하지 않음. SDK 1.0.0 소비자는 함께 재빌드해야 하며 ImportVersion 6은 유지함.
+공유 모델과 클립은 그대로 두고 각 플레이어가 레이어·기준 자세·마스크를 소유합니다. 플레이어나 장면을 편집한 뒤에는 상태 참조를 다시 얻으세요. 같은 플레이어를 동시에 수정하거나 평가하면 안 됩니다. 가중치가 0이거나 마스크가 모두 0인 레이어는 시간이 지나도 정지한 기본 자세의 요청 시 렌더링 결과를 무효화하지 않습니다.
 
 ### Animation Event
 
@@ -1099,9 +1457,9 @@ Player 큐는 최대 1024개임. 초과 시 `AnimationEventOverflow`를 던지�
 
 track당 최대 1024개, overlay 최대 256 track, 기본 track별·인스턴스 전체 overlay별 이름/페이로드 합계는 각각 1 MiB임. 이름은 1~256 bytes, payload는 최대 4096 bytes의 NUL 없는 UTF-8이며 시간은 유한한 [0,duration] 오름차순임. 잘못된 데이터는 `std::invalid_argument`임. Player/Scene의 동시 수정·평가는 금지이고 Viewer는 생성한 owner thread에서 사용함. callback은 명시적 Dispatch를 호출한 스레드에서 실행하며 전달된 참조는 해당 호출 동안만 유효함.
 
-Editor는 Timeline marker, 추가·삭제·시간·이름·payload 편집, 수집 Seek 선택과 발생 로그를 제공함. marker 편집은 Undo/Redo 대상이며 큐 배출·로그는 문서를 dirty로 만들지 않음. Scene v13는 overlay와 Clip identity를 저장하고 reader는 v1~v31임. 발생 큐·callback·로그는 저장하지 않으며 Undo/Redo는 과거 큐를 재발송하지 않음. Reimport는 overlay Clip identity/duration을 검사함. SDK 1.0.0 소비자는 함께 재빌드해야 하며 Pose v1·ImportVersion 6은 유지함.
+에디터의 타임라인에서 마커를 추가·삭제하고 시간·이름·페이로드를 편집합니다. 탐색 중 이벤트 수집 여부를 선택하고 발생 로그를 볼 수 있습니다. 마커 편집은 실행 취소·다시 실행을 지원하며 큐를 비우거나 로그를 확인해도 문서는 변경되지 않습니다. Scene v13부터 이벤트 재정의와 클립 식별 정보를 저장합니다. 발생 큐·콜백·로그는 저장하지 않으며 실행 취소·다시 실행 시 이벤트를 재전송하지 않습니다. 다시 가져올 때는 해당 클립의 식별 정보와 길이를 확인합니다.
 
-### Shared Skeleton / Leader Pose / Socket (SDK 1.0)
+### Shared Skeleton / Leader Pose / Socket
 
 공개 정의는 `minvex/Skeleton.h`·`minvex/Scene.h`이며 `minvex::animation`과 `minvex::scene`에 구현됨. 제품명은 Minvex, C++ namespace는 `lv`임.
 
@@ -1157,7 +1515,7 @@ Follower는 자체 애니메이션 Player의 TRS·Morph 재생과 이벤트 수�
 
 잘못된 입력·누락된 소켓/본·호환성·순환·singular TRS는 `std::invalid_argument`임. world-preserving detach 또는 SetWorldTransform 결과에 shear가 있으면 TRS로 저장할 수 없어 변경 전에 거부함. `EditorDocument`는 공유 Skeleton·Leader·소켓·부착 API를 같은 인수로 제공하고 Result 오류 및 Undo/Redo를 적용함. 전체 Pose 저장은 Follower의 표시되는 최종 local TRS를 저장하며 local shear는 거부함. overrides-only 저장은 dormant 독립 Player의 override임. Viewer는 owner thread에서 `GetScene()`을 통해 사용함.
 
-Scene writer는 기본 v13, 지형 v14, 기본 파티클 v15, 고급 파티클 v16, 사용자 키·메타데이터·알파 블렌딩 override v17, 파티클 충돌 그룹 v18, 발광·오클루전 재질 override v19, 시네마틱 카메라 v20, 기본 인체 모델 v21, 의상 피팅 v22, 스튜디오 조명 v23, 명시적 의상 자세 추종 v24, 지형 표면 v25, 지형 세부 재질 v26, 구형 대기 v27, 동적 하늘 v28, 수면·256픽셀 초과 지형 타일 v29, 밀착 원단 v30, 원피스·후드 망토 v31을 사용함. reader는 v1~v31임. 최대 1024개의 공유 Skeleton 정의와 본·기준 자세·공유 소켓을 저장하고 인스턴스 소켓 override, Leader·Transform 부모·부착 소켓을 복원함. 런타임 ObjectId는 새로 할당하고 모순된 참조·순환·256단계 초과 계층은 거부함. 16 MiB JSON·65536 객체·4096 모델 제한과 Pose v1·ImportVersion 6을 유지함. 파일이 기록한 버전을 지원하는 reader로 열어야 함. 정적 SDK의 헤더와 라이브러리를 함께 교체하고 소비자를 재빌드함.
+장면에 공유 스켈레톤 정의를 최대 1,024개까지 저장합니다. 본·기준 자세·공유 소켓을 기록하고, 불러올 때 인스턴스별 소켓 설정과 리더·변환 부모·부착 소켓을 복원합니다. 런타임 `ObjectId`는 새로 할당합니다. 참조가 모순되거나 순환이 있는 장면은 거부합니다. [장면 크기·계층 한도와 버전](#저장-형식과-호환성)
 
 ### Scene 사용자 키와 메타데이터
 
@@ -1193,7 +1551,7 @@ auto changed = viewer.SetMaterial(id, 0, material); // Result<void> 확인 필�
 
 직접광 PBR은 `QualityOverrides::Lighting=LightingMode::Advanced`와 `QualityOverrides::Pbr=true`를 사용합니다. 시작 프로파일과 High에서 활성화하며, Low·Medium 프리셋에서는 명시적으로 켤 수 있습니다. `QualityCapabilities::PbrLighting`을 확인하며 미지원은 거부하고 AllowFallback일 때만 Basic 재질 경로로 대체합니다. 환경 조명은 Low/Medium에서도 PBR 재질의 금속성·거칠기를 사용합니다. 직접광 PBR과 환경 조명을 모두 끄면 PBR 전용 셰이더와 텍스처가 생략됩니다. 직접광 PBR은 Directional/Point/Spot/Rect 직접광, 전역 Ambient, Normal Map, Skinning, Instancing, 그림자를 지원합니다.
 
-`Scene::SetMaterial/ResetMaterial`과 `EditorDocument::SetMaterial/ResetMaterial`도 제공함. SetMaterial은 재질 전체 값을 override하며 ResetMaterial로 원본을 복원함. override가 있는 객체는 개별 draw로 처리함. Document 편집은 Undo/Redo 대상임. Scene은 일반 재질 override를 v13 이상에 저장하며 발광·오클루전 override를 기록할 때 v19를 사용함. 이전 버전에서 저장한 override에는 새 필드의 기본값이 적용됨. 맵은 같은 모델 내부에서 디코딩된 이미지가 있는 텍스처의 인덱스를 참조함. 잘못된 색·강도·인덱스는 재질 검증 오류로 반환함. Reimport 시 override material index/name·texture index 호환성을 검사함. PBR 설정은 Quality writer v2로 저장하며 reader는 v1~v3을 지원함. 정적 SDK 소비자는 헤더와 라이브러리를 함께 교체하고 재빌드해야 함.
+`Scene`과 `EditorDocument`의 `SetMaterial`은 재질 전체를 교체하고 `ResetMaterial`은 원본을 복원합니다. 교체한 객체는 개별 드로 호출로 그리며 문서 편집은 실행 취소·다시 실행을 지원합니다. 일반 재질 변경은 Scene v13부터, 발광·오클루전 변경은 v19부터 저장합니다. 이전 파일에서 생략된 필드는 기본값을 사용합니다. 텍스처 맵에는 같은 모델에서 이미지를 디코딩한 텍스처의 인덱스를 지정하세요. 잘못된 색·강도·인덱스는 재질 검증 오류가 됩니다. 다시 가져올 때는 교체한 재질의 인덱스·이름과 텍스처 인덱스를 검사합니다. PBR 품질 설정은 Quality v2부터 저장합니다.
 
 `MaterialAsset::AlphaBlend = true`와 음수 `AlphaCutoff`를 지정하면 기본색·정점색·텍스처의 알파를 곱해 straight alpha로 합성합니다. glTF `BLEND`는 이 모드로 가져옵니다. 불투명·마스크 메시를 제출한 뒤 블렌딩 프리미티브를 변환된 바운드 중심의 카메라 깊이순으로 그립니다. 블렌딩은 깊이를 테스트하고 개별 draw를 사용하며 그림자 캐스터에서 제외됩니다. 프리미티브 내부의 삼각형 순서는 메시 인덱스를 따르고, 파티클은 별도 패스로 합성됩니다. 비음수 `AlphaCutoff`와 `AlphaBlend`를 함께 설정하면 `std::invalid_argument`입니다. 블렌딩 재질 override는 Scene v17에 저장합니다. [Asset.h](../include/minvex/Asset.h)
 
@@ -1295,6 +1653,8 @@ Scene v13는 node별 override와 frozen source Morph, layout signature를 저장
 
 ### 프레임 제어
 
+소스의 `minvex_standalone --preset low --target-fps 0`은 Low 품질에서 소프트웨어 FPS 제한을 풀고 VSync를 사용합니다. macOS Metal에서는 디스플레이 주사율이 `TargetFps`의 배수일 때 디스플레이 링크에 해당 속도를 요청합니다. 활성 링크에서는 표시 타임스탬프로 프레임을 예약합니다. 창 가림이나 절전 상태에 따라 긴 프레임이 생길 수 있으며 VSync를 꺼도 주사율을 넘는 콜백 빈도는 보장되지 않습니다.
+
 [Quality.h](../include/minvex/Quality.h)의 `RenderScheduler`는 caller thread에서 사용하는 CPU 값 타입임. `Due(now, targetFps)`로 제출 시점을 확인하고 `NeedsRender(mode, signature, dynamic)`로 On-Demand 갱신 필요 여부를 판단함. 실제 제출 뒤 `Submitted(now, signature)`를 호출하고 내용이 바뀌면 `Invalidate()`로 다음 프레임을 요청함. 시간은 유한한 0 이상 초, TargetFps는 0~240이며 0은 제한 없음임.
 
 Viewer·Embedded의 `RequestRedraw()`는 다음 렌더링 가능 시점에 On-Demand 화면을 갱신합니다. Embedded에서 즉시 갱신이 필요하면 해당 `Render()` 호출의 `EmbeddedFrameOptions::ForceRedraw`를 설정합니다. `VSync`는 화면 동기화 요청이고 `TargetFps`는 새 장면 렌더링 빈도 제한입니다. Viewer에서 `VSync=true`와 `options.Quality.Overrides.TargetFps=0`을 함께 사용하면 디스플레이 주기에 맞춰 새 장면을 렌더링할 수 있습니다. Standalone에서 `OnFrame`과 `FrameLimit`은 새 장면 프레임을 기준으로 동작합니다. Embedded의 호출·Present 주기는 Host가 관리하며 실제 표시 간격은 OS·주사율·GPU 부하의 영향을 받습니다.
@@ -1371,19 +1731,19 @@ auto changed = viewer.SetQuality(quality); // Result<void> 확인 필요
 
 `DebugView::ShadowBlockers / ShadowBlockerDepth / ShadowPenumbra / ShadowVisibility`는 각각 blocker 수/검색 수, 수신면 기준으로 보정한 평균 선형 깊이, 반경/최대 반경, 최종 가시성의 grayscale임. blocker가 없으면 깊이=1·반경=0임. 앞의 세 뷰는 PCSS, Visibility는 활성 shadow가 필요하며 부적합한 뷰/품질 전환은 `UnsupportedFeature`이고 이전 상태를 유지함. Editor Quality Settings와 Debugger에서 같은 설정·뷰를 제공하며 `minvex_rendering_enhancement --pcss`는 접촉·부유 그림자 예제임.
 
-`ExpandQuality`는 비유한 값·범위 초과를 `InvalidArgument`로 반환함. `ResolveQuality`는 `QualityCapabilities::ShadowMapping`을 요구하고 `AllowFallback=true`인 경우만 shadow를 끔. 설정은 값으로 복사하며 Viewer/Embedded/Editor 적용은 기존 owner/graphics thread에서 pass 밖에 호출함. 변경은 On-Demand 이미지를 무효화함. Quality writer v2는 PCSS 키를 저장하고 reader는 v1~v3임. v1에 없는 값은 기본값이며 정적 SDK 소비자는 공개 구조체 변경 시 함께 재빌드해야 함.
+`ExpandQuality`는 유한하지 않거나 범위를 벗어난 값에 `InvalidArgument`를 반환합니다. `ResolveQuality`는 `QualityCapabilities::ShadowMapping`을 확인하며 지원되지 않을 때 `AllowFallback=true`인 경우에만 그림자를 끕니다. 설정값은 복사됩니다. 뷰어·에디터는 소유 스레드, 임베디드 렌더러는 그래픽 스레드에서 설정을 적용하세요. 렌더 패스 중에는 변경할 수 없습니다. 변경하면 다음 렌더링에서 화면을 새로 그립니다. PCSS 설정은 Quality v2부터 저장하며 v1 파일을 열면 기본값을 사용합니다.
 
 ### Python Binding
 
-`import minvex as mvx`로 기존 C++ 엔진을 사용함. CPython 3.12·Windows/macOS 대상이며 `MINVEX_BUILD_PYTHON=ON`일 때만 pybind11을 요구함. GPU resource handle·Shader·Embedded Host는 Python에 노출하지 않음. 기본 C++ 구성은 Python 의존성이 없음.
+CPython 3.12에서 `import minvex as mvx`로 C++ 엔진을 사용합니다. 아래 명령은 Windows x64 또는 macOS Apple Silicon에서 현재 소스로 휠을 만들고 로컬 폴더에서 설치합니다. CMake, C++20 컴파일러와 플랫폼 SDK가 필요합니다. `MINVEX_BUILD_PYTHON=ON`에서만 pybind11이 필요하며 GPU 리소스 핸들·셰이더·Embedded Host는 Python에 노출하지 않습니다.
 
 ```sh
 python -m pip wheel . --wheel-dir out/wheels
-python -m pip install --force-reinstall out/wheels/minvex-1.4.2-cp312-cp312-win_amd64.whl
+python -m pip install --no-index --find-links out/wheels --force-reinstall minvex==2.0.0
 python python/examples/viewer.py examples/assets/MorphRibbon.gltf --frames 60
 ```
 
-루트 `pyproject.toml`의 scikit-build-core 빌드이며 CMake·C++20 도구와 플랫폼 SDK가 필요함. Windows는 x64 MSVC 런타임을 사용함. macOS wheel 파일명은 빌드 환경에 따름. 기본 wheel은 `MINVEX_BUILD_RENDERER=ON`으로 구성함. `python -m pip wheel . --wheel-dir out/wheels-cpu -C cmake.define.MINVEX_BUILD_RENDERER=OFF`로 CPU-only wheel을 만들 수 있으며 이 구성의 `run()`은 `UnsupportedFeature`임. Native/CPU wheel의 버전과 파일명은 같으므로 출력 폴더를 구분하고, 같은 환경에 교체 설치할 때는 `--force-reinstall`을 사용함. PyPI 공개 설치를 전제로 하지 않으며 위 명령은 로컬 wheel 생성·설치임.
+루트 `pyproject.toml`은 scikit-build-core로 네이티브 휠을 만듭니다. CPU 전용 휠은 `python -m pip wheel . --wheel-dir out/wheels-cpu -C cmake.define.MINVEX_BUILD_RENDERER=OFF`로 빌드하며 이 구성에서 `run()`은 `UnsupportedFeature`를 반환합니다. 같은 플랫폼의 두 휠은 버전과 이름이 같으므로 출력 폴더를 분리하세요. 설치 시 `--find-links`에 원하는 폴더를 지정합니다.
 
 ```python
 import minvex as mvx
@@ -1504,6 +1864,107 @@ python -m http.server 8000 --directory out/build/wasm-wardrobe/web
 
 설치 SDK의 `minvex_quickstart_capture`는 Host 소유 RGBA8 텍스처로 `EmbeddedRenderer::Render()`를 호출한 뒤 CPU로 픽셀을 읽습니다. D3D11은 즉시 컨텍스트의 스테이징 텍스처를 복사·매핑하고 Metal은 `GetMetalCommandQueue()`로 받은 큐에서 텍스처를 버퍼로 복사한 뒤 완료를 기다립니다. 두 경로 모두 각 행의 패딩을 제거합니다. 픽셀 검사는 선형 RGBA8 값을 사용하고, 예제에서 PPM을 저장할 때는 RGB를 표시용 sRGB로 변환합니다. 비교할 카메라는 `Scene::MainCamera`, 애니메이션 시점은 `AnimationPlayer::Seek()`로 선택할 수 있습니다. [캡처 예제](../examples/QuickStart/FrameCapture.cpp)
 
+## 빌드와 실행
+
+기본 카메라 장면은 [README의 운영체제별 명령](../README.md#설치-sdk로-첫-장면-실행)으로 열 수 있습니다. 설치 SDK에서 `QuickStart`는 뷰어와 GPU 예제, `SdkConsumer`는 [창 없이 모델을 처리하는 예제](#모델에서-장면을-만들고-다시-열기)로 각각 구성합니다. 소스에서 직접 빌드할 때는 [저장소 루트의 프리셋](../README.md#소스에서-빌드-및-실행)을 사용합니다.
+
+### 설치 SDK의 추가 예제
+
+네이티브 SDK 루트에서 [대표 예제의 빌드 타깃](#제품과-동작)을 선택합니다. 아래 명령은 산업용 로봇 암을 열고 대표 예제의 검사 결과를 `scene-results`에 저장합니다. `--target` 뒤의 이름과 실행 파일을 바꾸면 다른 장면을 열 수 있습니다. 경로 탐색은 `minvex_route`, 물리 실험은 `minvex_physics_lab`입니다.
+
+**Windows x64**의 `windows-release` 프리셋은 첫 장면만 빌드합니다. 다른 예제에는 별도 빌드 폴더를 사용하는 `windows-release-examples`를 선택하세요.
+
+```powershell
+cmake -S share/minvex/examples/QuickStart --preset windows-release-examples
+cmake --build build/windows-release-examples --target minvex_quickstart_procedural minvex_scene_check
+./build/windows-release-examples/minvex_quickstart_procedural.exe
+./build/windows-release-examples/minvex_scene_check.exe ./scene-results
+```
+
+**macOS Apple Silicon**에서는 추가 예제 옵션을 켭니다.
+
+```sh
+cmake -S share/minvex/examples/QuickStart -B build/macos-release-examples -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 \
+  -DCMAKE_PREFIX_PATH="$PWD" -DMINVEX_QUICKSTART_BUILD_EXTRAS=ON
+cmake --build build/macos-release-examples --target minvex_quickstart_procedural minvex_scene_check
+./build/macos-release-examples/minvex_quickstart_procedural
+./build/macos-release-examples/minvex_scene_check ./scene-results
+```
+
+대화형 뷰어는 창을 닫으면 다음 명령으로 넘어갑니다. 창을 자동으로 닫으려면 `minvex_quickstart_procedural`에 `--frames 3`을 붙이세요. `minvex_scene_check`에는 D3D11(하드웨어 또는 WARP)이나 Metal이 필요합니다. [결과 읽기](#장면-설계와-검증)
+
+### 보조 예제 빌드
+
+[기능별 보조 예제](#기능별-보조-예제)의 정비·부품 검사·공장·착석 등 통합 뷰어는 `MINVEX_BUILD_COMPAT_EXAMPLES=ON`으로 추가합니다. 필요한 모듈이 SDK에 포함된 타깃만 생성됩니다. 전체 목록은 [CompatibilityTargets.cmake](../examples/QuickStart/CompatibilityTargets.cmake)에 있습니다.
+
+**Windows 설치 SDK** 루트에서 정비 예제를 추가하려면 다음과 같이 구성합니다.
+
+```powershell
+cmake -S share/minvex/examples/QuickStart --preset windows-release-examples -DMINVEX_BUILD_COMPAT_EXAMPLES=ON
+cmake --build build/windows-release-examples --target minvex_maintenance
+```
+
+**macOS 설치 SDK**에서는 [추가 예제](#설치-sdk의-추가-예제)의 구성 명령에 `-DMINVEX_BUILD_COMPAT_EXAMPLES=ON`을 더하세요. 두 플랫폼 모두 `MINVEX_QUICKSTART_BUILD_EXTRAS=ON`을 유지합니다.
+
+**소스 루트**에서는 `MINVEX_BUILD_EXAMPLES=ON`과 함께 `MINVEX_BUILD_COMPAT_EXAMPLES=ON` 또는 `BUILD_TESTING=ON`을 지정합니다. 소스의 `minvex_wardrobe_reference`에도 같은 조건이 적용됩니다. [`SdkConsumer`](../examples/SdkConsumer/CMakeLists.txt)의 독립 빌드는 이 옵션과 무관합니다.
+
+### MuJoCo 예제 빌드
+
+[공식 MuJoCo 4.1.0](https://github.com/google-deepmind/mujoco/releases/tag/4.1.0)을 별도로 준비하고 `MINVEX_MUJOCO_ROOT`에 Windows ZIP을 푼 SDK 루트 또는 macOS의 `mujoco.framework` 상위 디렉터리를 지정합니다. 아래 명령은 Minvex 소스 루트에서 실행합니다.
+
+```powershell
+cmake --preset windows-release -DMINVEX_BUILD_COMPAT_EXAMPLES=ON -DMINVEX_BUILD_ROBOTICS=ON -DMINVEX_BUILD_VEHICLES=ON '-DMINVEX_MUJOCO_ROOT=C:/sdk/mujoco-4.1.0'
+cmake --build --preset windows-release --target minvex_robot_workcell minvex_vehicle_demo
+./out/build/windows-release/bin/minvex_robot_workcell.exe ./examples/assets/RobotWorkcell.xml
+./out/build/windows-release/bin/minvex_vehicle_demo.exe ./examples/assets/VehicleCar.xml
+./out/build/windows-release/bin/minvex_vehicle_demo.exe ./examples/assets/VehicleMotorcycle.xml --bike
+```
+
+Apple Silicon에서는 `macos-release` 프리셋과 해당 출력 경로, 확장자를 뺀 실행 파일명을 사용합니다. 로봇·차량 모듈이 포함된 설치 SDK에서는 `MINVEX_MUJOCO_ROOT`를 설정한 다음 차량은 [추가 예제](#설치-sdk의-추가-예제), 로봇 작업 셀은 [보조 예제](#보조-예제-빌드)에서 해당 타깃을 빌드합니다.
+
+### Windows 빌드 문제 해결
+
+- **툴셋과 런타임**은 SDK의 `share/minvex/sdk-manifest.json`에 맞춥니다. `cl /Bv`에서 확인한 MSVC의 주·부 버전이 `msvcToolset`과 같아야 합니다. Release SDK는 `/MD`를 사용합니다. 구성 중 `C1902`가 발생하면 새 빌드 폴더와 [`-DCMAKE_TRY_COMPILE_CONFIGURATION=Release`](https://cmake.org/cmake/help/latest/variable/CMAKE_TRY_COMPILE_CONFIGURATION.html)를 지정합니다.
+- **복사한 예제**는 구성 전에 `$env:MINVEX_SDK_ROOT`에 SDK 루트의 절대 경로를 지정합니다. 경로가 길면 구성 시 `-B C:/build/minvex`처럼 짧은 경로를 사용하고 `cmake --build C:/build/minvex`로 빌드합니다.
+- **한글 경로**에는 `ninja -t wincodepage`에서 UTF-8을 보고하는 Ninja를 사용하세요. Windows 프리셋은 Developer PowerShell의 Visual Studio에 포함된 Ninja를 우선합니다. `-DCMAKE_MAKE_PROGRAM=<ninja.exe 경로>`로 직접 지정할 수도 있습니다. [SDK 연결](#sdk-연결)의 CMake 모듈이 지역화된 `/showIncludes`를 감지합니다.
+- **콘솔 없는 자동화**는 설치 SDK의 `share/minvex/examples/QuickStart`로 이동해 다음 명령을 실행합니다. [PowerShell 도우미](../examples/QuickStart/Invoke-MinvexCMake.ps1)가 숨김 UTF-8 콘솔에서 CMake를 실행합니다. `-TimeoutSeconds`로 대기 한도를 정할 수 있습니다.
+
+```powershell
+$minvexCMake = (Get-Command cmake.exe).Source
+./Invoke-MinvexCMake.ps1 -CMake $minvexCMake -CMakeArguments @('--preset', 'windows-release')
+./Invoke-MinvexCMake.ps1 -CMake $minvexCMake -CMakeArguments @('--build', '--preset', 'windows-release')
+```
+
+### 소스에서 SDK 설치와 테스트
+
+저장소 루트에서 아래 명령으로 Release 전체를 빌드·검사하고 `out/sdk-native`에 설치합니다. Apple Silicon에서는 프리셋 이름과 출력 경로의 `windows-release`를 `macos-release`로 바꿉니다. 설치 SDK로 외부 프로젝트를 빌드할 때는 설치 루트를 `CMAKE_PREFIX_PATH`에 지정합니다.
+
+```sh
+cmake --preset windows-release
+cmake --build --preset windows-release --parallel 4
+ctest --preset windows-release --output-on-failure
+cmake --install out/build/windows-release --config Release --prefix out/sdk-native
+```
+
+창과 GPU 픽셀을 검사하려면 구성할 때 `-DMINVEX_ENABLE_RENDER_SMOKE_TEST=ON`을 지정하세요. 개별 예제와 추가 데스크톱 검사는 `-DMINVEX_ENABLE_EXTENDED_TESTS=ON`을 함께 사용합니다. 창 없는 환경은 `cmake --preset core-only`로 CPU 전용 구성을 선택할 수 있습니다.
+
+`out/build/windows-release/bin` 또는 `out/build/macos-release/bin`에는 독립 모델 뷰어 `minvex_standalone`, 편집기 `minvex_editor`와 예제 실행 파일이 생성됩니다. `minvex_standalone`은 모델 경로 뒤에 `--view top`으로 시작 시점, `--environment studio.hdr`로 환경광을 지정합니다. 실행 중 `1`~`7`은 원근·정면·후면·좌측·우측·상면·하면, `F`는 전체 장면 맞춤입니다. `minvex_rendering_enhancement --preset high --pbr-on`과 `--pbr-off`로 재질 표현을 비교할 수 있습니다.
+
+### CPU 장면 성능 측정
+
+`minvex_scene_benchmark`는 모델 로드와 장면 구성, 애니메이션 갱신과 렌더 목록 생성, 지형 표면 선택 시간을 JSON으로 출력합니다. 스키닝과 애니메이션 클립이 있는 모델을 입력하세요. Windows x64에서 소스 루트 기준 예입니다.
+
+```powershell
+cmake --preset windows-release -DMINVEX_BUILD_BENCHMARKS=ON
+cmake --build --preset windows-release --target minvex_scene_benchmark
+./out/build/windows-release/benchmarks/Minvex/minvex_scene_benchmark.exe examples/assets/AnimatedRibbon.gltf
+```
+
+Apple Silicon에서는 `macos-release` 프리셋과 확장자 없는 실행 파일을 사용합니다. CPU 전용 빌드에서도 같은 타깃을 사용할 수 있습니다. 설치 SDK에서는 `<sdk>/share/minvex/benchmarks/Minvex`를 CMake 소스 디렉터리로, `<sdk>`를 `CMAKE_PREFIX_PATH`로 지정합니다.
+
+입력 모델을 공유하는 인스턴스 1,000개가 첫 클립을 같은 시점부터 재생합니다. 지형은 별도의 고정 장면입니다. 두 작업 모두 최초 호출을 `firstMs`로 분리하고 이후 60회에서 평균과 95백분위 시간을 구합니다. 빌드 구성과 모델 해시가 같은 결과끼리 비교하세요. GPU 제출과 화면 표시 시간은 포함하지 않습니다.
+
 ## macOS Metal 실행 조건
 
 macOS Metal 경로는 macOS 14.0 이상·Apple Silicon arm64를 대상으로 함. macOS preset은 `arm64`·`CMAKE_OSX_DEPLOYMENT_TARGET=14.0`을 지정함. Intel Mac용 바이너리는 제공하지 않음.
@@ -1518,18 +1979,18 @@ macOS Metal 경로는 macOS 14.0 이상·Apple Silicon arm64를 대상으로 함
 
 | 대상 | 사용 규칙 |
 |---|---|
-| **Model / Animation** | `ModelHandle`은 immutable Asset의 강한 공유 참조. Player마다 시간·Pose·blend·Tree 파라미터/phase·Additive 상태를 독립 보유하며 동시 수정/평가 금지 |
-| **Scene / EditorDocument** | 단일 호출 스레드 사용. Object 삭제·Scene 교체 후 기존 참조 사용 금지. Document 편집은 실패 시에도 snapshot 복원이 가능하므로 원소 참조를 다시 조회 |
-| **Viewer** | 생성한 owner thread에서 사용. macOS Run은 main thread. `RequestClose()`·`IsRunning()`만 thread-safe. 프로세스당 Standalone Run 세션 1회 |
-| **EmbeddedRenderer** | 생성·사용·Shutdown·파괴를 같은 render thread에서 수행. `IsInitialized()`만 thread-safe. Host 자원은 borrowed이며 사용 중 수명 보장 필요 |
-| **그래픽 세션** | 프로세스당 활성 세션 하나. Standalone·Embedded·Editor를 동시에 초기화하지 않음 |
-| **AssetLoader** | `Submit/Poll/Cancel/Forget`은 thread-safe. worker는 CPU Import만 수행하며 Scene 반영은 owner thread에서 명시적으로 처리. Cancel은 실행 중 파서를 강제 중단하지 않음 |
+| **Model / Animation** | `ModelHandle`은 변경할 수 없는 에셋의 수명을 유지하는 공유 참조입니다. 시간·포즈·블렌드·트리 파라미터와 위상·가산 레이어는 플레이어마다 독립적입니다. 같은 플레이어를 동시에 수정하거나 평가하지 마세요. |
+| **Scene / EditorDocument** | 한 스레드에서 사용하세요. 객체를 삭제하거나 장면을 교체하면 기존 참조가 무효가 됩니다. 문서 편집이 실패해도 이전 상태를 복원하는 과정에서 참조가 바뀔 수 있으므로 원소를 다시 조회하세요. |
+| **Viewer** | 생성한 스레드에서 사용하세요. macOS의 `Run()`은 메인 스레드에서 실행합니다. 다른 스레드에서는 `RequestClose()`와 `IsRunning()`만 호출합니다. 독립 창의 실행 세션은 프로세스당 한 번입니다. |
+| **EmbeddedRenderer** | 생성·사용·`Shutdown()`·소멸은 같은 렌더 스레드에서 수행합니다. 다른 스레드에서는 `IsInitialized()`만 호출합니다. 호스트가 제공한 자원은 사용이 끝날 때까지 호스트가 유지합니다. |
+| **그래픽 세션** | 프로세스당 하나만 활성화할 수 있습니다. Standalone·Embedded·Editor 중 하나를 초기화해 사용하세요. |
+| **AssetLoader** | `Submit()`·`Poll()`·`Cancel()`·`Forget()`은 여러 스레드에서 호출할 수 있습니다. 작업 스레드는 CPU에서 모델을 읽고, 장면 반영은 소유 스레드가 담당합니다. `Cancel()`은 결과 게시를 취소하며 이미 실행 중인 파서는 완료될 때까지 동작합니다. |
 
 ## 오류 처리
 
-[Result.h](../include/minvex/Result.h)의 `Result<T>`는 성공 시 `Value()`, 실패 시 `Error()`로 조회함. `Error`는 `Code`, `Message`, `Hint`, `SourcePath`를 제공함. 실패한 Result의 Value 또는 성공한 Result의 Error 접근은 `std::logic_error`임.
+[Result.h](../include/minvex/Result.h)의 `Result<T>`는 `if (result)` 또는 `HasValue()`로 성공 여부를 확인합니다. 성공하면 `Value()`를, 실패하면 `Error()`를 호출하세요. 잘못된 쪽을 호출하면 `std::logic_error`가 발생합니다. `Error`에는 `Code`, `Message`, `Hint`, `SourcePath`가 있습니다.
 
-lvalue Result의 `Value()`는 보관된 값의 mutable/const 참조임. rvalue Result의 `Value()`는 소유하는 값을 move하며 const rvalue는 copy함. 따라서 임시 Result가 사라져도 꺼낸 값 자체의 수명은 유지됨. const rvalue에서 꺼내려면 T가 copy 가능해야 함. `Error()`도 rvalue에서 값으로 꺼냄.
+저장해 둔 `Result<T>`에서 `Value()`를 호출하면 내부 값의 참조를 얻습니다. 임시 객체나 `std::move(result)`에서 호출하면 값을 이동해 반환하며, `const` 우측값에서는 복사할 수 있는 `T`가 필요합니다. `Error()`도 우측값에서는 오류를 값으로 반환합니다.
 
 | 오류 | 의미 |
 |---|---|
@@ -1539,29 +2000,48 @@ lvalue Result의 `Value()`는 보관된 값의 mutable/const 참조임. rvalue R
 | `UnsupportedFeature` · `InsufficientResource` | 미지원 기능 또는 리소스 부족 |
 | `GraphicsInitialization` · `Rendering` · `CallbackFailure` | 그래픽 초기화·렌더링·callback 실패 |
 
-Facade·IO는 Result를 사용하고, low-level Asset/Scene/Animation API는 `ImportError`·`std::invalid_argument` 등의 예외를 던질 수 있음. 표준 할당 실패까지 항상 Result로 변환하는 계약은 아니므로 애플리케이션 경계에서 처리함.
+뷰어와 파일 입출력은 주로 `Result`로 오류를 반환합니다. 하위 에셋·장면·애니메이션 API는 `ImportError`나 `std::invalid_argument` 같은 예외를 던질 수 있습니다. 메모리 할당 실패도 예외로 전파될 수 있으므로 애플리케이션 경계에서 처리하세요.
 
 ## 저장 형식과 호환성
 
-| 항목 | 현재 규칙 |
+SDK 버전과 파일 형식 버전은 독립적입니다. **Minvex 2.0.0은 Scene v1–v31을 읽습니다.** 저장할 때는 사용하는 기능에 필요한 버전 중 가장 높은 버전을 기록합니다. 다른 앱과 장면을 교환할 때는 해당 앱이 파일에 기록된 버전을 읽을 수 있는지 확인하세요.
+
+| 형식 | 읽기 | 저장 기준 |
+|---|---|---|
+| **Scene** | v1–v31 | 기본 v13. 기능별 최소 버전은 아래 표에 있습니다. |
+| **Pose** | v1 | v1. 대상 스켈레톤의 서명이 일치해야 합니다. |
+| **Quality** | v1–v3 | 기본 v2. `Fxaa`를 명시하거나 렌더 배율이 100%를 넘으면 v3입니다. |
+| **UI** | v1–v4 | 기본 v2. 숫자 필드는 v3, 바인딩 키는 v4입니다. |
+
+| 장면에 저장하는 기능 | 필요한 Scene 버전 |
 |---|---|
-| **Scene** | writer v13(지형 v14, 기본 파티클 v15, 고급 파티클 v16, 사용자 데이터·알파 블렌딩 override v17, 파티클 충돌 그룹 v18, 발광·오클루전 재질 override v19, 시네마틱 카메라 v20, 기본 인체 모델 v21, 의상 피팅 v22, 스튜디오 조명 v23, 명시적 의상 자세 추종 v24, 지형 표면 v25, 지형 세부 재질 v26, 구형 대기 v27, 동적 하늘 v28, 수면·256픽셀 초과 지형 타일 v29, 밀착 원단 v30, 원피스·후드 망토 v31) / reader v1~v31. 외부 모델 참조·계층·카메라·조명·Pose·Clip/Cross-fade·Blend Tree·Additive·Event overlay·재질/Morph override·Shared Skeleton·Leader Pose·Socket·파티클 효과와 시드·사용자 데이터 저장. 로드 시 runtime ID 재매핑 |
-| **Pose / Quality / Import** | Pose v1, Quality writer v2(독립 FXAA·슈퍼샘플링 v3) / reader v1~v3, ImportVersion 6. Pose는 skeleton signature 호환 필요 |
-| **Quality** | 시작 프로파일은 `MakeDefaultQualityProfile()`이며 장치 대체를 허용합니다. 개별 Low·Medium·High 프리셋과 사용자 `QualityProfile`은 `AllowFallback=false`에서 시작합니다. Overrides가 있으면 Custom으로 표시합니다. |
-| **SDK** | 정적 라이브러리. 소비자는 같은 architecture·compiler/toolset·configuration·C++ runtime을 사용함. MSVC로 빌드한 패키지는 ZIP 이름과 manifest의 `msvcToolset`에 컴파일러 `major.minor`를 표시하며 C++ 소비자의 컴파일러 ID와 `major.minor`를 `find_package`에서 검사함. 전체 컴파일러 버전은 `compiler`와 CMake의 `Minvex_COMPILER`에 기록함 |
+| 외부 모델 참조·계층·카메라·조명·포즈·클립·크로스 페이드·블렌드 트리·가산 레이어·이벤트 재정의·재질과 모프 재정의·공유 스켈레톤·리더 포즈·소켓 | v13 |
+| 지형 격자 / 표면 / 세부 재질 | v14 / v25 / v26 |
+| 파티클 효과와 시드 / 고급 파티클 / 충돌 그룹 | v15 / v16 / v18 |
+| 사용자 키·메타데이터·알파 블렌딩 재정의 / 발광·오클루전 재정의 | v17 / v19 |
+| 시네마틱 카메라 / 스튜디오 조명 | v20 / v23 |
+| 기본 인체 / 의상 피팅 / 명시적 의상 자세 추종 | v21 / v22 / v24 |
+| 구형 대기 / 동적 하늘 / 수면·256픽셀 초과 지형 타일 | v27 / v28 / v29 |
+| 밀착 원단 / 원피스·후드 망토 | v30 / v31 |
 
-각 Scene 버전을 열려면 해당 버전 이상을 지원하는 reader가 필요합니다. Scene/Pose/Quality 저장은 임시 파일 작성 후 교체합니다. 지형 격자는 Scene에 포함하며 일반 모델은 외부 파일을 참조합니다. Undo 이력·UI 상태·Telemetry는 Scene에 저장하지 않음.
+**장면 파일**은 JSON 16 MiB, 객체 65,536개, 모델 4,096개, 계층 256단계까지 지원합니다. 지형 격자는 장면에 포함하고 일반 모델은 외부 파일을 참조합니다. 모델과 텍스처의 상대 경로는 실제 부모 디렉터리를 기준으로 계산하므로 macOS 디렉터리 링크와 Windows 정션을 통해서도 같은 파일을 참조합니다. 프로젝트를 옮길 때는 장면과 에셋의 상대 위치를 유지하세요.
 
-Scene의 모델·텍스처 디렉터리 상대 참조는 실제 부모 디렉터리를 기준으로 계산함. macOS의 `/var` → `/private/var` 같은 디렉터리 링크나 Windows junction을 통해 저장·로드해도 같은 리소스를 가리키며, 프로젝트를 함께 옮길 수 있음.
+불러올 때 `ObjectId`는 새로 할당합니다. 외부 데이터와 다시 연결하려면 [사용자 키](#scene-사용자-키와-메타데이터)를 사용하세요. 실행 취소 이력·UI 상태·텔레메트리는 Scene에 저장하지 않습니다. Scene·Pose·Quality는 임시 파일에 작성한 뒤 대상 파일을 교체합니다.
+
+**모델 가져오기**에 쓰이는 `ModelAsset::ImportVersion`은 6입니다.
+
+**품질 설정**에서 `MakeDefaultQualityProfile()`은 장치에 따른 대체를 허용합니다. 개별 Low·Medium·High 프리셋과 사용자 `QualityProfile`은 `AllowFallback=false`에서 시작하며 재정의가 있으면 Custom으로 표시합니다.
+
+**정적 SDK**를 연결할 때는 아키텍처·컴파일러 툴셋·빌드 구성·C++ 런타임을 맞추세요. Windows에서는 SDK ZIP 이름과 매니페스트의 `msvcToolset`을 확인합니다. `find_package`는 컴파일러 ID와 MSVC 주·부 버전을 확인합니다. 전체 컴파일러 버전은 매니페스트의 `compiler`와 CMake의 `Minvex_COMPILER`에 있습니다. [프로젝트 설정과 버전 전환](#sdk-연결)
 
 ## 라이선스와 배포 고지
 
-Minvex 자체 코드는 Apache-2.0을 적용함. SDK 설치 접두사 최상위의 `LICENSE`·`NOTICE`, Python wheel의 라이선스 메타데이터·파일, Web 설치 폴더의 `LICENSE`·`NOTICE`를 제공함. 외부 의존성과 외부 자산은 원래의 라이선스를 유지하며 이 선택으로 다시 라이선스하지 않음. 의존성별 원문과 `versions.json` 고지를 함께 확인함.
+Minvex 자체 코드에는 Apache-2.0을 적용합니다. SDK와 Web 설치 폴더의 `LICENSE`·`NOTICE`, Python 휠의 라이선스 메타데이터와 파일을 함께 배포하세요. 외부 의존성과 자산에는 각각의 라이선스가 적용됩니다. 원문과 `versions.json` 고지를 확인하세요.
 
 ## 지원 범위
 
 이 문서는 현재 소스의 공개 SDK API를 설명합니다. 플랫폼별 실행 요구사항은 [README](../README.md#실행-요구사항)를 참고합니다.
 
-CPU-only 구성의 native 초기화·실행은 `UnsupportedFeature`를 반환함.
+CPU 전용 SDK에서 네이티브 렌더러를 초기화하거나 실행하면 `UnsupportedFeature`를 반환합니다. [Python 휠](#python-binding)은 기본적으로 렌더러를 포함하며 `MINVEX_BUILD_RENDERER=OFF`로 CPU 전용 빌드를 선택할 수 있습니다.
 
-Python wheel은 기본 renderer ON이며 CPU-only wheel은 `MINVEX_BUILD_RENDERER=OFF`로 구성함. Web은 Skin당 48 Joint·CPU Morph와 LDR 출력을 사용하며 Shadow/PCSS·HDR·BC3를 제공하지 않음. Asset Import는 문서화된 subset과 진단 경고를 따름. 메시 조명의 지원 범위는 직접광과 전역 Ambient임.
+[Web](#webassembly-binding)은 스킨당 관절 48개, CPU 모프와 LDR 출력을 지원합니다. 그림자·PCSS·HDR·BC3는 지원하지 않습니다. [모델 가져오기](#asset-로딩과-scene-구성)는 형식별 지원 범위와 진단 경고를 확인하세요. 메시 조명은 직접광과 전역 환경광을 지원합니다.

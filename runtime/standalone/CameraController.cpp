@@ -93,7 +93,8 @@ ObjectId PickSceneObject(const Scene& scene,float aspect,float x,float y) {
     const double cosine=Dot(ray,forward),origin[]{eye.X,eye.Y,eye.Z},direction[]{ray.X,ray.Y,ray.Z};
     double nearest=camera.FarPlane/cosine;ObjectId selected=NoObject;
     for (const auto& item:scene.CollectRenderItems()) {
-        const auto bounds = item.Cloth ? item.Cloth->WorldBounds : scene.GetModelBounds(item.Object);
+        const auto bounds = item.Cloth ? item.Cloth->WorldBounds :
+            item.Pose ? item.Animation->GetBounds(*item.Pose) : item.Model->ModelBounds;
         const auto world = item.Cloth ? Mat4::Identity() : item.WorldTransform;
         double low[]{INFINITY,INFINITY,INFINITY},high[]{-INFINITY,-INFINITY,-INFINITY};
         for (unsigned mask=0;mask<8;++mask) {const auto point=world.TransformPoint({mask&1 ? bounds.Max.X:bounds.Min.X,mask&2 ? bounds.Max.Y:bounds.Min.Y,mask&4 ? bounds.Max.Z:bounds.Min.Z});const double p[]{point.X,point.Y,point.Z};for (int i=0;i<3;++i) {if (!std::isfinite(p[i])) {throw std::invalid_argument("Pick bounds exceed numeric range.");}low[i]=std::min(low[i],p[i]);high[i]=std::max(high[i],p[i]);}}

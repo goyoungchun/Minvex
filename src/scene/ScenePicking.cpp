@@ -1,5 +1,7 @@
 #include <minvex/Scene.h>
+#include "SurfaceIndex.h"
 
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
@@ -23,6 +25,75 @@ struct Vector {
     }
 };
 Vector ToVector(Vec3 p) { return {p.X,p.Y,p.Z}; }
+
+Vector WorldPoint(const Mat4& transform, Vec3 position) {
+    const auto world = ToVector(transform.TransformPoint(position));
+    if (!world.Finite()) { throw std::invalid_argument("Surface vertex exceeds the supported coordinate range."); }
+    return world;
+}
+
+using Index = detail::SurfaceIndexCache;
+void Expand(Bounds& box, Vec3 p) {
+    box.Min = {std::min(box.Min.X,p.X),std::min(box.Min.Y,p.Y),std::min(box.Min.Z,p.Z)};
+    box.Max = {std::max(box.Max.X,p.X),std::max(box.Max.Y,p.Y),std::max(box.Max.Z,p.Z)};
+}
+
+// Preorder layout: a subtree covering n leaves occupies exactly 2*n-1 slots.
+Bounds BuildIndex(const MeshData& mesh, Bounds* node, std::size_t first, std::size_t count) {
+    if (count == 1) {
+        const auto start = first * Index::TrianglesPerLeaf * 3;
+        const auto end = std::min(start + Index::TrianglesPerLeaf * 3, mesh.Indices.size());
+        const auto& initial = mesh.Vertices.at(mesh.Indices[start]).Position;
+        node->Min = node->Max = {initial[0],initial[1],initial[2]};
+        for (auto i=start; i<end; ++i) {
+            const auto& p = mesh.Vertices.at(mesh.Indices[i]).Position;
+            if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) {
+                throw std::invalid_argument("Surface vertex is not finite.");
+            }
+            Expand(*node,{p[0],p[1],p[2]});
+        }
+    } else {
+        const auto left = count / 2;
+        *node = BuildIndex(mesh,node+1,first,left);
+        const auto right = BuildIndex(mesh,node+2*left,first+left,count-left);
+        Expand(*node,right.Min);
+        Expand(*node,right.Max);
+    }
+    return *node;
+}
+
+// Intersect conservative world-space slabs. The error budget covers float
+// TransformPoint rounding even when a large translation cancels a local offset.
+bool Overlaps(const Bounds& box, const Mat4& world, Vector origin, Vector direction, double near, double far) {
+    const auto& m = world.Elements;
+    const double start[]{origin.X,origin.Y,origin.Z}, delta[]{direction.X,direction.Y,direction.Z};
+    for (int axis=0; axis<3; ++axis) {
+        double low=m[12+axis], high=low, magnitude=std::abs(low);
+        const auto add = [&](double scale, double a, double b) {
+            a *= scale;
+            b *= scale;
+            low += std::min(a,b);
+            high += std::max(a,b);
+            magnitude += std::max(std::abs(a),std::abs(b));
+        };
+        add(m[axis],box.Min.X,box.Max.X);
+        add(m[4+axis],box.Min.Y,box.Max.Y);
+        add(m[8+axis],box.Min.Z,box.Max.Z);
+        const double pad = 8 * (std::numeric_limits<float>::epsilon() * magnitude +
+                                std::numeric_limits<float>::min());
+        low -= pad;
+        high += pad;
+        if (delta[axis] == 0) {
+            if (start[axis] < low || start[axis] > high) { return false; }
+        } else {
+            const auto a = (low-start[axis])/delta[axis], b = (high-start[axis])/delta[axis];
+            near = std::max(near,std::min(a,b));
+            far = std::min(far,std::max(a,b));
+            if (near > far) { return false; }
+        }
+    }
+    return true;
+}
 
 struct ScreenCamera {
     Mat4 Projection;
@@ -48,6 +119,34 @@ struct ScreenCamera {
     }
 };
 } // namespace
+
+const std::vector<Bounds>& detail::SurfaceIndexCache::Get(const ModelHandle& owner, const MeshData& mesh) {
+    if (const auto it = entries_.find(&mesh); it != entries_.end()) {
+        if (it->second.Owner.lock() == owner) {
+            it->second.LastUse = ++sequence_;
+            return it->second.Nodes;
+        }
+        // A replacement model can reuse the old allocation and AssetId.
+        used_ -= it->second.Nodes.size();
+        entries_.erase(it);
+    }
+    const auto leaves = Leaves(mesh.Indices.size()/3);
+    const auto size = 2*leaves-1;
+    while (used_+size > MaxBounds || entries_.size() >= MaxEntries) {
+        auto oldest = entries_.begin();
+        for (auto it=entries_.begin(); it!=entries_.end(); ++it) {
+            if (it->second.Owner.expired()) { oldest = it; break; }
+            if (it->second.LastUse < oldest->second.LastUse) { oldest = it; }
+        }
+        used_ -= oldest->second.Nodes.size();
+        entries_.erase(oldest);
+    }
+    Entry entry{owner, std::vector<Bounds>(size), ++sequence_};
+    BuildIndex(mesh,entry.Nodes.data(),0,leaves);
+    auto it = entries_.emplace(&mesh,std::move(entry)).first;
+    used_ += size;
+    return it->second.Nodes;
+}
 
 ScreenPoint WorldToScreen(const Camera& camera, ViewportSize viewport, Vec3 world) {
     const ScreenCamera view(camera,viewport);
@@ -123,6 +222,50 @@ std::optional<SurfaceHit> Scene::PickSurface(const Ray& ray, ObjectId object) co
                 const auto morph = weights.empty() ? MeshData{} : EvaluateMorph(primitive,weights);
                 const auto& geometry = weights.empty() ? primitive.Geometry : morph;
                 if (geometry.Indices.size()%3 != 0) { throw std::invalid_argument("Surface picking requires a triangle list."); }
+                const auto test = [&](std::size_t index, Vector a, Vector b, Vector c) {
+                    const auto ab = b-a;
+                    const auto ac = c-a;
+                    const auto p = direction.Cross(ac);
+                    const double determinant = ab.Dot(p);
+                    if (std::abs(determinant) <= 1e-14*ab.Length()*p.Length()) { return; }
+                    const auto fromA = origin-a;
+                    const auto q = fromA.Cross(ab);
+                    const double u = fromA.Dot(p)/determinant;
+                    const double v = direction.Dot(q)/determinant;
+                    const double distance = ac.Dot(q)/determinant;
+                    constexpr double edgeTolerance = 1e-12;
+                    if (u < -edgeTolerance || v < -edgeTolerance || u+v > 1+edgeTolerance ||
+                        !std::isfinite(distance) || distance < ray.MinDistance || distance > closest ||
+                        (hit && distance == closest)) { return; }
+                    const auto position = origin+direction*distance;
+                    if (section && sectionNormal.Dot(position) < section->Offset) { return; }
+                    closest = distance;
+                    hit = SurfaceHit{item.Object,position.ToVec3(),distance,
+                                     partIndex,primitiveIndex,index/3,{1-u-v,u,v}};
+                };
+                const auto leaves = Index::Leaves(geometry.Indices.size()/3);
+                if (!item.Cloth && !part.SkinIndex && weights.empty() && leaves >= 4 && 2*leaves-1 <= Index::MaxBounds) {
+                    if (!surfaceIndices_) { surfaceIndices_ = std::make_unique<Index>(); }
+                    const auto& nodes = surfaceIndices_->Get(item.Model,geometry);
+                    const auto point = [&](std::size_t i) {
+                        const auto& v = geometry.Vertices[geometry.Indices[i]].Position;
+                        return WorldPoint(transform,{v[0],v[1],v[2]});
+                    };
+                    const auto visit = [&](auto& self, const Bounds* node, std::size_t first, std::size_t count) -> void {
+                        if (!Overlaps(*node,transform,origin,direction,ray.MinDistance,closest)) { return; }
+                        if (count == 1) {
+                            const auto start = first * Index::TrianglesPerLeaf * 3;
+                            const auto end = std::min(start + Index::TrianglesPerLeaf * 3, geometry.Indices.size());
+                            for (auto i=start; i<end; i+=3) { test(i,point(i),point(i+1),point(i+2)); }
+                        } else {
+                            const auto left = count / 2;
+                            self(self,node+1,first,left);
+                            self(self,node+2*left,first+left,count-left);
+                        }
+                    };
+                    visit(visit,nodes.data(),0,leaves);
+                    continue;
+                }
                 points.clear();
                 const auto& vertices = item.Cloth ? item.Cloth->Vertices : geometry.Vertices;
                 points.reserve(vertices.size());
@@ -139,31 +282,11 @@ std::optional<SurfaceHit> Scene::PickSurface(const Ray& ray, ObjectId object) co
                         }
                         position = (skinned*(1/weightSum)).ToVec3();
                     }
-                    const auto world = ToVector(transform.TransformPoint(position));
-                    if (!world.Finite()) { throw std::invalid_argument("Surface vertex exceeds the supported coordinate range."); }
-                    points.push_back(world);
+                    points.push_back(WorldPoint(transform,position));
                 }
                 for (std::size_t index=0; index<geometry.Indices.size(); index+=3) {
-                    const auto a = points.at(geometry.Indices[index]);
-                    const auto ab = points.at(geometry.Indices[index+1])-a;
-                    const auto ac = points.at(geometry.Indices[index+2])-a;
-                    const auto p = direction.Cross(ac);
-                    const double determinant = ab.Dot(p);
-                    if (std::abs(determinant) <= 1e-14*ab.Length()*p.Length()) { continue; }
-                    const auto fromA = origin-a;
-                    const auto q = fromA.Cross(ab);
-                    const double u = fromA.Dot(p)/determinant;
-                    const double v = direction.Dot(q)/determinant;
-                    const double distance = ac.Dot(q)/determinant;
-                    constexpr double edgeTolerance = 1e-12;
-                    if (u < -edgeTolerance || v < -edgeTolerance || u+v > 1+edgeTolerance ||
-                        !std::isfinite(distance) || distance < ray.MinDistance || distance > closest ||
-                        (hit && distance == closest)) { continue; }
-                    const auto position = origin+direction*distance;
-                    if (section && sectionNormal.Dot(position) < section->Offset) { continue; }
-                    closest = distance;
-                    hit = SurfaceHit{item.Object,position.ToVec3(),distance,
-                                     partIndex,primitiveIndex,index/3,{1-u-v,u,v}};
+                    test(index,points.at(geometry.Indices[index]),points.at(geometry.Indices[index+1]),
+                         points.at(geometry.Indices[index+2]));
                 }
             }
         }

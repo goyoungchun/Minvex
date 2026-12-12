@@ -33,6 +33,50 @@ void TestTransforms() {
     Rejects([] { lv::Mat4 m; (void)m.NormalMatrix(); }, "singular normal transform is rejected");
 }
 
+void TestSharedAnimationSamples() {
+    lv::AssetRegistry registry;
+    const auto model = registry.LoadModel(Fixture("AnimatedRibbon.gltf"));
+    lv::Scene scene;
+    const auto first = scene.AddModel(model);
+    const auto second = scene.AddModel(model,{{2,0,0}});
+    auto& a = scene.GetAnimation(first);
+    auto& b = scene.GetAnimation(second);
+    a.Play(0);
+    b.Play(0);
+    scene.UpdateAnimations(.25);
+    const auto initial = scene.CollectRenderItems();
+    Check(initial[0].Pose && initial[0].Pose == initial[1].Pose && initial[0].Animation != initial[1].Animation,
+          "equal clip samples share only the immutable model-space pose");
+    const auto oldTip = initial[0].Pose->Global[2].Elements;
+    const auto checkIndependent = [&] {
+        const auto items = scene.CollectRenderItems();
+        Check(items[0].Pose != items[1].Pose && items[0].Pose->Global[2].Elements == a.Evaluate().Global[2].Elements &&
+              items[1].Pose->Global[2].Elements == b.Evaluate().Global[2].Elements,
+              "different times, clips or layers produce the individual player's pose");
+    };
+    b.Pause();
+    scene.UpdateAnimations(.125);
+    checkIndependent();
+    b.Play(1);
+    b.Seek(a.Time());
+    checkIndependent();
+    b.Play(0);
+    b.Seek(a.Time());
+    auto joint = model->Skeleton.Joints[2].ReferenceLocal;
+    joint.Position.X += 2;
+    b.SetJointOverride(2,joint);
+    checkIndependent();
+    b.ClearOverrides();
+    b.SetAdditiveAnimation(1,.5f);
+    checkIndependent();
+    b.ClearAdditiveAnimation();
+    b.Seek(0);
+    a.Seek(0);
+    b.CrossFade(0,.5);
+    checkIndependent();
+    Check(initial[0].Pose->Global[2].Elements == oldTip, "prior snapshots remain valid after the next evaluation");
+}
+
 void TestScene() {
     lv::AssetRegistry registry;
     const auto model = registry.LoadModel(Fixture("SharedBox.glb"));
@@ -292,7 +336,7 @@ void TestCloth() {
 } // namespace
 
 int main() {
-    try { TestTransforms(); TestScene(); TestCameraLightAndDepth(); TestCinematicCamera(); TestCloth(); }
+    try { TestTransforms(); TestScene(); TestSharedAnimationSamples(); TestCameraLightAndDepth(); TestCinematicCamera(); TestCloth(); }
     catch (const std::exception& error) { Check(false, error.what()); }
     return Finish();
 }

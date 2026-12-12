@@ -49,7 +49,8 @@ def plan(output, baseline=None, system="Darwin", suite="all", trace=False):
         if config == "core":
             configure += ["-DMINVEX_BUILD_RENDERER=OFF", "-DMINVEX_BUILD_EXAMPLES=OFF", "-DMINVEX_BUILD_EDITOR=OFF"]
         else:
-            configure += ["-DMINVEX_ENABLE_RENDER_SMOKE_TEST=ON", "-DMINVEX_BUILD_BENCHMARKS=ON", "-DMINVEX_ENABLE_FRAME_PROFILING=" + ("ON" if config == "profile" else "OFF")]
+            configure += ["-DMINVEX_ENABLE_RENDER_SMOKE_TEST=ON", "-DMINVEX_ENABLE_EXTENDED_TESTS=ON",
+                          "-DMINVEX_BUILD_BENCHMARKS=ON", "-DMINVEX_ENABLE_FRAME_PROFILING=" + ("ON" if config == "profile" else "OFF")]
         gate = "DIAGNOSTIC" if config == "profile" else "G2" if config == "core" else "G1"
         add(config + "-configure", gate, configure)
         build = ["cmake", "--build", builds[config], "--parallel", "4"]
@@ -80,10 +81,11 @@ def plan(output, baseline=None, system="Darwin", suite="all", trace=False):
             add("p01-" + mode + "-" + str(run), "G7", [probe, "cube", mode, POLICY["performance"]["frames"], output / ("p01-" + mode + "-" + str(run) + ".json")], ["release-build"])
     add("p01-continuous", "G7", [probe, "cube", "dense-dynamic", POLICY["performance"]["continuousFrames"], output / "p01-continuous.json"], ["release-build"])
     if trace: add("p01-trace", "DIAGNOSTIC", [builds["profile"] / ("benchmarks/Minvex/minvex_ui_frame_probe" + suffix), "cube", "dense-dynamic", "6000", output / "p01-trace.json"], ["profile-build"])
-    for run in range(1, 4):
-        add("p02-cubes-" + str(run), "G7", [release / ("benchmarks/Minvex/minvex_benchmark" + suffix), "--objects", "1000", "--warmup", "120", "--frames", "6000", "--output", output / ("p02-cubes-" + str(run) + ".json")], ["release-build"])
-        add("p02-equipment-" + str(run), "G7", [release / ("bin/minvex_equipment" + suffix), "--exercise", "--quality", "low", "--no-vsync", "--target-fps", "0", "--frames", "6030", "--profile", output / ("p02-equipment-" + str(run) + ".json")], ["release-build"])
-        add("p02-morph-" + str(run), "G7", [probe, ROOT / "tests/Fixtures/MorphRibbon.gltf", "none", "6000", output / ("p02-morph-" + str(run) + ".json"), "--animate"], ["release-build"])
+    frames = POLICY["performance"]["frames"]
+    for run in range(1, POLICY["performance"]["repetitions"] + 1):
+        add("p02-cubes-" + str(run), "G7", [release / ("benchmarks/Minvex/minvex_benchmark" + suffix), "--objects", "1000", "--warmup", "120", "--frames", frames, "--output", output / ("p02-cubes-" + str(run) + ".json")], ["release-build"])
+        add("p02-equipment-" + str(run), "G7", [release / ("bin/minvex_equipment" + suffix), "--exercise", "--quality", "low", "--no-vsync", "--target-fps", "0", "--frames", frames + 30, "--profile", output / ("p02-equipment-" + str(run) + ".json")], ["release-build"])
+        add("p02-morph-" + str(run), "G7", [probe, ROOT / "tests/Fixtures/MorphRibbon.gltf", "none", frames, output / ("p02-morph-" + str(run) + ".json"), "--animate"], ["release-build"])
         add("p03-lighting-" + str(run), "G7", [release / ("minvex_lighting_pixels" + suffix), output / ("p03-lighting-" + str(run) + ".json")], ["release-build"])
         for mode in ("near", "far-lod", "overdraw", "instancing"):
             add("p04-" + mode + "-" + str(run), "G7", [release / ("minvex_gpu_efficiency_tests" + suffix), mode, output / ("p04-" + mode + "-" + str(run) + ".json")], ["release-build"])
@@ -205,7 +207,9 @@ def run_step(step, output, prior):
 
 
 def read_json(path):
-    try: return json.loads(path.read_text(encoding="utf-8"))
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+        return value if isinstance(value, dict) else None
     except (OSError, ValueError): return None
 
 
@@ -288,6 +292,34 @@ def warning_summary(output, results):
     return summary
 
 
+def matches_fields(report, expected):
+    # Python equates True and 1. The benchmark schemas distinguish them.
+    return all(type(report.get(key)) is type(value) and report[key] == value for key, value in expected.items())
+
+
+def cadence_metrics(name, report):
+    """Require the producer's own fields so a different scene cannot stand in for a missing run."""
+    display = POLICY["display"]
+    fields = {"width": display["width"], "height": display["height"]}
+    frames = POLICY["performance"]["frames"]
+    if name.startswith("p02-cubes-"):
+        fields.update(format="MinvexBenchmark", version=2, engine="Minvex", scenario="shared-cubes-v2-unbatched",
+                      objects=1000, warmupFrames=120, measuredFrames=frames, vsync=False, msaa=1, shadows=False,
+                      lod=False, instancing=False, frustumCulling=True, postProcessing=False, compression="none")
+        keys = "cadenceMeanMs", "cadenceP95Ms"
+    elif name.startswith("p02-equipment-"):
+        fields.update(format="MinvexEquipmentProfile", version=1, samples=frames,
+                      quality=display["quality"].lower(), vsync=display["vsync"], targetFps=display["targetFps"])
+        keys = "meanFrameMs", "p95FrameMs"
+    elif name.startswith("p02-morph-"):
+        fields.update(frames=frames, ui="none", animation=True)
+        keys = "meanMs", "p95Ms"
+    else:
+        return None, None
+    if not matches_fields(report, fields): return None, None
+    return report.get(keys[0]), report.get(keys[1])
+
+
 def assess(output, results, minimum_environment, clean_source, unchanged, manual, external_baseline=False, system="Darwin"):
     def manual_status(names):
         rows = [manual.get(name, {}) for name in names]
@@ -325,32 +357,36 @@ def assess(output, results, minimum_environment, clean_source, unchanged, manual
         if results[name]["status"] != "PASS": continue
         report = read_json(output / (name + ".json"))
         if not report or not report.get("frames"): gates["G7"] = "FAIL"; continue
-        expected = POLICY["performance"]["continuousFrames"] if name == "p01-continuous" else POLICY["performance"]["frames"]
+        continuous = name == "p01-continuous"
+        ui_mode = "dense-dynamic" if continuous else name[4:].rsplit("-", 1)[0]
+        fields = {"ui": ui_mode, "width": POLICY["display"]["width"], "height": POLICY["display"]["height"],
+                  "animation": False, "over33ms": 0, "frames": POLICY["performance"]["continuousFrames" if continuous else "frames"]}
         maximum = report.get("maxMs")
-        if report["frames"] != expected or report.get("over33ms", 1) != 0 or not positive(maximum) or maximum > POLICY["performance"]["uiMaximumMs"]: gates["G7"] = "FAIL"
+        if not matches_fields(report, fields) or not positive(maximum) or maximum > POLICY["performance"]["uiMaximumMs"]: gates["G7"] = "FAIL"
     for name in [n for n in results if n.startswith("p02-")]:
         if results[name]["status"] != "PASS": continue
         report = read_json(output / (name + ".json"))
-        mean = (report or {}).get("meanMs", (report or {}).get("cadenceMeanMs", (report or {}).get("meanFrameMs")))
-        p95 = (report or {}).get("p95Ms", (report or {}).get("cadenceP95Ms", (report or {}).get("p95FrameMs")))
-        frames = (report or {}).get("frames", (report or {}).get("measuredFrames", (report or {}).get("samples")))
-        shape = report and report.get("width") == 1280 and report.get("height") == 720
-        mode = not name.startswith("p02-morph-") or report and report.get("animation") is True
-        low = not name.startswith("p02-equipment-") or report and report.get("quality") == "low" and report.get("vsync") is False and report.get("targetFps") == 0
-        if frames != POLICY["performance"]["frames"] or not shape or not mode or not low or not positive(mean) or not positive(p95) or 1000 / mean < 30 or p95 > POLICY["performance"]["p95LimitMs"]: gates["G7"] = "FAIL"
+        mean, p95 = cadence_metrics(name, report or {})
+        if (not positive(mean) or not positive(p95) or 1000 / mean < POLICY["performance"]["minimumAverageFps"]
+                or p95 > POLICY["performance"]["p95LimitMs"]): gates["G7"] = "FAIL"
     comparisons = {}
+    runs = range(1, POLICY["performance"]["repetitions"] + 1)
     for mode in ("near", "far-lod", "overdraw", "instancing"):
-        target = [read_json(output / ("p04-" + mode + "-" + str(i) + ".json")) for i in (1, 2, 3)]
-        baseline = [read_json(output / ("baseline-" + mode + "-" + str(i) + ".json")) for i in (1, 2, 3)]
+        target = [read_json(output / ("p04-" + mode + "-" + str(i) + ".json")) for i in runs]
+        baseline = [read_json(output / ("baseline-" + mode + "-" + str(i) + ".json")) for i in runs]
         if not all(target + baseline): continue
-        comparable = all(a.get(k) == b.get(k) for a, b in zip(target, baseline) for k in ("format", "version", "mode", "width", "height", "frames", "objects"))
+        fields = {"format": "MinvexGpuCacheProbe", "version": 2, "mode": mode, "width": 1280, "height": 720,
+                  "frames": 1200 if mode == "instancing" else 6000, "objects": 1000 if mode == "instancing" else 1}
+        comparable = all(matches_fields(report, fields) for report in target + baseline)
         if not comparable or not all(positive(v.get("completedMeanMs")) for v in target + baseline): comparisons[mode] = {"status": "PENDING", "reason": "baseline contract differs or timing is invalid"}; continue
         ratio = statistics.median(v["completedMeanMs"] for v in target) / statistics.median(v["completedMeanMs"] for v in baseline)
         comparisons[mode] = {"status": "PASS" if ratio <= POLICY["performance"]["gpuRegressionRatio"] else "FAIL", "ratio": ratio}
-    if any(v["status"] == "FAIL" for v in comparisons.values()): gates["G7"] = "FAIL"
-    elif gates["G7"] != "FAIL" and (len(comparisons) != 4 or any(v["status"] != "PASS" for v in comparisons.values()) or manual_status(["P01-foreground", "P05"]) != "PASS" or system == "Darwin" and not minimum_environment): gates["G7"] = "PENDING"
+    performance_review = manual_status(["P01-foreground", "P05"])
+    if performance_review == "FAIL" or any(v["status"] == "FAIL" for v in comparisons.values()): gates["G7"] = "FAIL"
+    elif gates["G7"] != "FAIL" and (len(comparisons) != 4 or any(v["status"] != "PASS" for v in comparisons.values()) or performance_review != "PASS" or system == "Darwin" and not minimum_environment): gates["G7"] = "PENDING"
     lifecycle = read_json(output / "g8-lifecycle.json")
     observation = read_json(output / "g8-observation.json")
+    if manual_status(["G8-thermal"]) == "FAIL": gates["G8"] = "FAIL"
     if gates["G8"] != "FAIL":
         complete = lifecycle and lifecycle.get("cycles", 0) >= 100 and lifecycle.get("soakSeconds", 0) >= 1800 and lifecycle.get("elapsedSeconds", 0) >= 1800 and not lifecycle.get("failures")
         rss = [v.get("rssBytes") for v in (lifecycle or {}).get("samples", []) if v.get("phase") == "soak"]

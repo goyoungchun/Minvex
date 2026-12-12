@@ -1,0 +1,37 @@
+---
+name: minvex-quickstart-validation
+description: Build and verify a Minvex C++ 3D viewer or scene. Use for Minvex 예시 씬, SDK integration, asset loading, interaction, rendering checks, quantitative acceptance criteria and source or installed SDK build problems.
+---
+
+# Minvex viewer workflow
+
+Work from the Minvex root containing README.md and docs/API.md. Use the public headers and matching libraries from a single build. Find the task under **작업별 예제 찾기** in docs/API.md. Choose Viewer for a standalone window, EmbeddedRenderer for a host-owned D3D11 or Metal target, WebScene callbacks for a browser host, or a CPU consumer for asset editing and serialization.
+
+## Start from a working scene
+
+For an editable project, use minvex_editor → File → New Project... or run `minvex_editor --list-templates`, then `minvex_editor --create-project <key> <existing-parent>`. The eight entries are camera, robot, skin, survey, fitting, vehicle (car or bike), route and physics. Keep scenes/ and assets/ together. Use the corresponding C++ viewer for live app controls and simulation.
+
+Use examples/QuickStart in the source tree or share/minvex/examples/QuickStart in a native SDK. Read scenes.json for the entry function, arguments, controls, capture names and inclusive limits. Choose the closest case.
+
+| Base | Target | Check |
+|---|---|---|
+| CameraScene.h | minvex_quickstart | Pass a model path to open an asset. With no path use E for lens travel, C for finish, R for reset. |
+| ProceduralScene.h | minvex_quickstart_procedural | G starts a transfer. Measure attached payload lift at 2 s, release and return. |
+| SkinningScene.h | minvex_quickstart_skinning | 0/1/2 hold 0/45/90 degrees. Check weights, tip and loop closure. |
+| SurveyScene.h | minvex_survey | O changes projection. Check picks in metres and sample the grid. |
+| FitStudio.h | minvex_fitting | Use --check-catalog to verify all 23 items. Set chest, waist, hips and shoulder width in cm. Copy B to A and fit B across S to XXL to the requested chest or hip ease. Verify A stays frozen. MeasureGarment estimates fitted sections, length, sleeve and inseam in the reference pose. Export the two default presets, 15 clothing styles and five sizes with --size-chart sizes.csv. Use 0/1/2/3 to stand, walk, run or sit. P pauses and resumes. Keep missing sections empty. Manufacturer sizes and fabric pressure need independent data. |
+| VehicleScene.h | minvex_vehicle_preview | Coupe by default, --bike for motorcycle. Check wheelbase, speed at 1 s, braking and chase view. This preview is kinematic. |
+| RouteScene.h | minvex_route | With minvex::simulation, close G and B independently, measure extra travel, verify blocked state and reopen. |
+| PhysicsLab.h | minvex_physics_lab | With minvex::physics, advance fixed ticks and compare drop time, momentum and sliding distances. |
+
+For road loads, slip or traction use minvex_vehicle_demo with the optional vehicle component and MuJoCo. Run --exercise with and without --bike.
+
+Keep scene construction independent of UI. Preserve source units, materials and hierarchy. Share immutable model handles, mutate per-instance state on the owning Scene thread and resolve user keys after reload. Check which updates the host performs before adding a tick.
+
+## Run and verify
+
+- Source on Windows x64: run `cmake --preset windows-release`, then `cmake --build --preset windows-release --target minvex_quickstart minvex_scene_check`. Binaries are in out/build/windows-release/bin. Substitute the chosen viewer target. On macOS Apple Silicon use macos-release.
+- Installed Windows SDK: from the SDK root run `cmake -S share/minvex/examples/QuickStart --preset windows-release-examples` then `cmake --build build/windows-release-examples --target minvex_quickstart minvex_scene_check`. Binaries are in build/windows-release-examples. For macOS use the arm64 command under **설치 SDK의 추가 예제**. For CPU-only work use examples/SdkConsumer under the source or installed data directory.
+- Check share/minvex/sdk-manifest.json for optional components, feature versions, architecture, runtime and toolset. On Windows compare cl /Bv with msvcToolset. For non-ASCII paths see Invoke-MinvexCMake.ps1.
+- Define the action, observation time, expected units and tolerances before implementing a new behavior. Reuse the viewer's scene builder in SceneCheck.cpp. Add matching Measure and Capture calls and rules in scenes.json, then rebuild minvex_scene_check. The stock checks cover only the built-in fixtures.
+- Run the selected viewer, exercise its input, then run `minvex_scene_check <output-directory>` from the binary directory. Compare poses in index.html, read results.json, inspect the PNGs for framing, light and visible changes, and report observed values and remaining gaps. Reopen saved files for round-trip checks. Record untested platforms and performance separately.

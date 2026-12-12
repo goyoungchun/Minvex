@@ -4,6 +4,7 @@
 #include "NativeFiles.h"
 #include "EditorPreferences.h"
 #include <minvex/EditorDocument.h>
+#include <minvex/FitReview.h>
 #include <minvex/AssetLoading.h>
 #include <minvex/Terrain.h>
 #if MINVEX_EDITOR_PHYSICS
@@ -15,17 +16,27 @@ enum class ConsoleLevel { Info, Warning, Error };
 struct ConsoleEntry {ConsoleLevel Level;double Time;std::string Message;std::filesystem::path Source;ObjectId Object=NoObject;};
 enum class EditorFileAction { OpenModel, OpenScene, ImportAssets, SaveAs, NewProject };
 enum class UnsavedChoice { Save, Discard, Cancel };
+enum class Panel {
+    Viewport, Hierarchy, Inspector, Assets, Console, AssetInspector, Animation, Bones, Terrain,
+    Particles, Designer, Measure, Quality, Performance, RenderDebug, AnimationDebug,
+#if MINVEX_EDITOR_PHYSICS
+    Physics,
+#endif
+    Count
+};
 class EditorUI final {
 public:
     EditorDocument Document;
     SceneViewport Viewport;
     void Draw(); // Inside an ImGui frame, outside graphics passes.
     void TickParticlePreview(double delta);
-    void ShowParticleEditor() noexcept { particlePanel_ = particleFocusRequested_ = true; }
+    void ShowPanel(Panel panel) noexcept;
+    void ShowParticleEditor() noexcept { ShowPanel(Panel::Particles); }
     void Shutdown() noexcept;
     void InitializeSession(std::filesystem::path preferences,std::filesystem::path sample,std::filesystem::path documentation,bool persist=true);
     void SetFilePicker(FilePicker picker) {picker_=std::move(picker);}
     void ChooseFiles(EditorFileAction action);
+    void ChooseProjectTemplate(std::string_view key);
     void ResolvePending(UnsavedChoice choice);
     void RequestQuickOpen(const std::filesystem::path& path);
     void DropFiles(const std::vector<std::filesystem::path>& paths,float x,float y);
@@ -52,7 +63,7 @@ public:
     void SetUiPreview(bool enabled) noexcept {uiPreview_=enabled;}
     bool QuitRequested() const noexcept { return quit_; }
     void SetDirectory(std::filesystem::path path) { directory_ = std::move(path); }
-    void SetGarmentSourceDirectory(std::filesystem::path directory) { garmentSourceDirectory_=std::move(directory); }
+    void SetGarmentSourceDirectory(std::filesystem::path directory) { garmentSourceDirectory_=defaultGarments_=std::move(directory); }
     void ShowError(const Error& error,ObjectId object=NoObject);
     void LoadQualityProfile(const std::filesystem::path& path);
     Result<void> ApplyQualityProfile(const QualityProfile& profile);
@@ -67,7 +78,7 @@ public:
     // Queue from UI actions after Image commands exist; commit at the next Draw entry.
     void RequestQualityProfile(QualityProfile profile) {pendingQuality_=std::move(profile);}
 private:
-    bool particlePanel_ = false, particlePlaying_ = true, particleEdit_ = false, particleFocusRequested_ = false;
+    bool particlePanel_ = false, particlePlaying_ = true, particleEdit_ = false;
     float particleSpeed_ = 1;
     ObjectId particleObject_ = NoObject;
     std::size_t selectedEmitter_ = 0;
@@ -84,7 +95,7 @@ private:
     bool UiViewportInput(float x,float y,float width,float height,bool hovered,bool modal);
     bool EditUiNumber(UiElement& element);
     UiId uiSelected_=NoUi;
-    bool uiDesigner_=true,uiPreview_=false,uiPointerDown_=false,uiNumberFocus_=false;
+    bool uiDesigner_=false,uiPreview_=false,uiPointerDown_=false,uiNumberFocus_=false;
     UiId uiNumberObject_=NoUi;
     UiNumberInput uiNumberSource_,uiNumberDraft_;
     std::string uiPath_="screen.mvxui.json",uiFontPath_="Font",uiStatus_;
@@ -93,15 +104,20 @@ private:
     std::filesystem::path uiPendingPath_,uiSavedPath_;
     std::string uiSavePath_="screen.mvxui.json";
     bool uiAllowQuit_=false;
-    enum class Action { None, New, Open, QuickOpen, Project, Quit } pending_ = Action::None;
+    enum class Action { None, New, Open, QuickOpen, Project, Example, Quit } pending_ = Action::None;
     enum class Dialog { None, Import, Open, QuickOpen, Project, Save, PoseFull, PosePartial, PoseLoad, QualitySave, QualityLoad, TelemetryJson, TelemetryCsv } dialog_ = Dialog::None;
     std::filesystem::path directory_ = std::filesystem::current_path(), openPath_;
-    std::string error_, status_ = "Open a model to begin.";
+    std::string error_, status_ = "Ready";
     NativeFiles nativeFiles_;
     FilePicker picker_;
     EditorPreferences preferences_;
     std::filesystem::path preferencesPath_,samplePath_,documentationPath_,projectRoot_;
-    bool persistPreferences_=false,welcome_=true,console_=true;
+    std::filesystem::path defaultGarments_;
+    bool chooseTemplate_=false, motorcycle_=false;
+    std::string exampleKey_;
+    struct Thumbnail { sg_image Image{}; sg_view View{}; bool Tried=false; };
+    std::array<Thumbnail,9> thumbnails_{};
+    bool persistPreferences_=false,welcome_=true,console_=false;
     bool consoleInfo_=true,consoleWarnings_=true,consoleErrors_=true;
     std::vector<ConsoleEntry> consoleEntries_;
     std::string consoleFilter_;
@@ -109,6 +125,11 @@ private:
     ObjectId deleteObject_=NoObject;
     std::string filter_;
     std::string hierarchyFilter_;
+    ObjectId lastTreeSelection_=NoObject, lastInspected_=NoObject;
+    unsigned inspectorEdit_=0;
+    bool inspectingWorld_=false, browsingFiles_=false;
+    bool snap_=false;
+    float snapSteps_[3]{.1f, 15.f, .1f};
     std::array<float,4> viewportRect_{};
     int transformTool_=0;
     bool worldTransformTool_=false, surfacePick_=false, surfacePanel_=false;
@@ -146,10 +167,23 @@ private:
     AssetId selectedAsset_ = 0;
     bool quit_ = false, resetLayout_ = false, cameraDrag_ = false;
     bool hierarchy_ = true, inspector_ = true, assets_ = true, viewport_ = true;
-    bool bones_ = true, animation_ = true;
-    bool quality_ = true;
-    bool performance_ = true;
-    bool assetInspector_=true,copyImport_=false;
+    bool bones_ = false, animation_ = false;
+    bool quality_ = false;
+    bool performance_ = false;
+    bool assetInspector_=false,copyImport_=false;
+    struct PanelInfo;
+    static const PanelInfo& Info(Panel panel) noexcept;
+    Panel focusPanel_ = Panel::Count;
+    bool firstLayout_ = true;
+    void FocusRequestedPanel();
+    void TogglePanel(Panel panel);
+    void PanelMenuItem(Panel panel);
+    void Toolbar();
+    void StatusBar();
+    void ViewportToolbar();
+    void AddMenu();
+    void SelectTransformTool(int tool);
+    void ResetLayout();
     struct LocalityAnalysis {
         std::weak_ptr<const ModelAsset> Model;
         std::size_t Mesh = 0, Primitive = 0;
@@ -185,6 +219,7 @@ private:
     void HumanControls(lv::ObjectId id, lv::ModelHandle model);
     lv::ObjectId garmentDraftObject_ = lv::NoObject;
     std::weak_ptr<const lv::ModelAsset> garmentDraftSource_;
+    std::optional<GarmentMeasurements> garmentMeasurements_;
     lv::GarmentSpec garmentDraft_;
     lv::GarmentSpec customGarmentDraft_{lv::GarmentStyle::Custom};
     std::filesystem::path garmentSourceDirectory_;
@@ -231,7 +266,14 @@ private:
     detail::CameraController controls_;
     void ApplyPending();
     void Ask(Action action);
-    void FileDialog(Dialog type);
+    void FileDialog(Dialog type,std::string_view key={});
+    void ProjectPicker();
+    void TemplateGrid(bool popup);
+    void ExampleMenu();
+    void OpenProjectScene(const std::filesystem::path& path);
+    void ResetProjectState();
+    void ClearThumbnails() noexcept;
+    sg_view ThumbnailView(std::size_t index,const char* file);
     void PersistPreferences();
     void Remember(const std::filesystem::path& path,RecentKind kind);
     void Welcome();
@@ -244,6 +286,8 @@ private:
     void Menu();
     void Hierarchy();
     void Inspector();
+    void ObjectDetails(ObjectId id);
+    void WorldSettings();
     void EquipmentControls(ObjectId object);
     void BoneInspector();
     void AnimationControls();

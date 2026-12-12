@@ -525,8 +525,15 @@ AnimationPlayer& Scene::GetAnimation(ObjectId id) {
 }
 void Scene::UpdateAnimations(double deltaSeconds) {
     if (!std::isfinite(deltaSeconds) || deltaSeconds < 0) { throw std::invalid_argument("Animation delta must be finite and nonnegative."); }
-    for (auto id:order_) {if (objects_.at(id).Model && !objects_.at(id).LeaderPose) {objects_.at(id).Animation.CollectUpdateEvents(deltaSeconds,nullptr);}}
-    for (auto id : order_) { if (objects_.at(id).Model && !objects_.at(id).LeaderPose) { objects_.at(id).Animation.Update(deltaSeconds); } }
+    // Check all queue limits before advancing any independent player.
+    for (auto id : order_) {
+        const auto& object = objects_.at(id);
+        if (object.Model && !object.LeaderPose) { object.Animation.CollectUpdateEvents(deltaSeconds,nullptr); }
+    }
+    for (auto id : order_) {
+        auto& object = objects_.at(id);
+        if (object.Model && !object.LeaderPose) { object.Animation.Update(deltaSeconds); }
+    }
 }
 std::vector<SceneAnimationEvent> Scene::PollAnimationEvents() {
     std::vector<SceneAnimationEvent> result;for (auto id:order_) {const auto& player=objects_.at(id).Animation;for (const auto& event:player.PendingAnimationEvents()) {result.push_back({id,event});}}ClearAnimationEventQueues();return result;
@@ -663,7 +670,8 @@ std::vector<RenderItem> Scene::CollectRenderItems(const std::array<std::uint32_t
         if (object.Model && object.Animation.Model() != object.Model) { throw std::invalid_argument("Scene-owned player was rebound; use Scene::SetModel."); }
         if (state.Visible && object.Model) {
             auto cloth = cloths_.empty() ? nullptr : GetClothSurface(id);
-            const auto pose = !cloth && (object.LeaderPose || object.Animation.NeedsEvaluation() || GarmentWearer(object) || WornHeels(object))
+            // NeedsEvaluation covers all skinned wearers. ResolvePose handles their stance.
+            const auto pose = !cloth && (object.LeaderPose || object.Animation.NeedsEvaluation() || GarmentWearer(object))
                 ? ResolvePose(id, poses) : nullptr;
             result.push_back({id, object.Model, state.World,&object.Animation,&object.MaterialOverrides,pose,std::move(cloth),object.IsolatedPart});
         }

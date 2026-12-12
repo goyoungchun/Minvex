@@ -1,4 +1,5 @@
 #include "WardrobeFittingScene.h"
+#include "Studio.h"
 
 #include <minvex/SceneIO.h>
 #include <minvex/Viewer.h>
@@ -19,8 +20,7 @@ class FittingRoom {
 public:
     FittingRoom(Scene& scene,UiCanvas& canvas,std::filesystem::path sources,bool precise,bool useExternal)
         : scene_(scene),ui_(canvas),fitting_(scene,std::move(sources),precise,useExternal) {
-        scene_.MainCamera=wardrobe::Camera(false,true);
-        scene_.MainCamera.OrthographicHeight=2.18f;
+        SetView(0);
         BuildControls();
         Refresh();
     }
@@ -51,6 +51,11 @@ public:
             Require(ui_.ProcessInput({UiInputType::Up,x,y},WindowWidth,WindowHeight));
             Tick(0);
         };
+        for (unsigned i:{1u,2u,3u,0u}) {
+            const auto before=scene_.MainCamera.ViewProjection(1).Elements;
+            click(viewButtons_[i]);
+            check(before!=scene_.MainCamera.ViewProjection(1).Elements,"The inspection view did not change.");
+        }
         for (unsigned preset=0;preset<Presets.size();++preset) {
             click(genderButtons_[preset]);
             check(scene_.GetObject(fitting_.Wearer()).Model->Human->Preset==Presets[preset],"Gender button did not change the body.");
@@ -156,6 +161,17 @@ public:
     }
 
 private:
+    void SetView(unsigned index) {
+        view_=index;
+        auto camera=wardrobe::Camera(false,true);
+        camera.OrthographicHeight=2.18f;
+        const float yaw=std::array{0.f,studio::Pi*.25f,studio::Pi*.5f,studio::Pi}.at(index);
+        const float s=std::sin(yaw),c=std::cos(yaw);
+        // Keep the wearer on the right of the controls at every angle.
+        camera.Target={-.48f*c,.91f,.48f*s};
+        camera.Position={camera.Target.X+4*s,1.26f,camera.Target.Z+4*c};
+        scene_.MainCamera=camera;
+    }
     UiId Control(UiKind kind,float x,float y,float w,float h,std::string text) {
         UiElement e;
         e.Kind=kind;
@@ -182,7 +198,7 @@ private:
     }
 
     void BuildControls() {
-        Control(UiKind::Panel,20,18,352,497,"");
+        Control(UiKind::Panel,20,18,352,553,"");
         const auto title=Control(UiKind::Text,34,30,321,34,"Minvex 의상 피팅");
         auto heading=Require(ui_.Get(title));
         heading.Typography.Size=24;
@@ -204,6 +220,7 @@ private:
         row("애니메이션",393,MotionLabels,motionButtons_);
         pause_=Control(UiKind::Button,34,463,101,34,"일시정지");
         status_=Control(UiKind::Text,143,463,206,33,"");
+        row("검수 시점",501,std::array{"정면","사선","측면","후면"},viewButtons_);
     }
 
     void Refresh() {
@@ -223,6 +240,7 @@ private:
         select(genderButtons_,fitting_.Preset());
         for (unsigned slot=0;slot<Choices.size();++slot) { select(garmentButtons_[slot],fitting_.Selections()[slot]); }
         select(motionButtons_,fitting_.Motion());
+        select(viewButtons_,view_);
         const bool ended=fitting_.Ended();
         Require(ui_.SetRuntimeText(pause_,fitting_.Motion() && !fitting_.Playing() ? (ended ? "다시 재생" : "계속 재생") : "일시정지"));
         const std::string state=std::string(MotionLabels[fitting_.Motion()])+
@@ -235,6 +253,7 @@ private:
             return std::ranges::find(buttons,button)-buttons.begin();
         };
         if (button==pause_) { fitting_.TogglePlayback(); }
+        else if (const auto view=index(viewButtons_);view<4) { SetView(static_cast<unsigned>(view)); }
         else if (const auto gender=index(genderButtons_);gender<2) { fitting_.SelectBody(static_cast<unsigned>(gender)); }
         else if (const auto motion=index(motionButtons_);motion<4) { fitting_.SelectMotion(static_cast<unsigned>(motion)); }
         else {
@@ -254,6 +273,8 @@ private:
     std::array<UiId,2> genderButtons_{};
     std::array<std::array<UiId,4>,4> garmentButtons_{};
     std::array<UiId,4> motionButtons_{};
+    std::array<UiId,4> viewButtons_{};
+    unsigned view_=0;
     UiId pause_{},status_{};
 };
 } // namespace
@@ -294,18 +315,15 @@ int main(int argc,char** argv) try {
         else { room.Exercise(); }
         return 0;
     }
-    ViewerOptions options;
+    auto options=studio::Options();
     options.Width=WindowWidth;
     options.Height=WindowHeight;
     options.Title="Minvex | Wardrobe Fitting";
-    options.ClearColor=wardrobe::Backdrop;
-    options.AutoFrame=false;
     options.AutoStudioLighting=false;
-    options.Quality.Overrides.Pbr=true;
-    options.Quality.Overrides.Shadow=ShadowMode::Off;
-    options.Quality.AllowFallback=true;
     Viewer viewer(options);
     FittingRoom room(viewer.GetScene(),viewer.GetUi(),sources,option=="--precise",!windowTest);
+    studio::Lighting(viewer.GetScene());
+    studio::Floor(viewer.GetScene(),-.028f,1.1f);
     Require(viewer.SetCamera(viewer.GetScene().MainCamera));
     if (windowTest) { room.Exercise(true); }
     ViewerRunOptions run;

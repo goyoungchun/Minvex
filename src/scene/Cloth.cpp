@@ -6,6 +6,7 @@
 #include "GarmentBodySurface.h"
 #include "GarmentLayerContact.h"
 #include "HandbagDynamics.h"
+#include "assets/GarmentPatterns.h"
 #include "core/SurfaceMath.h"
 
 #include <algorithm>
@@ -408,8 +409,10 @@ struct ClothInstance {
             }
         }
         if (GuidedSleeves) {
-            const auto width=fit.WidthPercent*.01f*(1+.075f*fit.Size);
-            SleeveSupport=fit.FollowBody ? .62f*std::clamp((1.15f-width)/.15f,0.f,1.f) : 0.f;
+            const auto width=GradePattern(model.Garment->Spec).Width;
+            // The sleeve may grow looser but its crown must still cover the
+            // deltoid. Dropping all support on XL leaves exposed shoulder triangles.
+            SleeveSupport=fit.FollowBody ? std::clamp(.64f-1.65f*(width-1),.38f,.70f) : 0.f;
             // In a closed armpit, nearest points in the *posed* mesh can
             // switch from the ribs to the opposite side of the arm. Retain
             // the wearer's actual rest triangle across that transition.
@@ -2066,6 +2069,22 @@ void Scene::ResetCloth(ObjectId id) {
     cloths_.at(id) = std::move(reset);
 }
 
+void Scene::ResetOutfitCloth(ObjectId wearer) {
+    const auto& model=GetObject(wearer).Model;
+    if (!model || !CanFitGarments(*model)) { throw std::invalid_argument("Select a compatible garment wearer."); }
+    for (const auto id:order_) {
+        if (cloths_.contains(id) && GarmentWearer(GetObject(id))==wearer) { ResetCloth(id); }
+    }
+    // Publish the render proxies in the new pose without advancing the clock.
+    UpdateClothImpl(0,nullptr,wearer);
+}
+
+void Scene::UpdateOutfitCloth(ObjectId wearer,double deltaSeconds) {
+    const auto& model=GetObject(wearer).Model;
+    if (!model || !CanFitGarments(*model)) { throw std::invalid_argument("Select a compatible garment wearer."); }
+    if (deltaSeconds!=0) { UpdateClothImpl(deltaSeconds,nullptr,wearer); }
+}
+
 void Scene::UpdateCloth(double deltaSeconds) {
     UpdateClothImpl(deltaSeconds,nullptr);
 }
@@ -2105,12 +2124,13 @@ void Scene::UpdateClothWithArmIK(double seconds,ObjectId wearer,
     UpdateClothImpl(seconds,nullptr,NoObject,wearer,ClothPass::AfterArmIK);
 }
 
-void Scene::UpdateClothImpl(double deltaSeconds, ClothUpdateTiming* timing, ObjectId fitWearer,
+void Scene::UpdateClothImpl(double deltaSeconds, ClothUpdateTiming* timing, ObjectId wearerFilter,
                             ObjectId armWearer, ClothPass pass) {
     if (!std::isfinite(deltaSeconds) || deltaSeconds < 0) {
         throw std::invalid_argument("Cloth delta must be finite and nonnegative.");
     }
     const double seconds = std::min(deltaSeconds, MaxCatchup);
+    const auto fitWearer=seconds==0 ? wearerFilter : NoObject;
     if (timing) { *timing = {}; }
     if (!HasGarmentDynamics() || (seconds==0 && !fitWearer)) { return; }
     auto* bodyTime = timing ? &timing->BodyCollisionMs : nullptr;
@@ -2176,9 +2196,8 @@ void Scene::UpdateClothImpl(double deltaSeconds, ClothUpdateTiming* timing, Obje
     for (const auto id:order_) {
         const auto& object=GetObject(id);
         const auto wearer=GarmentWearer(object);
-        // A fitting publishes contact-corrected surfaces for one wearer.
-        // Leave time, pin history, and unrelated simulations untouched.
-        if (fitWearer && wearer!=fitWearer) { continue; }
+        // Filter before scheduling steps, contact pairs or handbag updates.
+        if (wearerFilter && wearer!=wearerFilter) { continue; }
         if (cloths_.contains(id) && (!fitWearer || cloths_.at(id)->RenderProxy)) {
             const bool upper=armWearer && wearer==armWearer && WornRegion(object.Model->Garment->Spec)==GarmentRegion::UpperBody;
             if (scheduled(upper)) { ordered.push_back(id); }

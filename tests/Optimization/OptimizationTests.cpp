@@ -6,10 +6,91 @@
 #include <thread>
 using namespace test;
 namespace {
+void TestBusyReload() {
+    TemporaryDirectory temp;
+    const auto file = temp.File("watched.glb");
+    Write(file,Read(Fixture("SharedBox.glb")));
+    lv::Viewer viewer;
+    const auto object = viewer.AddModel(file).Value();
+    const auto original = viewer.GetScene().GetObject(object).Model;
+    viewer.SetHotReload(true).Value();
+    std::vector<lv::AssetLoadId> requests;
+    for (std::size_t i=0; i<lv::AssetLoader::MaxRetainedJobs; ++i) {
+        requests.push_back(viewer.AddModelAsync(Fixture("SharedBox.glb")).Value());
+    }
+    Check(viewer.AddModelAsync(file).Error().Code == lv::ErrorCode::InsufficientResource,
+          "the shared worker is at its retained request limit");
+    std::filesystem::last_write_time(file,std::filesystem::last_write_time(file)+std::chrono::seconds(5));
+    Check(viewer.PollHotReload(0).Value() == 0 && !viewer.GetAssetLoadError().Value(),
+          "an occupied queue defers a file update without reporting an import failure");
+    viewer.CancelModelLoad(requests.back()).Value();
+    const auto deadline = std::chrono::steady_clock::now()+std::chrono::seconds(5);
+    while (viewer.GetScene().GetObject(object).Model == original && std::chrono::steady_clock::now() < deadline) {
+        (void)viewer.PollHotReload(.1).Value();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    const auto current = viewer.GetScene().GetObject(object).Model;
+    Check(current != original && current->Id == original->Id && viewer.GetScene().Size() == 1,
+          "a free slot delivers the deferred change without another file write or metadata scan");
+}
+
+void TestWatchList() {
+    TemporaryDirectory temp;
+    const auto source = temp.File("source.glb"), old = temp.File("first.png"), added = temp.File("second.png");
+    Write(source,"original");
+    Write(old,"texture");
+    auto first = std::make_shared<lv::ModelAsset>();
+    first->Id = 1;
+    first->SourcePath = source;
+    first->Dependencies = {source,old};
+    auto second = std::make_shared<lv::ModelAsset>();
+    second->Id = 2;
+    second->SourcePath = temp.File("other.glb");
+    lv::AssetHotReload watcher;
+    watcher.Watch(first);
+    Write(old,"changed texture");
+    const std::array<lv::ModelHandle,3> models{second,first,first};
+    watcher.Synchronize(models);
+    Check(watcher.Poll(0) == std::vector<lv::AssetId>{1},"a reordered list retains unread events and deduplicates IDs");
+    auto replacement = std::make_shared<lv::ModelAsset>(*first);
+    replacement->Dependencies = {source};
+    replacement->MissingDependencies = {added};
+    watcher.Watch(replacement);
+    Write(old,"removed from the watch list");
+    Check(watcher.Poll(1).empty(),"replacement dependencies do not trigger a spurious second import");
+    Write(added,"restored");
+    Write(source,"updated during import");
+    auto updated = std::make_shared<lv::ModelAsset>(*replacement);
+    updated->Dependencies.push_back(added);
+    updated->MissingDependencies.clear();
+    watcher.Synchronize(std::array<lv::ModelHandle,1>{updated});
+    Check(watcher.Poll(2) == std::vector<lv::AssetId>{1} && watcher.Poll(3).empty(),
+          "source and restored file changes survive publication and are coalesced");
+    const std::array<lv::ModelHandle,2> invalid{second,{}};
+    Rejects([&] { watcher.Synchronize(invalid); },"a missing watch handle is rejected");
+    Write(second->SourcePath,"ignored");
+    Write(added,"modified again");
+    Check(watcher.Poll(4) == std::vector<lv::AssetId>{1},"invalid list preserves the previous watch set");
+    watcher.Watch(second);
+    Write(source,"pending");
+    Write(second->SourcePath,"another update");
+    Check(watcher.PollBatch(5,0).empty(),"zero capacity records edits without consuming them");
+    Write(source,"updated twice");
+    Check(watcher.PollBatch(6,1) == std::vector<lv::AssetId>{1} &&
+          watcher.PollBatch(6,1) == std::vector<lv::AssetId>{2} && watcher.Poll(6).empty(),
+          "a burst drains in order within one polling interval, coalescing repeated writes");
+    Write(added,"awaiting removal");
+    (void)watcher.PollBatch(7,0);
+    watcher.Synchronize({});
+    Write(source,"deleted watch");
+    Check(watcher.Poll(8).empty(),"empty watch list removes every ID and pending change");
+}
 lv::AssetLoadSnapshot Await(lv::AssetLoader& loader,lv::AssetLoadId job) {const auto end=std::chrono::steady_clock::now()+std::chrono::seconds(5);while (std::chrono::steady_clock::now()<end) {const auto s=loader.Poll(job);if (!s) {throw std::runtime_error(s.Error().Message);}if (s.Value().State != lv::AssetLoadState::Importing && s.Value().State != lv::AssetLoadState::Queued) {return s.Value();}std::this_thread::sleep_for(std::chrono::milliseconds(1));}throw std::runtime_error("Async import timed out.");}
 std::vector<std::array<float,9>> Triangles(const lv::MeshData& mesh) {std::vector<std::array<float,9>> result;for (std::size_t i=0;i<mesh.Indices.size();i+=3) {std::array<float,9> t;for (unsigned j=0;j<3;++j) {for (unsigned c=0;c<3;++c) {t[j*3+c]=mesh.Vertices[mesh.Indices[i+j]].Position[c];}}result.push_back(t);}std::sort(result.begin(),result.end());return result;}
 }
 void TestOptimizationContracts() {
+    TestBusyReload();
+    TestWatchList();
     const auto mesh=OptimizationGrid(true);const auto levels=lv::GenerateMeshLods(mesh);Check(levels.size() == 3 && levels.back().Indices.size()<=mesh.Indices.size()/4,"attribute-aware LOD reaches useful reductions without dropping whole disconnected triangles");
     const auto optimized=lv::OptimizeMesh(mesh,levels);Check(Triangles(mesh)==Triangles(optimized.Geometry) && optimized.Geometry.Vertices.size()==mesh.Vertices.size(),"cache/fetch optimization preserves geometry and source vertex population");Check(optimized.CacheMissesAfter<optimized.CacheMissesBefore,"deterministic shuffled grid improves simulated vertex cache locality");
     bool attributes=true;for (const auto& v:optimized.Geometry.Vertices) {attributes&=Near(v.TexCoord[0],(v.Position[0]+1)*.5f) && Near(v.TexCoord[1],(v.Position[1]+1)*.5f);}Check(attributes,"fetch remapping retains UV/position associations");

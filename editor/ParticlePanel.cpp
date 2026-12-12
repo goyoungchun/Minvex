@@ -514,7 +514,6 @@ void EditorUI::FinishParticleEdit(bool cancel) {
 
 void EditorUI::ParticlePanel() {
     if (!particlePanel_) { FinishParticleEdit(); return; }
-    if (particleFocusRequested_) { ImGui::SetNextWindowFocus(); particleFocusRequested_ = false; }
     if (!ImGui::Begin("Particles", &particlePanel_)) { FinishParticleEdit(); ImGui::End(); return; }
     const auto object = Document.Selection();
     if (particleObject_ != object) {

@@ -943,6 +943,30 @@ void FitAndPersistence() {
     test::Check(!restored.Open(path),"a v24 scene cannot silently change its garment fabric");
 }
 
+void IndependentOutfitCloth() {
+    lv::Scene scene;
+    const auto body=lv::MakeHumanModel(lv::HumanPreset::Male);
+    const auto a=scene.AddModel(body);
+    const auto b=scene.AddModel(body,{{2,0,0}});
+    const auto first=scene.WearGarment(a,{});
+    const auto second=scene.WearGarment(b,{});
+    scene.UpdateCloth(1./60);
+    const auto pinned=scene.GetClothSurface(first);
+    const auto before=scene.GetClothSurface(second);
+    const auto revision=before->Revision;
+    scene.UpdateOutfitCloth(b,0);
+    test::Check(scene.GetClothSurface(second)==before && before->Revision==revision,"zero outfit delta is a no-op");
+    scene.UpdateOutfitCloth(b,1./60);
+    test::Check(scene.GetClothSurface(second)->Revision>revision,"selected outfit advances");
+    scene.SetTransform(b,{{4,0,0}});
+    scene.ResetOutfitCloth(b);
+    test::Check(scene.GetClothSurface(second)->WorldBounds.Min.X>2.5f &&
+                scene.GetClothMotion(second)->PeakSpeed==0,"reset follows the moved wearer and clears momentum");
+    test::Check(scene.GetClothSurface(first)==pinned,"changing the second outfit preserves the first surface");
+    test::Rejects([&]{scene.ResetOutfitCloth(second);},"garment is not a wearer");
+    test::Rejects([&]{scene.UpdateOutfitCloth(b,-1);},"outfit delta cannot be negative");
+}
+
 void RefitPreservesClothPins() {
     lv::Scene scene;
     const auto human=scene.AddModel(lv::MakeHumanModel(lv::HumanPreset::Female));
@@ -1646,6 +1670,24 @@ void ImportedWearerFit() {
     scene.SetVisible(shoes,false);
     const auto neutral=scene.EvaluatePose(wearer);
     test::Check(drop(heeled)<drop(neutral)-.04f,"authored heels pitch the feet only while worn");
+    const auto second = scene.AddModel(changed);
+    const auto secondNeutral = scene.EvaluatePose(second);
+    scene.SetVisible(shoes,true);
+    const auto checkStance = [&](float firstDrop, float secondDrop) {
+        const auto items = scene.CollectRenderItems();
+        const auto matches = [&](lv::ObjectId id, float expected) {
+            return std::ranges::any_of(items,[&](const auto& item) {
+                return item.Object == id && item.Pose && test::Near(drop(*item.Pose),expected);
+            });
+        };
+        test::Check(matches(wearer,firstDrop) && matches(second,secondDrop),
+                    "shared bodies resolve shoes per wearer after visibility and parent changes");
+    };
+    checkStance(drop(heeled),drop(secondNeutral));
+    scene.SetParent(shoes,second);
+    checkStance(drop(neutral),drop(scene.EvaluatePose(second)));
+    scene.SetVisible(shoes,false);
+    checkStance(drop(neutral),drop(secondNeutral));
     const auto& bentToes=heeled.Local[toes].Elements;
     const auto& neutralToes=neutral.Local[toes].Elements;
     float rotationChange=0;
@@ -1719,6 +1761,7 @@ int main() {
         BentLegContact(lv::GarmentStyle::PleatedSkirt);
         GarmentLayers();
         FitAndPersistence();
+        IndependentOutfitCloth();
         RefitPreservesClothPins();
         lv::HumanMeasurements invalid;
         invalid.HeightCm = std::numeric_limits<float>::quiet_NaN();

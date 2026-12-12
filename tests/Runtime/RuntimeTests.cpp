@@ -4,7 +4,10 @@
 #include <algorithm>
 #include <thread>
 #if defined(_WIN32)
+#include <sokol_app.h>
 #include <sokol_gfx.h>
+#include <windows.h>
+#undef GetObject
 #endif
 
 using namespace test;
@@ -80,6 +83,10 @@ int main(int argc, char* argv[]) {
     lv::ViewerOptions viewerOptions;
 #if defined(_WIN32)
     std::uint64_t commits=0;
+    std::uint64_t inputEvents=0;
+    unsigned delivered=0;
+    constexpr unsigned messageCount=48;
+    std::jthread messages;
     if (mode == "pacing" || mode == "pacing-vsync") {
         viewerOptions.VSync=mode=="pacing-vsync";
         viewerOptions.Quality=lv::MakeQualityProfile(lv::QualityPreset::Low);
@@ -103,6 +110,9 @@ int main(int argc, char* argv[]) {
     options.AdvanceAnimations = mode != "animation-manual";
     double expectedTime = .5;
     options.OnInput = [&](lv::Viewer& v, const lv::ViewerInputEvent& event) {
+#if defined(_WIN32)
+        ++inputEvents;
+#endif
         if (recursive && event.Key == lv::ViewerKey::Space) {
             const auto reentered = v.ProcessInput(event);
             Check(!reentered && reentered.Error().Code == lv::ErrorCode::InvalidState,"recursive input is rejected without stack overflow");
@@ -116,6 +126,15 @@ int main(int argc, char* argv[]) {
         if ((mode == "pacing" || mode == "pacing-vsync") && info.FrameNumber == 0) {
             Check(sg_add_commit_listener({[](void* data) {++*static_cast<std::uint64_t*>(data);},&commits}),
                 "watch D3D11 swapchain submissions across FPS-capped callbacks");
+            if (mode == "pacing") {
+                // Synchronous window queries must not each submit a cached frame.
+                const auto window = static_cast<HWND>(const_cast<void*>(sapp_win32_get_hwnd()));
+                messages = std::jthread([window,&delivered] {
+                    for (; delivered < messageCount; ++delivered) {
+                        if (!SendMessageTimeoutW(window,WM_NULL,0,0,SMTO_BLOCK,1000,nullptr)) { break; }
+                    }
+                });
+            }
         }
 #endif
         Check(v.IsRunning(),"OnFrame runs while Viewer owns the native loop");
@@ -211,6 +230,12 @@ int main(int argc, char* argv[]) {
     Check(!viewer.IsRunning(),"Run returns with running state cleared");
 #if defined(_WIN32)
     if (mode == "pacing" || mode == "pacing-vsync") {
+        if (messages.joinable()) {
+            messages.join();
+            Check(delivered==messageCount,"synchronous window messages are serviced while waiting for a scene frame");
+        }
+        std::printf("%s: %llu callbacks, %llu submissions, %llu input events\n",
+                    mode.c_str(),callbacks,commits,inputEvents);
         const auto telemetry=viewer.GetTelemetry();
         Check(telemetry && telemetry.Value().Frames.TotalRenderedFrames == callbacks,
             "cached swapchain blits are not counted as new scene frames");

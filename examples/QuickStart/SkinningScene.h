@@ -1,7 +1,10 @@
 #pragma once
 
+#include "FlexCoupling.h"
+#include "Studio.h"
 #include <minvex/Scene.h>
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <numbers>
@@ -39,33 +42,19 @@ inline lv::ObjectId AddArm(lv::Scene& scene) {
     // Each inverse bind converts a model-space bind vertex to the bone's local space.
     model->Skins.push_back({"Arm skin", {root, elbow}, {lv::Mat4::Identity(), elbowBind.InverseAffine()}});
 
-    lv::MeshData ribbon;
-    constexpr float halfWidth = .16f;
-    constexpr std::array<float, 5> positions{0, .75f, elbowX, 1.25f, 2};
-    constexpr std::array<float, 5> elbowWeights{0, 0, .5f, 1, 1};
-    for (std::uint32_t row = 0; row < positions.size(); ++row) {
-        const float weight = elbowWeights[row];
-        for (const float y : {-halfWidth, halfWidth}) {
-            lv::Vertex vertex{};
-            vertex.Position = {positions[row], y, 0};
-            vertex.Normal = {0, 0, 1};
-            vertex.Color = {1, .5f + .35f * weight, .2f, 1};
+    detail::MakeCoupling(*model);
+    for (auto& primitive : model->Meshes.front().Primitives) {
+        // Keep both plugs rigid. Across the flexible boot the elbow's influence
+        // eases from zero to one, reaching exactly half at the bend centre.
+        for (auto& vertex : primitive.Geometry.Vertices) {
+            const auto x = vertex.Position[0];
+            const float t = std::clamp((x-detail::FlexStart)/(detail::FlexEnd-detail::FlexStart),0.f,1.f);
+            const float weight = t*t*(3-2*t);
             vertex.Joints = {0, 1, 0, 0};
             vertex.Weights = {1 - weight, weight, 0, 0};
-            ribbon.Vertices.push_back(vertex);
-        }
-        if (row > 0) {
-            const auto previous = 2 * (row - 1);
-            ribbon.Indices.insert(ribbon.Indices.end(),
-                {previous, previous + 2, previous + 1, previous + 1, previous + 2, previous + 3});
         }
     }
-    model->Meshes.push_back({"Arm ribbon", {{std::move(ribbon), 0, true}}});
     model->Parts.push_back({0, lv::Mat4::Identity(), meshNode, 0});
-    lv::MaterialAsset material;
-    material.Shading = lv::ShadingModel::Unlit;
-    model->Materials.push_back(material);
-    model->ModelBounds = {{0, -halfWidth, 0}, {2, halfWidth, 0}};
 
     const float halfBend = std::numbers::pi_v<float> / 4; // 90 degrees around +Z.
     lv::AnimationTrack bend;
@@ -81,10 +70,65 @@ inline lv::ObjectId AddArm(lv::Scene& scene) {
 
     lv::ValidateModel(*model); // Validate geometry, hierarchy, palette and clip before publishing.
     const auto arm = scene.AddModel(std::move(model));
-    scene.MainCamera.Position = {1, .4f, 4};
-    scene.MainCamera.Target = {1, .4f, 0};
+    scene.MainCamera.Position = {3.12f, 1.61f, 4.5f};
+    scene.MainCamera.Target = {.92f, .24f, 0};
     scene.MainCamera.Projection = lv::CameraProjection::Orthographic;
-    scene.MainCamera.OrthographicHeight = 2.2f;
+    scene.MainCamera.OrthographicHeight = 2.f;
+    return arm;
+}
+
+// Keep the fixture out of the skin. Only the flexible coupling is animated.
+inline lv::ObjectId Build(lv::Scene& scene) {
+    const auto arm = AddArm(scene);
+    scene.SetName(arm,"Flex coupling");
+    studio::Lighting(scene);
+    constexpr studio::Color graphite{.06f,.085f,.115f,1}, alloy{.43f,.52f,.61f,1},
+                            black{.014f,.025f,.037f,1}, amber{1,.26f,.025f,1};
+    studio::Parts jig;
+    studio::Backdrop(scene,{.94f,-.38f,0},2.1f);
+    jig.Box({.94f,-.359f,0},{2.69f,.042f,.84f},black,.014f,.32f);
+    jig.Box({.94f,-.303f,0},{2.73f,.08f,.88f},graphite,.019f,.56f);
+    for (float z : {-.33f,.33f}) {
+        jig.Box({.95f,-.261f,z},{2.58f,.005f,.031f},black,.002f,.62f);
+        jig.Box({.95f,-.258f,z},{2.50f,.004f,.009f},alloy,.001f,.7f);
+    }
+    // A split mounting plate grips the fixed ferrule at X = 0.1.
+    jig.Box({.10f,-.156f,0},{.24f,.211f,.447f},graphite,.023f,.38f);
+    jig.Cylinder({.10f,0,0},.225f,.24f,graphite,.38f,.35f,
+                 studio::Rotate({0,0,1},studio::Pi/2),.009f,.173f);
+    for (float side : {-1.f,1.f}) {
+        jig.Box({.10f,-.213f,side*.205f},{.345f,.10f,.135f},graphite,.014f,.55f);
+        for (float x : {-.015f,.215f}) {
+            jig.Cylinder({x,-.16f,side*.237f},.025f,.018f,alloy,.72f,.31f,{},.003f);
+            jig.Cylinder({x,-.15f,side*.237f},.012f,.003f,black);
+        }
+    }
+    // A 0.05-unit pitch along the rail makes the tip's travel easy to read.
+    for (int i=0; i<=40; ++i) {
+        const bool major = i%5 == 0;
+        jig.Box({i*.05f,-.301f,.441f},{major ? .006f : .003f,major ? .038f : .018f,.003f},
+                i%20==0 ? amber : alloy);
+    }
+    // The gauge sits behind the socket. Align its centre with the elbow
+    // along the initial orthographic view so the tip tracks the scale.
+    constexpr float z = -.28f, radius = 1.10f;
+    constexpr float cx = 1+z*2.2f/4.5f, cy = z*1.37f/4.5f;
+    jig.Box({cx+radius,-.175f,z},{.107f,.19f,.093f},graphite,.01f,.41f);
+    jig.Box({cx+radius,-.24f,z},{.23f,.05f,.15f},black,.007f,.35f);
+    const auto scale = [&](float degrees, lv::Vec3 size, float front, studio::Color color) {
+        const float angle = degrees*studio::Pi/180;
+        jig.Box({cx+radius*std::cos(angle),cy+radius*std::sin(angle),z+front},
+                size,color,0,.22f,.43f,studio::Rotate({0,0,1},angle));
+    };
+    for (int i=0; i<90; ++i) {
+        scale(i+.5f,{.085f,.021f,.039f},0,graphite);
+    }
+    for (int i=0; i<=90; i+=3) {
+        const bool major = i%15 == 0;
+        scale(float(i),{major ? .065f : .034f,major ? .012f : .006f,.003f},.021f,
+              i%45==0 ? amber : alloy);
+    }
+    jig.Add(scene,"Calibrated coupling fixture");
     return arm;
 }
 } // namespace skinning

@@ -16,6 +16,137 @@ void Check(bool condition,const char* message) {
     if (!condition) { throw std::runtime_error(message); }
 }
 
+void Handling(const std::filesystem::path& path,lv::VehicleLayout layout) {
+    auto vehicle=Require(lv::VehicleSimulation::Load(path,layout));
+    const bool car=layout==lv::VehicleLayout::Car;
+    const auto start=[&](double grip=.95) {
+        vehicle.Reset();
+        const auto initial=vehicle.Telemetry();
+        Check(initial.Distance==0 && initial.Steering==0 && !initial.ChangingDirection &&
+              initial.GroundedWheels==0 && initial.NormalLoad==0,"Reset must clear travel, steering and tire contact.");
+        Require(vehicle.SetRoadGrip(grip));
+        Require(vehicle.Step(450));
+    };
+    const auto advance=[&](lv::VehicleControls controls,std::size_t ticks) {
+        Require(vehicle.SetControls(controls));
+        Require(vehicle.Step(ticks));
+        return vehicle.Telemetry();
+    };
+    start();
+    const auto settled=vehicle.Telemetry();
+    double load=0;
+    for (const auto& wheel:vehicle.Wheels()) {
+        Check(wheel.RoadLoad>10 && wheel.RoadLoad<=wheel.NormalLoad,"Each tire should be resting on the road.");
+        load+=wheel.RoadLoad;
+    }
+    Check(settled.GroundedWheels==(car ? 4u : 2u) && std::abs(settled.NormalLoad-load)<1e-6,
+          "Grounded wheel count or load does not match the wheel snapshots.");
+    Require(vehicle.SetControls({.Throttle=.45,.Steering=.5}));
+    const auto invalid=std::numeric_limits<double>::infinity();
+    Check(!vehicle.SetControls({.Steering=invalid}) && !vehicle.SetControls({.Brake=-.1}) &&
+          !vehicle.SetRoadGrip(invalid) && vehicle.RoadGrip()==.95,"Invalid input must not change control settings.");
+    Require(vehicle.Step(0));
+    Check(!vehicle.Step(10001) && vehicle.Telemetry().Distance==settled.Distance && vehicle.Telemetry().Steering==0,
+          "Refreshing or rejecting a step must not change the steering rack or distance.");
+    Require(vehicle.Step(600));
+    const auto entire=vehicle.Telemetry();
+    Check(entire.ForwardSpeed>.5 && entire.Steering>.4,"Rejected driver input replaced a valid command.");
+    start();
+    Require(vehicle.SetControls({.Throttle=.45,.Steering=.5}));
+    double distance=0;
+    for (int i=0;i<60;++i) {
+        const auto a=vehicle.Chassis().Pose.Position;
+        Require(vehicle.Step(10));
+        const auto b=vehicle.Chassis().Pose.Position;
+        distance+=std::hypot(b.X-a.X,b.Z-a.Z);
+    }
+    const auto split=vehicle.Telemetry();
+    Check(std::abs(split.Distance-entire.Distance)<1e-6 && std::abs(split.ForwardSpeed-entire.ForwardSpeed)<1e-6 &&
+          std::abs(split.Distance-settled.Distance-distance)<.01,"Travel must track the horizontal path independent of tick grouping.");
+
+    for (const double direction:{1.,-1.}) {
+        start();
+        const auto rolling=advance({.Throttle=direction*.7},500);
+        const auto braking=advance({.Throttle=-direction*.7},15);
+        Check(rolling.ForwardSpeed*direction>1 && braking.ChangingDirection && braking.ForwardSpeed*direction>0 &&
+              std::abs(braking.ForwardSpeed)<std::abs(rolling.ForwardSpeed),"Opposite throttle must slow the vehicle before reversal.");
+        for (const auto& wheel:vehicle.Wheels()) {
+            Check(wheel.MotorTorque*direction<0,"Every wheel must brake on a direction change.");
+        }
+        const auto reversed=advance({.Throttle=-direction*.7},825);
+        Check(!reversed.ChangingDirection && reversed.ForwardSpeed*direction<-.8 && reversed.Distance>rolling.Distance+.5,
+              "Holding opposite throttle must reverse the vehicle without subtracting travel.");
+        const auto stopped=advance({.Throttle=-direction*.7,.Brake=1},625);
+        const auto held=advance({.Throttle=-direction,.Brake=.25},200);
+        Check(std::abs(stopped.ForwardSpeed)<.04 && std::abs(held.ForwardSpeed)<.04,
+              "Brakes must stop either direction and override a simultaneous drive command.");
+
+        for (const double turn:{1.,-1.}) {
+            start();
+            const lv::VehicleControls input{direction*.6,turn,0};
+            const auto onset=advance(input,25);
+            Check(std::abs(onset.Steering-turn*.2)<1e-6,"Steering must slew at four normalized units per second.");
+            const auto corner=advance(input,650);
+            Check(corner.YawRate*direction*turn>.12 && corner.LateralSpeed*direction*turn>.08,
+                  "Turning and lateral motion must follow both steering and travel direction.");
+            const auto curved=advance(input,350);
+            Check(curved.ForwardSpeed*direction>1.5 && std::abs(curved.ForwardSpeed-vehicle.Chassis().LinearVelocity.X)>.08,
+                  "Signed speed must be measured in the turning chassis frame, not along world X.");
+            const auto centred=advance({.Throttle=direction*.6},250);
+            Check(std::abs(centred.Steering)<1e-6,"Releasing the steering should recenter the rack.");
+        }
+
+        double spin[2]{};
+        for (const bool assist:{false,true}) {
+            vehicle.SetTractionAssist(assist);
+            start(.10);
+            Check(vehicle.TractionAssist()==assist,"Reset must preserve the traction setting.");
+            const auto launched=advance({.Throttle=direction},800);
+            const auto wheel=vehicle.Wheels().back();
+            spin[assist]=std::abs(wheel.SpinRate);
+            if (assist) {
+                Check(launched.ForwardSpeed*direction>.4 && spin[1]<10 && spin[1]<spin[0]*.2,
+                      "Assisted tires should limit wheelspin while moving in the requested direction on low grip.");
+                const auto slow=advance({.Brake=1},160);
+                Check(std::abs(slow.ForwardSpeed)<std::abs(launched.ForwardSpeed)*.85,"Low-grip braking should still slow the chassis.");
+            }
+        }
+        std::printf("%s: %.3f -> %.3f -> %.3f m/s, path %.3f m, low-grip spin %.2f -> %.2f rad/s\n",
+                    car?"Car":"Motorcycle",rolling.ForwardSpeed,reversed.ForwardSpeed,stopped.ForwardSpeed,
+                    stopped.Distance,spin[0],spin[1]);
+    }
+    double noAssistSlip=0;
+    for (const bool assist:{false,true}) {
+        vehicle.SetTractionAssist(assist);
+        start();
+        const auto fast=advance({.Throttle=-.65},1600);
+        Require(vehicle.SetRoadGrip(.1));
+        advance({.Brake=1},60);
+        double slip=0, samples=0;
+        for (int i=0;i<80;++i) {
+            Require(vehicle.Step());
+            for (const auto& wheel:vehicle.Wheels()) {
+                if (wheel.RoadLoad>0) {
+                    slip+=wheel.SlipSpeed;
+                    ++samples;
+                } else {
+                    Check(wheel.SlipSpeed==0,"Airborne tires cannot report road slip.");
+                }
+            }
+        }
+        const auto wet=vehicle.Telemetry();
+        Check(samples>20 && wet.ForwardSpeed>fast.ForwardSpeed,"Braking should decelerate even on a low-grip surface.");
+        slip/=samples;
+        if (!assist) { noAssistSlip=slip; }
+        else {
+            std::printf("Wet braking: mean tire slip %.2f -> %.2f m/s\n",noAssistSlip,slip);
+            Check(slip<noAssistSlip*.8,"Brake assistance must reduce wheel lock on the low-grip road.");
+        }
+        const auto steer=advance({.Steering=1},125);
+        Check(steer.Steering>0 && steer.Steering<.96,"High-speed steering must stay below full lock.");
+    }
+}
+
 void Car(const std::filesystem::path& path) {
     auto car=Require(lv::VehicleSimulation::Load(path,lv::VehicleLayout::Car));
     Check(!car.SetRoadGrip(-.1) && !car.SetControls({std::numeric_limits<double>::quiet_NaN(),0,0}),"Invalid driver inputs should fail.");
@@ -106,6 +237,8 @@ int main(int argc,char** argv) try {
     Check(argc==3,"Provide the car and motorcycle MJCF files.");
     Car(argv[1]);
     Motorcycle(argv[2]);
+    Handling(argv[1],lv::VehicleLayout::Car);
+    Handling(argv[2],lv::VehicleLayout::Motorcycle);
     return 0;
 } catch (const std::exception& error) {
     std::fprintf(stderr,"%s\n",error.what());
