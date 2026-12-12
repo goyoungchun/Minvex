@@ -848,17 +848,21 @@ if(BUILD_TESTING)
             "${CMAKE_CURRENT_SOURCE_DIR}/examples/assets/SharedBox.glb" "${_handoff_dir}")
         set_tests_properties(integration.scene_handoff.create PROPERTIES FIXTURES_SETUP scene_handoff TIMEOUT 45)
     endif()
+    # These two tests simulate hundreds of cloth frames. Keep the same frames
+    # and assertions in unoptimized Debug builds, including multi-config builds.
+    set(_wardrobe_simulation_timeout "$<IF:$<CONFIG:Debug>,1200,90>")
     if(TARGET minvex_wardrobe_reference)
         add_test(NAME scene.wardrobe_reference COMMAND minvex_wardrobe_reference
             "${CMAKE_CURRENT_SOURCE_DIR}/examples/assets"
             "${CMAKE_CURRENT_SOURCE_DIR}/examples/assets/WardrobeReference.mvxscene.json" --check)
-        set_tests_properties(scene.wardrobe_reference PROPERTIES TIMEOUT 90)
+        set_tests_properties(scene.wardrobe_reference PROPERTIES TIMEOUT "${_wardrobe_simulation_timeout}")
     endif()
     if(TARGET minvex_wardrobe_fitting)
         add_test(NAME scene.wardrobe_fitting.controls COMMAND minvex_wardrobe_fitting --exercise)
         add_test(NAME scene.wardrobe_fitting.sample COMMAND minvex_wardrobe_fitting --check-example
             "${CMAKE_CURRENT_SOURCE_DIR}/examples/assets/WardrobeFitting.mvxscene.json")
-        set_tests_properties(scene.wardrobe_fitting.controls scene.wardrobe_fitting.sample PROPERTIES TIMEOUT 90)
+        set_tests_properties(scene.wardrobe_fitting.controls PROPERTIES TIMEOUT "${_wardrobe_simulation_timeout}")
+        set_tests_properties(scene.wardrobe_fitting.sample PROPERTIES TIMEOUT 90)
     endif()
     if(MINVEX_ENABLE_RENDER_SMOKE_TEST)
         if(TARGET minvex_wardrobe_fitting)

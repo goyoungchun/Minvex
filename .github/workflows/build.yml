@@ -135,7 +135,7 @@ jobs:
       - name: Build C++ and HLSL/Metal shaders
         run: cmake --build out/ci --config ${{ matrix.configuration }} --parallel 4
       - name: CPU regression tests (desktop smoke is opt-in)
-        run: ctest --test-dir out/ci --build-config ${{ matrix.configuration }} --no-tests=error --output-on-failure
+        run: ctest --test-dir out/ci --build-config ${{ matrix.configuration }} --parallel 4 --no-tests=error --output-on-failure
       - uses: actions/checkout@v6
         if: runner.os == 'Windows' && matrix.configuration == 'Debug'
         with:
