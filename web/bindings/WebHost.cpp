@@ -125,7 +125,7 @@ class WebHost {
     }
     Json Quality() {
         const auto& q=surface_->Quality();const auto& e=*q.Effective;Json changes=Json::array();for (const auto& a:q.Adjustments) {changes.push_back({{"field",a.Field},{"reason",a.Reason}});}
-        return {{"pbr",e.Pbr},{"shadow",static_cast<int>(e.Shadow)},{"postProcessing",e.PostProcessing},{"fxaa",e.Fxaa},{"msaaSamples",e.MsaaSamples},{"width",q.RenderWidth},{"height",q.RenderHeight},{"adjustments",changes},{"backend","WebGL2"},{"gpuSkinning",true},{"morph","CPU"},{"maxSkinJoints",lv::detail::ShaderSkinJoints}};
+        return {{"pbr",e.Pbr},{"shadow",static_cast<int>(e.Shadow)},{"postProcessing",e.PostProcessing},{"fxaa",e.Fxaa},{"msaaSamples",e.MsaaSamples},{"width",q.RenderWidth},{"height",q.RenderHeight},{"adjustments",changes},{"backend","WebGL2"},{"gpuSkinning",true},{"morph","CPU"},{"maxSkinJoints",lv::detail::ShaderSkinJoints},{"maxCpuSkinJoints",lv::MaxSkinJoints}};
     }
     Json Execute(const Json& r) {
         const auto op=r.at("op").get<std::string>();if (op=="dispose") {Dispose();return nullptr;}
@@ -160,10 +160,18 @@ class WebHost {
             Check(InvokeSceneCallback("Web scene command failed",sceneCallbacks_.OnCommand,world_,name,payload));
             return nullptr;
         }
+        if (op=="sceneQuery") {
+            if (!sceneCallbacks_.OnQuery) {
+                Fail(lv::ErrorCode::UnsupportedFeature,"No C++ Web scene query handler is registered.");
+            }
+            const auto& name=r.at("name").get_ref<const std::string&>();
+            if (name.empty() || name.size()>128) { throw std::invalid_argument("Scene query name must be 1..128 UTF-8 bytes."); }
+            return Check(InvokeSceneCallback("Web scene query failed",sceneCallbacks_.OnQuery,std::as_const(world_),name));
+        }
         if (op=="load") {
             if (world_.Size()>=256) {Fail(lv::ErrorCode::InsufficientResource,"Web Scene object limit reached.");}
             lv::ImportSettings settings;settings.MaxFileBytes=64*1024*1024;settings.MaxResourceBytes=128*1024*1024;settings.MaxVertices=500000;settings.MaxIndices=1500000;settings.MaxNodes=8192;settings.MaxImageDimension=4096;
-            auto model=assets_.LoadModel(r.at("path").get<std::string>(),settings);assets_.Clear();for (const auto& skin:model->Skins) {if (skin.Joints.size()>lv::detail::ShaderSkinJoints) {Fail(lv::ErrorCode::UnsupportedFeature,"WebGL2 supports at most 48 joints per skin.");}}const auto id=world_.AddModel(std::move(model));world_.MainCamera=lv::detail::FitSceneCamera(world_,float(width_)/height_);return Info(world_.GetObject(id));
+            auto model=assets_.LoadModel(r.at("path").get<std::string>(),settings);assets_.Clear();const auto id=world_.AddModel(std::move(model));world_.MainCamera=lv::detail::FitSceneCamera(world_,float(width_)/height_);return Info(world_.GetObject(id));
         }
         if (op=="quality") {if (lost_) {Fail(lv::ErrorCode::InvalidState,"Restore the context before applying quality.");}auto q=Profile(r.at("value"));Current();Check(surface_->ApplyQuality(q,world_,width_,height_));profile_=std::move(q);return Quality();}
         if (op=="getQuality") {if (lost_) {Fail(lv::ErrorCode::InvalidState,"Context is lost.");}return Quality();}
@@ -184,11 +192,13 @@ class WebHost {
             if (lost_ || emscripten_is_webgl_context_lost(context_)) {Fail(lv::ErrorCode::InvalidState,"Context is lost.");}Current();const auto dt=r.value("dt",0.0);if (!std::isfinite(dt) || dt<0 || dt>1) {throw std::invalid_argument("Frame delta must be in [0,1].");}
             const int w=r.contains("width") ? Integer<int>(r.at("width")):width_,h=r.contains("height") ? Integer<int>(r.at("height")):height_;if (w<1 || h<1 || w>8192 || h>8192) {throw std::invalid_argument("Invalid Canvas extent.");}
             if (w!=width_ || h!=height_) {Check(surface_->Resize(world_,w,h));width_=w;height_=h;}
-            world_.UpdateAnimations(dt);world_.AdvanceAtmosphere(dt);world_.AdvanceWater(dt);now_+=dt;
+            if (sceneCallbacks_.AdvanceAnimations) { world_.UpdateAnimations(dt); }
+            world_.AdvanceAtmosphere(dt);world_.AdvanceWater(dt);now_+=dt;
             if (sceneCallbacks_.OnFrame) {
                 const lv::ViewerFrameInfo frame{frameNumber_++,dt,width_,height_};
                 InvokeSceneCallback("Web scene frame callback failed",sceneCallbacks_.OnFrame,world_,frame);
             }
+            if (sceneCallbacks_.AdvanceCloth && world_.HasGarmentDynamics()) { world_.UpdateCloth(dt); }
             const bool rendered=surface_->Render(world_,now_,r.value("force",false),{.025f,.035f,.055f,1});
             sg_pass pass{};pass.swapchain.width=width_;pass.swapchain.height=height_;pass.swapchain.sample_count=1;pass.swapchain.color_format=SG_PIXELFORMAT_RGBA8;pass.swapchain.depth_format=SG_PIXELFORMAT_DEPTH_STENCIL;pass.swapchain.gl.framebuffer=0;pass.action.colors[0].load_action=SG_LOADACTION_DONTCARE;
             sg_begin_pass(pass);surface_->Present();sg_end_pass();sg_commit();if (emscripten_is_webgl_context_lost(context_)) {Fail(lv::ErrorCode::InvalidState,"Context is lost.");}if (graphicsError_) {Fail(lv::ErrorCode::Rendering,"WebGL2 reported a graphics resource or shader error.");}

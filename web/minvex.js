@@ -134,6 +134,7 @@ class Viewer {
   setCamera(value) { return this.command({...value, op: 'camera'}); }
   frameScene() { return this.command({op: 'frame'}); }
   sceneCommand(name, payload = '') { this.command({op: 'sceneCommand', name, payload}); }
+  sceneQuery(name) { return this.command({op: 'sceneQuery', name}); }
   #handleLoss() {
     if (this.#lost || this.disposed) return;
     this.#resume = this.#running; this.#pauseLoop(); this.#lost = true;

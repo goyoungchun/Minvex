@@ -50,6 +50,14 @@ jobs:
           cmake --build out/web-ci --target minvex_web --parallel 4
           cmake -E copy examples/QuickStart/Web.html out/web-ci/web/procedural.html
           node web/tests/browser.mjs
+      - name: Build and test the WebGL2 wardrobe fitting example
+        env:
+          MINVEX_WEB_DIR: out/web-ci/web
+        run: |
+          source ./out/emsdk/emsdk_env.sh
+          emcmake cmake -S . -B out/web-ci -DMINVEX_WEB_SCENE_SOURCES= -DMINVEX_WEB_WARDROBE_FITTING=ON
+          cmake --build out/web-ci --target minvex_web --parallel 4
+          node web/tests/wardrobe.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: Minvex-WebAssembly
@@ -151,3 +159,44 @@ jobs:
         if: runner.os == 'Windows' && matrix.configuration == 'Release'
         shell: pwsh
         run: ./tests/Release/ToolChecks.ps1 -OutputRoot out/tool-checks
+  vehicle-dynamics:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Prepare verified MuJoCo SDK
+        shell: pwsh
+        run: |
+          $metadata = (Get-Content -Raw third_party/versions.json | ConvertFrom-Json -AsHashtable).mujoco
+          $platform = if ($IsMacOS) { 'macos-universal2.dmg' } else { 'windows-x86_64.zip' }
+          $file = "mujoco-$($metadata.version)-$platform"
+          $archive = Join-Path $env:RUNNER_TEMP $file
+          $root = Join-Path $env:RUNNER_TEMP 'minvex-mujoco'
+          $downloadUrl = $metadata.source.Replace('/releases/tag/', '/releases/download/') + "/$file"
+          Invoke-WebRequest -Uri $downloadUrl -OutFile $archive
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $metadata.sha256[$file]) {
+            throw 'MuJoCo archive checksum mismatch.'
+          }
+          New-Item -ItemType Directory -Path $root -Force | Out-Null
+          if ($IsMacOS) {
+            hdiutil attach -readonly -nobrowse -mountpoint $root $archive
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else { Expand-Archive -LiteralPath $archive -DestinationPath $root }
+          "MINVEX_CI_MUJOCO_ROOT=$root" >> $env:GITHUB_ENV
+      - name: Build vehicle dynamics and native viewer
+        shell: pwsh
+        run: |
+          $options = @('-S', '.', '-B', 'out/vehicle-ci', '-DCMAKE_BUILD_TYPE=Release', '-DBUILD_TESTING=ON',
+            '-DMINVEX_BUILD_VEHICLES=ON', '-DMINVEX_BUILD_EDITOR=OFF', '-DMINVEX_INSTALL=OFF',
+            "-DMINVEX_MUJOCO_ROOT=$env:MINVEX_CI_MUJOCO_ROOT")
+          if ($IsMacOS) { $options += @('-DCMAKE_OSX_ARCHITECTURES=arm64', '-DCMAKE_OSX_DEPLOYMENT_TARGET=14.0') }
+          else { $options += @('-A', 'x64') }
+          cmake @options
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build out/vehicle-ci --config Release --target minvex_vehicle_tests minvex_vehicle_demo --parallel 4
+          exit $LASTEXITCODE
+      - name: Verify vehicle dynamics without a window
+        run: ctest --test-dir out/vehicle-ci -C Release -R "^vehicle\.dynamics$" --output-on-failure

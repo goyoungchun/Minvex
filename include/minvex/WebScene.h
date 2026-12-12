@@ -14,6 +14,11 @@ struct WebSceneCallbacks {
     std::function<void(Scene&, const ViewerFrameInfo&)> OnFrame;
     // Handles JavaScript viewer.sceneCommand(name, payload). Views are call-local.
     std::function<Result<void>(Scene&, std::string_view name, std::string_view payload)> OnCommand;
+    // Set false when OnFrame owns the corresponding update, as in ViewerRunOptions.
+    bool AdvanceAnimations = true;
+    bool AdvanceCloth = true;
+    // Returns application-defined UTF-8 data to viewer.sceneQuery(name).
+    std::function<Result<std::string>(const Scene&, std::string_view name)> OnQuery{};
 };
 
 // Define once in the sources supplied through MINVEX_WEB_SCENE_SOURCES.

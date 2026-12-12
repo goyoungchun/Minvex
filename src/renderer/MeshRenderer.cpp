@@ -427,7 +427,11 @@ void MeshRenderer::DrawPrepared(const Mat4& model,const Mat4& viewProjection,mat
         bindings.views[VIEW_local_shadow_texture]=atlas ? atlas->Texture:fallback_->View;bindings.samplers[SMP_local_shadow_sampler]=atlas ? atlas->Sampler:fallback_->Nearest;
     }
 #if defined(__EMSCRIPTEN__)
-    if (morphCount_) {bindings.vertex_buffers[0]=WebMorph(lighting);}
+    const auto cpuPalette=palette.size()>ShaderSkinJoints ? palette : std::span<const Mat4>{};
+    if (!lighting.VertexOverride.id && (morphCount_ || !cpuPalette.empty())) {
+        bindings.vertex_buffers[0]=WebDeformation(lighting,cpuPalette);
+        if (!cpuPalette.empty()) { palette={}; }
+    }
 #else
     if (morphCount_) {bindings.views[VIEW_morph_data]=morphView_;}
 #endif
@@ -567,7 +571,13 @@ void MeshRenderer::DrawShadow(const Mat4& model,const Mat4& lightViewProjection,
     sg_bindings b{};b.vertex_buffers[0]=instances.VertexOverride.id ? instances.VertexOverride : vertices_;b.index_buffer=indices_;b.views[VIEW_mask_texture]=texture.id ? texture:fallback_->View;b.samplers[SMP_mask_sampler]=sampler.id ? sampler:fallback_->Linear;
     shadow_params_t params{};params.light_mvp=lightViewProjection*model;params.shadow_world=model;shadow_material_t mask{};mask.shadow_mask={material.AlphaCutoff,material.BaseColor[3],0,0};mask.shadow_origin_range=radial;
     mask.section_plane={instances.Section.X,instances.Section.Y,instances.Section.Z,instances.Section.W};
-#if !defined(__EMSCRIPTEN__)
+#if defined(__EMSCRIPTEN__)
+    const auto cpuPalette=palette.size()>ShaderSkinJoints ? palette : std::span<const Mat4>{};
+    if (!instances.VertexOverride.id && (morphCount_ || !cpuPalette.empty())) {
+        b.vertex_buffers[0]=WebDeformation(instances,cpuPalette);
+        if (!cpuPalette.empty()) { palette={}; }
+    }
+#else
     if (morphCount_) {b.views[VIEW_morph_data]=morphView_;}
 #endif
     const bool instanced=instances.InstanceCount>0;
@@ -618,28 +628,88 @@ void MeshRenderer::Shutdown() noexcept {
 }
 
 #if defined(__EMSCRIPTEN__)
-sg_buffer MeshRenderer::WebMorph(const MeshLighting& lighting) const {
-    auto& stream=webStreams_[{lighting.Object,lighting.Node}];
-    if (!stream.Buffer.id) {
-        if (WebMorphBytes()>64ull*1024*1024) {throw std::length_error("Web Morph stream budget exceeded.");}
-        sg_buffer_desc d{};d.size=morphVertices_*sizeof(Vertex);d.usage.write_transient=true;d.label="web-morph-instance";stream.Buffer=sg_make_buffer(d);
-        if (sg_query_buffer_state(stream.Buffer)!=SG_RESOURCESTATE_VALID) {throw std::runtime_error("Cannot create Web Morph stream.");}
+namespace {
+void SkinWebVertex(Vertex& vertex,std::span<const Mat4> palette) {
+    Mat4 skin;
+    for (std::size_t i=0;i<vertex.Weights.size();++i) {
+        const auto weight=vertex.Weights[i];
+        if (weight==0) { continue; }
+        if (vertex.Joints[i]>=palette.size()) { throw std::invalid_argument("Vertex joint exceeds the skin palette."); }
+        const auto& joint=palette[vertex.Joints[i]].Elements;
+        for (std::size_t k=0;k<joint.size();++k) { skin.Elements[k]+=weight*joint[k]; }
     }
-    if (stream.Weights.size()!=lighting.MorphWeights.size() || !std::equal(stream.Weights.begin(),stream.Weights.end(),lighting.MorphWeights.begin())) {
-        const auto deformed=EvaluateMorph(*webSource_,lighting.MorphWeights);stream.Vertices.resize(morphVertices_);
-        for (std::size_t i=0;i<morphVertices_;++i) {stream.Vertices[webRemap_[i]]=deformed.Vertices[i];}
+    const auto& m=skin.Elements;
+    const auto point=skin.TransformPoint({vertex.Position[0],vertex.Position[1],vertex.Position[2]});
+    vertex.Position={point.X,point.Y,point.Z};
+    const auto direction=[](const auto& data,Vec3 x,Vec3 y,Vec3 z) {
+        return Vec3{data[0]*x.X+data[1]*y.X+data[2]*z.X,data[0]*x.Y+data[1]*y.Y+data[2]*z.Y,
+                    data[0]*x.Z+data[1]*y.Z+data[2]*z.Z};
+    };
+    const Vec3 x{m[0],m[1],m[2]},y{m[4],m[5],m[6]},z{m[8],m[9],m[10]};
+    const auto a=LightCross(y,z),b=LightCross(z,x),c=LightCross(x,y);
+    const float det=x.X*a.X+x.Y*a.Y+x.Z*a.Z;
+    auto normal=direction(vertex.Normal,x,y,z);
+    if (std::abs(det)>1e-8f) {
+        normal=direction(vertex.Normal,a,b,c);
+        normal={normal.X/det,normal.Y/det,normal.Z/det};
+    }
+    if (normal.X*normal.X+normal.Y*normal.Y+normal.Z*normal.Z>=1e-8f) {
+        vertex.Normal={normal.X,normal.Y,normal.Z};
+    }
+    const auto tangent=direction(vertex.Tangent,x,y,z);
+    vertex.Tangent={tangent.X,tangent.Y,tangent.Z,vertex.Tangent[3]*((det>0)-(det<0))};
+}
+}
+
+sg_buffer MeshRenderer::WebDeformation(const MeshLighting& lighting,std::span<const Mat4> cpuPalette) const {
+    if (!webSource_) { throw std::logic_error("Web deformation requires its immutable source primitive."); }
+    const auto key=std::pair{lighting.Object,lighting.Node};
+    auto entry=webStreams_.find(key);
+    if (entry==webStreams_.end()) {
+        constexpr std::uint64_t maxStreamBytes=64ull*1024*1024;
+        const auto bytes=morphVertices_*sizeof(Vertex);
+        if (WebDeformationBytes()+bytes>maxStreamBytes) { throw std::length_error("Web deformation stream budget exceeded."); }
+        entry=webStreams_.try_emplace(key).first;
+        auto& buffer=entry->second.Buffer;
+        sg_buffer_desc d{};
+        d.size=bytes;
+        d.usage.write_transient=true;
+        d.label="web-deformed-instance";
+        buffer=sg_make_buffer(d);
+        const auto state=sg_query_buffer_state(buffer);
+        if (state!=SG_RESOURCESTATE_VALID) {
+            const auto id=buffer.id;
+            if (id) { sg_destroy_buffer(buffer); }
+            webStreams_.erase(entry);
+            RequireGpuResource(state,id,BufferPool,"Web deformation buffer");
+        }
+    }
+    auto& stream=entry->second;
+    // Reuse the upload for all shadow, reflection and color passes of this frame.
+    const auto frame=sg_query_stats().prev_frame.frame_index;
+    if (stream.Frame==frame) { return stream.Buffer; }
+    if (!cpuPalette.empty() || stream.Vertices.empty() || !std::ranges::equal(stream.Weights,lighting.MorphWeights)) {
+        const auto morphed=morphCount_ ? EvaluateMorph(*webSource_,lighting.MorphWeights) : MeshData{};
+        const auto& vertices=morphCount_ ? morphed.Vertices : webSource_->Geometry.Vertices;
+        stream.Vertices.resize(morphVertices_);
+        for (std::size_t i=0;i<morphVertices_;++i) {
+            auto& vertex=stream.Vertices[webRemap_[i]];
+            vertex=vertices[i];
+            if (!cpuPalette.empty()) { SkinWebVertex(vertex,cpuPalette); }
+        }
         stream.Weights.assign(lighting.MorphWeights.begin(),lighting.MorphWeights.end());
     }
-    // cur_frame's index is populated only during commit; the completed frame
-    // index is the stable marker for all draws until the next commit.
-    const auto frame=sg_query_stats().prev_frame.frame_index;
-    if (stream.Frame!=frame) {sg_write_buffer_desc write{};write.src.data={stream.Vertices.data(),stream.Vertices.size()*sizeof(Vertex)};write.dst.buffer=stream.Buffer;sg_write_buffer_transient(write);stream.Frame=frame;}
+    sg_write_buffer_desc write{};
+    write.src.data={stream.Vertices.data(),stream.Vertices.size()*sizeof(Vertex)};
+    write.dst.buffer=stream.Buffer;
+    sg_write_buffer_transient(write);
+    stream.Frame=frame;
     return stream.Buffer;
 }
-void MeshRenderer::PruneWebMorph(std::span<const ObjectId> live) {
+void MeshRenderer::PruneWebDeformation(std::span<const ObjectId> live) {
     std::erase_if(webStreams_,[&](const auto& entry){if (std::find(live.begin(),live.end(),entry.first.first)!=live.end()) {return false;}if (entry.second.Buffer.id) {sg_destroy_buffer(entry.second.Buffer);}return true;});
 }
-std::uint64_t MeshRenderer::WebMorphBytes() const noexcept {return webStreams_.size()*morphVertices_*sizeof(Vertex);}
+std::uint64_t MeshRenderer::WebDeformationBytes() const noexcept {return webStreams_.size()*morphVertices_*sizeof(Vertex);}
 #endif
 
 } // namespace lv::detail

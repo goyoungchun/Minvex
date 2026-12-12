@@ -1,17 +1,13 @@
-#include "WardrobeScene.h"
+#include "WardrobeFittingScene.h"
 
 #include <minvex/SceneIO.h>
-#include <minvex/Terrain.h>
 #include <minvex/Viewer.h>
 
 #include <cstdio>
 #include <string_view>
 
 namespace {
-using namespace lv;
-using Style=GarmentStyle;
-constexpr std::string_view WearerKey="fitting.wearer";
-constexpr std::array<const char*,4> SlotKeys{"fitting.top","fitting.bottom","fitting.shoes","fitting.accessory"};
+using namespace wardrobe_fitting;
 constexpr int WindowWidth=1240,WindowHeight=690;
 
 template<class T> T Require(Result<T> result) {
@@ -19,216 +15,24 @@ template<class T> T Require(Result<T> result) {
     return std::move(result).Value();
 }
 
-struct Choice {
-    const char* Label;
-    const char* File;
-    Style Pattern;
-    GarmentFabric Fabric=GarmentFabric::Standard;
-};
-
-constexpr std::array Tops{
-    Choice{"슬림 티","womens-fitted-t-shirt.glb",Style::FittedTee},
-    Choice{"폴로","low-poly-blue-polo-shirt.glb",Style::CrewNeckTee},
-    Choice{"후디","white-hoodie.glb",Style::Hoodie},
-    Choice{"셔츠","black-dress-shirt.glb",Style::DressShirt}};
-constexpr std::array Bottoms{
-    Choice{"데님 치마","denim-mini-skirt.glb",Style::PleatedSkirt,GarmentFabric::BodyHugging},
-    Choice{"와이드진","baggy-wide-leg-jeans.glb",Style::WideLegJeans},
-    Choice{"데님 쇼츠","denim-shorts.glb",Style::GymShorts},
-    Choice{"롱스커트","long-maxi-skirt.glb",Style::PleatedSkirt}};
-constexpr std::array Shoes{
-    Choice{"스니커즈","white-leather-sneaker.glb",Style::Sneaker},
-    Choice{"하이힐","black-high-heel-shoe.glb",Style::HighHeel},
-    Choice{"워크부츠","leather-work-boot.glb",Style::Sneaker},
-    Choice{"맨발",nullptr,Style::Sneaker}};
-constexpr std::array Accessories{
-    Choice{"없음",nullptr,Style::BaseballCap},
-    Choice{"야구 모자","black-baseball-cap.glb",Style::BaseballCap},
-    Choice{"안경","black-frame-eyeglasses.glb",Style::Eyeglasses}};
-constexpr std::array<std::span<const Choice>,4> Choices{Tops,Bottoms,Shoes,Accessories};
-constexpr std::array<const char*,4> SlotNames{"상의","하의","신발","액세서리"};
-constexpr std::array<const char*,4> MotionLabels{"서기","걷기","달리기","앉기"};
-constexpr std::array<const char*,3> ClipNames{"Walking","Slow Run","Stand To Sit"};
-constexpr std::array Presets{HumanPreset::Female,HumanPreset::Male};
-
-Mat4 ParentTransform(const SkeletonAsset& skeleton,const EvaluatedPose& rest,JointId joint) {
-    const auto parent=skeleton.Joints[joint].Parent;
-    return parent==NoJoint ? Mat4::Identity() : rest.Global.at(parent);
-}
-
-// Sample rotations around the model's anatomical axes, then convert them
-// into the local frame stored by the animation clip.
-class JointRotation {
-public:
-    JointRotation(const SkeletonAsset& skeleton,const EvaluatedPose& rest,const char* name)
-        : Id(FindSkeletonJoint(skeleton,name)), Rest(skeleton.Joints[Id].ReferenceLocal),
-          Parent(ParentTransform(skeleton,rest,Id)), Inverse(Parent.InverseAffine()) {
-        Parent.Elements[12]=Parent.Elements[13]=Parent.Elements[14]=0;
-        Inverse.Elements[12]=Inverse.Elements[13]=Inverse.Elements[14]=0;
-    }
-
-    Quaternion At(float pitch,float roll,float yaw=0) const {
-        const float radians=std::numbers::pi_v<float>/180.f;
-        const float half=.5f*roll*radians;
-        const auto z=Mat4::Rotation({0,0,std::sin(half),std::cos(half)});
-        return DecomposeTRS(Inverse*Mat4::RotationX(pitch*radians)*z*Mat4::RotationY(yaw*radians)*
-                            Parent*Mat4::Rotation(Rest.Rotation)).Rotation;
-    }
-
-    JointId Id;
-    Transform Rest;
-private:
-    Mat4 Parent,Inverse;
-};
-
-PoseAsset Standing(const ModelAsset& model) {
-    const auto& skeleton=model.Skeleton;
-    const auto rest=ComposePose(skeleton,ReferencePoseBuffer(skeleton));
-    PoseAsset pose;
-    pose.Name="Standing fitting";
-    pose.SkeletonSignature=skeleton.Signature;
-    for (const bool left:{true,false}) {
-        const JointRotation arm(skeleton,rest,left ? "UpperArm.L" : "UpperArm.R");
-        auto local=arm.Rest;
-        local.Rotation=arm.At(-4,left ? -71.f : 71.f);
-        pose.Joints.push_back({arm.Id,local});
-    }
-    return pose;
-}
-
-AnimationClip DemoClip(const ModelAsset& model,unsigned motion) {
-    const auto& skeleton=model.Skeleton;
-    const auto rest=ComposePose(skeleton,ReferencePoseBuffer(skeleton));
-    const bool seated=motion==2, run=motion==1;
-    AnimationClip clip;
-    clip.Name=ClipNames[motion];
-    // The final key uses the same float representation as the clip duration.
-    clip.Duration=seated ? 2.4f : run ? .68f : 1.16f;
-    constexpr int samples=24;
-    const auto pelvis=FindSkeletonJoint(skeleton,"Pelvis");
-    const auto pelvisRest=skeleton.Joints[pelvis].ReferenceLocal;
-    const auto hips=rest.Global[pelvis].TransformPoint({});
-    const auto parent=ParentTransform(skeleton,rest,pelvis).InverseAffine();
-    AnimationTrack height;
-    height.Joint=pelvis;
-    height.Path=AnimationPath::Translation;
-    const auto bend=[](float phase) {
-        const float t=std::clamp((phase-.12f)/.72f,0.f,1.f);
-        return t*t*(3-2*t);
-    };
-    for (int i=0;i<=samples;++i) {
-        const float phase=float(i)/samples;
-        const float sink=seated ? -.38f*hips.Y*bend(phase) :
-            (run ? .027f : .013f)*std::cos(phase*4*std::numbers::pi_v<float>);
-        const auto position=parent.TransformPoint({hips.X,hips.Y+sink,hips.Z});
-        height.Times.push_back(static_cast<float>(phase*clip.Duration));
-        height.Values.push_back({pelvisRest.Position.X,position.Y,pelvisRest.Position.Z,0});
-    }
-    clip.Tracks.push_back(std::move(height));
-    for (const bool left:{true,false}) {
-        const std::array names=left ? std::array{"Hip.L","Shin.L","Foot.L","UpperArm.L","Forearm.L"}
-                                   : std::array{"Hip.R","Shin.R","Foot.R","UpperArm.R","Forearm.R"};
-        const float side=left ? 1.f : -1.f;
-        for (std::size_t j=0;j<names.size();++j) {
-            const JointRotation joint(skeleton,rest,names[j]);
-            AnimationTrack track;
-            track.Joint=joint.Id;
-            track.Path=AnimationPath::Rotation;
-            for (int i=0;i<=samples;++i) {
-                const float phase=float(i)/samples;
-                const float angle=phase*2*std::numbers::pi_v<float>;
-                const float stride=side*std::cos(angle), lift=std::max(0.f,side*std::sin(angle));
-                const float sit=bend(phase);
-                const std::array pitch=seated ? std::array{-83*sit,92*sit,-9*sit,-4-18*sit,0.f} :
-                    std::array{-(run ? 36.f : 23.f)*stride,5+(run ? 62.f : 37.f)*lift,
-                               -lift*(run ? 23.f : 13.f),(run ? 27.f : 18.f)*stride-4,0.f};
-                // Lower the upper arm before its sagittal swing. The forearm
-                // reaches forward about the transverse axis of the T-pose,
-                // which lowers with the shoulder and becomes the elbow hinge.
-                const float adduction=seated ? 71+21*sit : (run ? 82.f : 79.f)-2*stride;
-                const float flex=seated ? 9+40*sit : run ? 77-13*stride : 18-8*stride;
-                const auto q=joint.At(pitch[j],j==3 ? -side*adduction : 0.f,j==4 ? -side*flex : 0.f);
-                track.Times.push_back(static_cast<float>(phase*clip.Duration));
-                track.Values.push_back({q.X,q.Y,q.Z,q.W});
-            }
-            clip.Tracks.push_back(std::move(track));
-        }
-        for (const std::string_view finger:{"Index","Middle","Ring","Pinky"}) {
-            for (const int segment:{1,2,3}) {
-                const auto name=std::string(finger)+std::to_string(segment)+(left ? ".L" : ".R");
-                const JointRotation joint(skeleton,rest,name.c_str());
-                const float curl=seated ? 7.f : run ? (segment==1 ? 28.f : 33.f) : 13.f;
-                const auto q=joint.At(0,-side*curl);
-                const std::array value{q.X,q.Y,q.Z,q.W};
-                clip.Tracks.push_back({joint.Id,AnimationPath::Rotation,AnimationInterpolation::Linear,
-                                       {0.f,static_cast<float>(clip.Duration)},{value,value}});
-            }
-        }
-    }
-    return clip;
-}
-
-ModelHandle BodyWithMotions(HumanPreset preset,bool useExternal,bool& authoredSitting) {
-    auto body=std::make_shared<ModelAsset>(*MakeHumanModel(preset));
-    std::vector<AnimationClip> clips;
-    for (unsigned i=0;i<ClipNames.size();++i) {
-        const auto source=std::ranges::find(body->Animations,ClipNames[i],&AnimationClip::Name);
-        const bool authored=useExternal && source!=body->Animations.end() && source->Duration>0;
-        if (i==2) { authoredSitting=authored; }
-        clips.push_back(authored ? *source : DemoClip(*body,i));
-    }
-    body->Animations=std::move(clips);
-    return body;
-}
-
 class FittingRoom {
 public:
     FittingRoom(Scene& scene,UiCanvas& canvas,std::filesystem::path sources,bool precise,bool useExternal)
-        : scene_(scene),ui_(canvas),sources_(std::move(sources)),precise_(precise),
-          bodies_{BodyWithMotions(Presets[0],useExternal,authoredSitting_[0]),
-                  BodyWithMotions(Presets[1],useExternal,authoredSitting_[1])},
-          rig_(wardrobe::AddBody(scene_,bodies_[0],Presets[0],0)) {
-        if (sources_.empty()) { throw std::runtime_error("The bundled garment directory could not be found."); }
-        scene_.SetName(rig_.Body,"Fitting character");
-        scene_.SetUserKey(rig_.Body,std::string(WearerKey));
-        scene_.SetClothRenderMeshRefinement(precise);
-        scene_.Sun={{-.39f,-.75f,-.54f},{1,.96f,.9f},1.27f,.48f};
+        : scene_(scene),ui_(canvas),fitting_(scene,std::move(sources),precise,useExternal) {
         scene_.MainCamera=wardrobe::Camera(false,true);
         scene_.MainCamera.OrthographicHeight=2.18f;
-        Stand();
-        for (const auto slot:{1u,0u,2u,3u}) { Equip(slot,selected_[slot]); }
         BuildControls();
         Refresh();
     }
 
     void Tick(double elapsed) {
         for (auto button:Require(ui_.PollActivations())) { Activate(button); }
-        const auto step=std::clamp(elapsed,0.,2*wardrobe::FrameSeconds);
-        if ((!playing_ && !settling_) || step<=0) { return; }
-        if (playing_) {
-            const auto duration=bodies_[preset_]->Animations[motion_-1].Duration;
-            time_+=step;
-            if (motion_==3) {
-                time_=std::min(time_,duration);
-                if (time_>=duration) { playing_=false; settling_=12; Refresh(); }
-            } else { time_=std::fmod(time_,duration); }
-            Sample();
-        }
-        if (motion_==3) {
-            const auto hands=authoredSitting_[preset_] ? wardrobe::HandContacts::SupportSampledHands :
-                wardrobe::HandContacts::PlaceHandsOnLap;
-            wardrobe::FitHandsToLap(scene_,rig_,{},hands);
-        }
-        // Keep playback light. Once the character has stopped, publish one
-        // precise contact frame so close-fitting shoulders can be inspected.
-        const bool reviewPose=!precise_ && !playing_ && settling_==1;
-        if (reviewPose) { scene_.SetClothRenderMeshRefinement(true); }
-        scene_.UpdateCloth(step);
-        if (reviewPose) { scene_.SetClothRenderMeshRefinement(false); }
-        if (settling_) { --settling_; }
+        const bool playing=fitting_.Playing();
+        fitting_.Tick(elapsed);
+        if (playing!=fitting_.Playing()) { Refresh(); }
     }
 
-    void Exercise() {
+    void Exercise(bool leaveSeated=false) {
         const auto check=[&](bool condition,const char* error) {
             if (!condition) { throw std::runtime_error(error); }
         };
@@ -249,7 +53,7 @@ public:
         };
         for (unsigned preset=0;preset<Presets.size();++preset) {
             click(genderButtons_[preset]);
-            check(scene_.GetObject(rig_.Body).Model->Human->Preset==Presets[preset],"Gender button did not change the body.");
+            check(scene_.GetObject(fitting_.Wearer()).Model->Human->Preset==Presets[preset],"Gender button did not change the body.");
             for (unsigned slot=0;slot<Choices.size();++slot) {
                 for (unsigned option=0;option<Choices[slot].size();++option) {
                     click(garmentButtons_[slot][option]);
@@ -257,25 +61,26 @@ public:
                     const auto id=scene_.FindObjectByUserKey(SlotKeys[slot]);
                     if (!choice.File) { check(!id,"Clearing a garment left the slot occupied."); continue; }
                     const auto& object=scene_.GetObject(id);
-                    check(object.Parent==rig_.Body && object.Model->Garment->Spec.Source->SourcePath.filename()==choice.File &&
-                          object.Model->Garment->Body==bodies_[preset],"Garment button did not fit the correct asset.");
+                    check(object.Parent==fitting_.Wearer() && object.Model->Garment->Spec.Source->SourcePath.filename()==choice.File &&
+                          object.Model->Garment->Body==scene_.GetObject(fitting_.Wearer()).Model,
+                          "Garment button did not fit the correct asset.");
                 }
             }
         }
         click(garmentButtons_[2][1]);
-        const auto foot=FindSkeletonJoint(bodies_[preset_]->Skeleton,"Foot.L");
+        const auto foot=FindSkeletonJoint(scene_.GetObject(fitting_.Wearer()).Model->Skeleton,"Foot.L");
         for (unsigned motion=1;motion<=3;++motion) {
             click(motionButtons_[motion]);
-            const auto start=scene_.EvaluatePose(rig_.Body).Global[foot].Elements;
-            const auto cloth=scene_.GetClothSurface(garments_[0])->Revision;
+            const auto start=scene_.EvaluatePose(fitting_.Wearer()).Global[foot].Elements;
+            const auto cloth=scene_.GetClothSurface(fitting_.Garments()[0])->Revision;
             for (int frame=0;frame<28;++frame) { Tick(wardrobe::FrameSeconds); }
-            check(scene_.GetAnimation(rig_.Body).Clip()==motion-1 &&
-                  scene_.EvaluatePose(rig_.Body).Global[foot].Elements!=start &&
-                  scene_.GetClothSurface(garments_[0])->Revision>cloth,"Animation button did not move the wearer and cloth.");
-            if (motion!=3 || scene_.GetAnimation(rig_.Body).IKTargets().empty()) {
-                const auto pose=scene_.EvaluatePose(rig_.Body);
-                const auto& skeleton=bodies_[preset_]->Skeleton;
-                const auto base=ComposePose(skeleton,scene_.GetAnimation(rig_.Body).EvaluateBasePose());
+            check(scene_.GetAnimation(fitting_.Wearer()).Clip()==motion-1 &&
+                  scene_.EvaluatePose(fitting_.Wearer()).Global[foot].Elements!=start &&
+                  scene_.GetClothSurface(fitting_.Garments()[0])->Revision>cloth,"Animation button did not move the wearer and cloth.");
+            if (motion!=3 || scene_.GetAnimation(fitting_.Wearer()).IKTargets().empty()) {
+                const auto pose=scene_.EvaluatePose(fitting_.Wearer());
+                const auto& skeleton=scene_.GetObject(fitting_.Wearer()).Model->Skeleton;
+                const auto base=ComposePose(skeleton,scene_.GetAnimation(fitting_.Wearer()).EvaluateBasePose());
                 for (const auto name:{"UpperArm.L","UpperArm.R","Forearm.L","Forearm.R","Palm.L","Palm.R"}) {
                     const auto joint=FindSkeletonJoint(skeleton,name);
                     check(std::ranges::equal(pose.Local[joint].Elements,base.Local[joint].Elements,
@@ -284,9 +89,9 @@ public:
                 }
             }
             if (motion==2) {
-                const auto pose=scene_.EvaluatePose(rig_.Body);
+                const auto pose=scene_.EvaluatePose(fitting_.Wearer());
                 const auto joint=[&](const char* name) {
-                    return pose.Global[FindSkeletonJoint(bodies_[preset_]->Skeleton,name)].TransformPoint({});
+                    return pose.Global[FindSkeletonJoint(scene_.GetObject(fitting_.Wearer()).Model->Skeleton,name)].TransformPoint({});
                 };
                 const auto upper=joint("UpperArm.L"),elbow=joint("Forearm.L"),wrist=joint("Palm.L");
                 const Vec3 a{elbow.X-upper.X,elbow.Y-upper.Y,elbow.Z-upper.Z};
@@ -295,25 +100,25 @@ public:
                 check(cosine<.65f && cosine>-.65f,"A running elbow must bend instead of twisting its long axis.");
             }
         }
-        const auto beforeSwitch=garments_;
+        const auto beforeSwitch=fitting_.Garments();
         click(genderButtons_[0]);
-        check(garments_==beforeSwitch && playing_ && scene_.GetAnimation(rig_.Body).Clip()==2,
+        check(fitting_.Garments()==beforeSwitch && fitting_.Playing() && scene_.GetAnimation(fitting_.Wearer()).Clip()==2,
               "Changing body interrupted playback or replaced an outfit slot.");
         click(pause_);
-        const auto currentFoot=FindSkeletonJoint(bodies_[preset_]->Skeleton,"Foot.L");
-        const auto paused=scene_.EvaluatePose(rig_.Body).Global[currentFoot].Elements;
+        const auto currentFoot=FindSkeletonJoint(scene_.GetObject(fitting_.Wearer()).Model->Skeleton,"Foot.L");
+        const auto paused=scene_.EvaluatePose(fitting_.Wearer()).Global[currentFoot].Elements;
         Tick(wardrobe::FrameSeconds);
-        check(paused==scene_.EvaluatePose(rig_.Body).Global[currentFoot].Elements,"Pause did not hold the pose.");
+        check(paused==scene_.EvaluatePose(fitting_.Wearer()).Global[currentFoot].Elements,"Pause did not hold the pose.");
         click(garmentButtons_[2][0]);
-        time_=bodies_[preset_]->Animations[2].Duration;
-        Sample();
-        for (const auto option:{1u,3u,0u}) {
+        click(pause_);
+        for (int i=0;i<300 && fitting_.Playing();++i) { Tick(wardrobe::FrameSeconds); }
+        for (const auto option:{1u,0u,3u}) {
             click(garmentButtons_[1][option]);
             for (int frame=0;frame<18;++frame) { Tick(wardrobe::FrameSeconds); }
-            const auto& skeleton=bodies_[preset_]->Skeleton;
-            const auto& player=scene_.GetAnimation(rig_.Body);
-            check(!playing_ && player.IKTargets().size()==2,"Changing a seated outfit must refresh both hand contacts.");
-            const wardrobe::LapContact contact(scene_,rig_.Body,scene_.EvaluatePose(rig_.Body));
+            const auto& skeleton=scene_.GetObject(fitting_.Wearer()).Model->Skeleton;
+            const auto& player=scene_.GetAnimation(fitting_.Wearer());
+            check(!fitting_.Playing() && player.IKTargets().size()==2,"Changing a seated outfit must refresh both hand contacts.");
+            const wardrobe::LapContact contact(scene_,fitting_.Wearer(),scene_.EvaluatePose(fitting_.Wearer()));
             for (const bool left:{true,false}) {
                 const auto hand=FindSkeletonJoint(skeleton,left ? "Palm.L" : "Palm.R");
                 const auto hip=FindSkeletonJoint(skeleton,left ? "Hip.L" : "Hip.R");
@@ -323,8 +128,25 @@ public:
                       "A settled hand must rest on the covered or exposed knee.");
             }
         }
+        if (leaveSeated) {
+            std::puts("Seated garment and hand contacts ready for the native render check.");
+            return;
+        }
         click(motionButtons_[0]);
-        check(scene_.GetAnimation(rig_.Body).IKTargets().empty(),"Standing must release seated hand contacts.");
+        check(scene_.GetAnimation(fitting_.Wearer()).IKTargets().empty(),"Standing must release seated hand contacts.");
+        for (const auto gender:{0u,1u}) {
+            click(genderButtons_[gender]);
+            click(garmentButtons_[0][gender==0 ? 2 : 3]);
+            click(garmentButtons_[1][gender==0 ? 1 : 3]);
+            click(motionButtons_[3]);
+            for (int frame=1;frame<=60;++frame) {
+                Tick(1./30);
+                if (frame%6!=0) { continue; }
+                check(scene_.InspectGarmentLayerContact(fitting_.Garments()[0],fitting_.Garments()[1]).CrossingCount==0,
+                      "The rendered layers must stay separate during preview playback.");
+            }
+        }
+        click(motionButtons_[0]);
         click(genderButtons_[0]);
         for (unsigned slot=0;slot<Choices.size();++slot) { click(garmentButtons_[slot][0]); }
         const auto ids=scene_.ObjectIds();
@@ -398,118 +220,41 @@ private:
                 Require(ui_.Set(buttons[i],item));
             }
         };
-        select(genderButtons_,preset_);
-        for (unsigned slot=0;slot<Choices.size();++slot) { select(garmentButtons_[slot],selected_[slot]); }
-        select(motionButtons_,motion_);
-        const bool ended=motion_==3 && time_>=bodies_[preset_]->Animations[2].Duration;
-        Require(ui_.SetRuntimeText(pause_,motion_ && !playing_ ? (ended ? "다시 재생" : "계속 재생") : "일시정지"));
-        const std::string state=std::string(MotionLabels[motion_])+
-            (playing_ ? " 재생 중" : ended ? " 완료" : motion_ ? " 일시정지" : "");
+        select(genderButtons_,fitting_.Preset());
+        for (unsigned slot=0;slot<Choices.size();++slot) { select(garmentButtons_[slot],fitting_.Selections()[slot]); }
+        select(motionButtons_,fitting_.Motion());
+        const bool ended=fitting_.Ended();
+        Require(ui_.SetRuntimeText(pause_,fitting_.Motion() && !fitting_.Playing() ? (ended ? "다시 재생" : "계속 재생") : "일시정지"));
+        const std::string state=std::string(MotionLabels[fitting_.Motion()])+
+            (fitting_.Playing() ? " 재생 중" : ended ? " 완료" : fitting_.Motion() ? " 일시정지" : "");
         Require(ui_.SetRuntimeText(status_,state));
-    }
-
-    void Stand() {
-        wardrobe::ResetBody(scene_,rig_);
-        scene_.GetAnimation(rig_.Body).ApplyPose(Standing(*bodies_[preset_]));
-    }
-
-    void Sample() {
-        auto& player=scene_.GetAnimation(rig_.Body);
-        if (player.Clip()!=motion_-1) { player.ClearOverrides(); }
-        wardrobe::SampleInPlace(scene_,rig_,motion_-1,time_,wardrobe::MotionContacts::PreserveArms);
-    }
-
-    void Equip(unsigned slot,unsigned option) {
-        const auto& choice=Choices[slot][option];
-        auto& id=garments_[slot];
-        if (!choice.File) {
-            if (id) { scene_.RemoveObject(id); id=NoObject; }
-        } else {
-            GarmentSpec spec;
-            spec.Style=choice.Pattern;
-            spec.Source=assets_.LoadModel(sources_/choice.File);
-            spec.Fit.Fabric=choice.Fabric;
-            if (id) { scene_.SetGarment(id,spec); }
-            else {
-                id=scene_.WearGarment(rig_.Body,spec);
-                scene_.SetUserKey(id,SlotKeys[slot]);
-            }
-            scene_.SetName(id,choice.Label);
-        }
-        selected_[slot]=option;
-        settling_=32;
-    }
-
-    void ChangeBody(unsigned preset) {
-        if (preset==preset_) { return; }
-        scene_.SetModel(rig_.Body,bodies_[preset]);
-        preset_=preset;
-        const auto& skeleton=bodies_[preset_]->Skeleton;
-        const auto rest=ComposePose(skeleton,ReferencePoseBuffer(skeleton));
-        rig_.Pelvis=FindSkeletonJoint(skeleton,"Pelvis");
-        rig_.RestPelvis=rest.Global[rig_.Pelvis].TransformPoint({});
-        rig_.Avoidance=MakeHumanoidIK(skeleton);
-        Stand();
-        if (motion_) {
-            time_=std::min(time_,bodies_[preset_]->Animations[motion_-1].Duration);
-            Sample();
-        }
     }
 
     void Activate(UiId button) {
         const auto index=[&](const auto& buttons) {
             return std::ranges::find(buttons,button)-buttons.begin();
         };
-        if (button==pause_) {
-            if (!motion_) { return; }
-            if (!playing_ && motion_==3 && time_>=bodies_[preset_]->Animations[2].Duration) { time_=0; }
-            playing_=!playing_;
-            if (!playing_) { settling_=12; }
-        } else if (const auto gender=index(genderButtons_);gender<2) {
-            ChangeBody(static_cast<unsigned>(gender));
-            ResetFabric();
-        } else if (const auto motion=index(motionButtons_);motion<4) {
-            motion_=static_cast<unsigned>(motion);
-            time_=0;
-            playing_=motion_!=0;
-            Stand();
-            if (playing_) { Sample(); }
-            ResetFabric();
-        } else {
+        if (button==pause_) { fitting_.TogglePlayback(); }
+        else if (const auto gender=index(genderButtons_);gender<2) { fitting_.SelectBody(static_cast<unsigned>(gender)); }
+        else if (const auto motion=index(motionButtons_);motion<4) { fitting_.SelectMotion(static_cast<unsigned>(motion)); }
+        else {
             for (unsigned slot=0;slot<Choices.size();++slot) {
                 const auto option=index(garmentButtons_[slot]);
                 if (option>=static_cast<std::ptrdiff_t>(Choices[slot].size())) { continue; }
-                if (selected_[slot]!=static_cast<unsigned>(option)) { Equip(slot,static_cast<unsigned>(option)); }
+                fitting_.SelectGarment(slot,static_cast<unsigned>(option));
                 break;
             }
         }
         Refresh();
     }
 
-    void ResetFabric() {
-        for (auto id:garments_) {
-            if (id && scene_.GetClothSurface(id)) { scene_.ResetCloth(id); }
-        }
-        settling_=32;
-    }
-
     Scene& scene_;
     UiCanvas& ui_;
-    std::filesystem::path sources_;
-    bool precise_;
-    AssetRegistry assets_;
-    std::array<bool,2> authoredSitting_{};
-    std::array<ModelHandle,2> bodies_;
-    wardrobe::BodyRig rig_;
-    std::array<ObjectId,4> garments_{};
-    std::array<unsigned,4> selected_{0,0,0,0};
+    FittingScene fitting_;
     std::array<UiId,2> genderButtons_{};
     std::array<std::array<UiId,4>,4> garmentButtons_{};
     std::array<UiId,4> motionButtons_{};
     UiId pause_{},status_{};
-    unsigned preset_=0,motion_=0,settling_=0;
-    double time_=0;
-    bool playing_=false;
 };
 } // namespace
 
@@ -562,7 +307,7 @@ int main(int argc,char** argv) try {
     Viewer viewer(options);
     FittingRoom room(viewer.GetScene(),viewer.GetUi(),sources,option=="--precise",!windowTest);
     Require(viewer.SetCamera(viewer.GetScene().MainCamera));
-    if (windowTest) { room.Exercise(); }
+    if (windowTest) { room.Exercise(true); }
     ViewerRunOptions run;
     run.AdvanceAnimations=false;
     run.AdvanceCloth=false;
@@ -570,10 +315,22 @@ int main(int argc,char** argv) try {
     run.OnFrame=[&](Viewer& active,const ViewerFrameInfo& frame) {
         room.Tick(frame.DeltaTimeSeconds);
         if (windowTest && frame.FrameNumber==3) {
+            const auto caps=Require(active.GetQualityCapabilities());
+#if defined(__APPLE__)
+            constexpr auto expected=GraphicsBackend::Metal;
+#else
+            constexpr auto expected=GraphicsBackend::D3D11;
+#endif
+            if (caps.Backend!=expected) { throw std::runtime_error("The fitting example did not use its native backend."); }
             const auto debug=Require(active.GetRenderDebugInfo());
             if (debug.RenderedFrames<2 || std::ranges::none_of(debug.Passes,[](const auto& pass) {
                 return pass.Name=="Scene" && pass.DrawCalls>0;
             })) { throw std::runtime_error("The fitting example did not render."); }
+            const auto& scene=active.GetScene();
+            if (scene.GetObject(scene.FindObjectByUserKey(WearerKey)).Animation.IKTargets().size()!=2 ||
+                !scene.GetClothSurface(scene.FindObjectByUserKey(SlotKeys[1]))) {
+                throw std::runtime_error("The seated render check requires both hand contacts and a published skirt.");
+            }
         }
     };
     Require(viewer.Run(run));

@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Minvex 의상 피팅</title>
+<style>
+:root{color-scheme:dark;background:#10171f;color:#ecf2f5;font:16px system-ui,sans-serif}
+*{box-sizing:border-box}body{margin:0}
+main{max-width:1440px;margin:auto;padding:24px;display:grid;grid-template-columns:minmax(255px,310px) minmax(0,1fr);gap:20px;align-items:start}
+aside{background:#17232d;border:1px solid #2b3b45;border-radius:16px;padding:20px}
+h1{font-size:1.46rem;margin:0 0 18px}fieldset{border:0;padding:0;margin:0 0 14px;min-width:0}
+legend{font-size:.86rem;color:#acbfc8;margin-bottom:6px}.choices{display:flex;gap:5px;flex-wrap:wrap}
+button{border:1px solid #3c5363;background:#223743;color:inherit;border-radius:7px;padding:7px 9px;font:inherit;font-size:.82rem;cursor:pointer;min-height:34px}
+button[aria-pressed="true"]{background:#81cec2;border-color:#81cec2;color:#112626;font-weight:650}
+button:focus-visible,input:focus-visible{outline:2px solid #b6f5e8;outline-offset:3px}button:disabled{opacity:.45;cursor:default}
+.play{display:flex;gap:12px;align-items:center;border-top:1px solid #2b3b45;padding-top:14px}
+label{font-size:.86rem;color:#d1dde2;display:flex;gap:5px;align-items:center}
+canvas{display:block;width:100%;height:min(75vh,820px);min-height:410px;background:#10171f;border:1px solid #31444e;border-radius:16px;touch-action:none}
+#status{display:block;margin-top:12px;font-size:.87rem;color:#b3c5cc}#error{margin:8px 0 0;color:#ffc8bb}
+@media(max-width:760px){main{grid-template-columns:1fr;padding:12px;gap:12px}section{grid-row:1}canvas{height:54vh;min-height:270px}aside{padding:14px}}
+</style>
+</head>
+<body>
+<main>
+  <aside aria-label="착장 설정">
+    <h1>Minvex 의상 피팅</h1>
+    <div id="controls"></div>
+    <div class="play">
+      <button id="play" type="button" disabled>일시정지</button>
+      <label><input id="precise" type="checkbox" disabled> 정밀 천 접촉</label>
+    </div>
+  </aside>
+  <section aria-label="피팅 결과">
+    <canvas id="viewport" width="960" height="720" aria-label="의상을 착용한 캐릭터"></canvas>
+    <output id="status" aria-live="polite">의상 불러오는 중</output>
+    <p id="error" role="alert"></p>
+  </section>
+</main>
+<script type="module">
+import {createViewer} from './minvex.js';
+
+const status = document.querySelector('#status');
+const error = document.querySelector('#error');
+const play = document.querySelector('#play');
+const precise = document.querySelector('#precise');
+const controls = document.querySelector('#controls');
+const report = reason => { error.textContent = reason.message; };
+
+try {
+  const viewer = await createViewer({
+    canvas: document.querySelector('#viewport'),
+    quality: {preset:'medium',pbr:true,shadow:'off',maxRenderHeight:720,msaaSamples:1,onDemand:true},
+    onError: report
+  });
+  const menu = JSON.parse(viewer.sceneQuery('controls'));
+  const groups = [];
+  function refresh() {
+    if (viewer.disposed) return;
+    const state = JSON.parse(viewer.sceneQuery('state'));
+    for (const {buttons, selected} of groups) {
+      buttons.forEach((button,index)=>button.setAttribute('aria-pressed',String(index===selected(state))));
+    }
+    play.disabled = state.motion===0;
+    play.textContent = state.playing || !state.motion ? '일시정지' : state.ended ? '다시 재생' : '계속 재생';
+    precise.checked = state.precise;
+    const phase = state.motion===0 ? '' : state.playing ? ' 재생 중' : state.ended ? ' 완료' : ' 일시정지';
+    const message = menu.motions[state.motion]+phase;
+    if (status.textContent!==message) status.textContent=message;
+  }
+  function command(name, payload) {
+    try {
+      viewer.sceneCommand(name, payload===undefined ? '' : JSON.stringify(payload));
+      error.textContent='';
+      refresh();
+    } catch (reason) { report(reason); }
+  }
+  function row(label, options, selected, choose) {
+    const group = document.createElement('fieldset');
+    const legend = document.createElement('legend');
+    const list = document.createElement('div');
+    legend.textContent=label;
+    list.className='choices';
+    const buttons=options.map((option,index)=>{
+      const button=document.createElement('button');
+      button.type='button';
+      button.textContent=option;
+      button.addEventListener('click',()=>choose(index));
+      list.append(button);
+      return button;
+    });
+    group.append(legend,list);
+    controls.append(group);
+    groups.push({buttons,selected});
+  }
+  row('성별',menu.bodies,state=>state.body,index=>command('body',index));
+  menu.garments.forEach(({label,options},slot)=>{
+    row(label,options,state=>state.garments[slot],index=>command('garment',[slot,index]));
+  });
+  row('애니메이션',menu.motions,state=>state.motion,index=>command('motion',index));
+  play.addEventListener('click',()=>command('togglePlayback'));
+  precise.disabled=false;
+  precise.addEventListener('change',()=>command('precise',precise.checked));
+  const statusTimer=setInterval(()=>{
+    try { refresh(); } catch(reason) { report(reason); }
+  },250);
+  window.addEventListener('pagehide',()=>{
+    clearInterval(statusTimer);
+    viewer.dispose();
+  },{once:true});
+  refresh();
+} catch (reason) {
+  status.textContent='피팅 예제를 열 수 없습니다.';
+  report(reason);
+}
+</script>
+</body>
+</html>

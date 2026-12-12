@@ -36,6 +36,8 @@ public:
                  const WaistFrame& frame,double gap);
     bool Settling() const { return Frame.Seated>0; }
     const Bounds& Area() const { return Region; }
+    float Clearance() const { return static_cast<float>(Gap); }
+    float Scale() const { return static_cast<float>(Frame.Scale); }
     Vec3 Project(Vec3 point,double hem,Vec3 guide) const;
     Vec3 Outward(Vec3 point) const;
 

@@ -1,0 +1,20 @@
+{
+  "format": "MinvexProductCatalog",
+  "version": 1,
+  "id": "gearbox-interference",
+  "name": "Gearbox assembly",
+  "model": "MaintenanceGearbox.glb",
+  "material": 0,
+  "finishes": [],
+  "slots": [
+    {
+      "id": "sensor",
+      "name": "Housing sensor",
+      "anchor": "housing",
+      "options": [
+        { "id": "clear", "name": "Sensor / clear", "model": "AssemblySensor.glb", "relative": { "position": [0.48, 1.125, -0.19] } },
+        { "id": "crossing", "name": "Sensor / crossing", "model": "AssemblySensor.glb", "relative": { "position": [0.48, 1.025, -0.19] } }
+      ]
+    }
+  ]
+}

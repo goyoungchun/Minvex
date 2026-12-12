@@ -1,0 +1,60 @@
+<mujoco model="Minvex Robot Workcell">
+  <compiler angle="radian"/>
+  <option timestep="0.002" integrator="implicitfast" cone="elliptic" iterations="60">
+    <flag speculative="enable"/>
+  </option>
+  <default>
+    <joint damping="0.55" armature="0.018" limited="true"/>
+    <geom friction="0.8 0.01 0.001" solref="0.007 1" solimp="0.95 0.99 0.001"/>
+    <position ctrllimited="true" forcelimited="true"/>
+    <default class="housing"><geom rgba="0.10 0.15 0.22 1"/></default>
+    <default class="link"><geom rgba="0.96 0.39 0.09 1"/></default>
+  </default>
+  <worldbody>
+    <geom name="floor" type="plane" size="2.4 2.4 0.1" rgba="0.24 0.28 0.32 1"/>
+    <geom name="base_plate" type="cylinder" pos="0 0 0.045" size="0.25 0.045" class="housing"/>
+    <geom name="column" type="cylinder" pos="0 0 0.285" size="0.175 0.195" class="housing"/>
+    <body name="turret" pos="0 0 0.48">
+      <joint name="yaw" axis="0 0 1" range="-1.55 1.55"/>
+      <geom name="turret_housing" type="cylinder" pos="0 0 0.046" size="0.143 0.045" mass="2.3" class="housing"/>
+      <body name="shoulder_link" pos="0 0 0.13">
+        <joint name="shoulder" axis="0 1 0" range="-1.38 1.20"/>
+        <geom name="shoulder_hub" type="cylinder" size="0.094 0.072" euler="1.5707963 0 0" mass="0.85" class="housing"/>
+        <geom name="upper_arm" type="capsule" size="0.058" fromto="0.05 0 0 0.52 0 0" mass="1.8" class="link"/>
+        <body name="forearm_link" pos="0.57 0 0">
+          <joint name="elbow" axis="0 1 0" range="-2.70 2.70"/>
+          <geom name="elbow_hub" type="cylinder" size="0.076 0.064" euler="1.5707963 0 0" mass="0.65" class="housing"/>
+          <geom name="forearm" type="capsule" size="0.045" fromto="0.04 0 0 0.41 0 0" mass="1.05" class="link"/>
+          <body name="wrist_link" pos="0.45 0 0">
+            <joint name="wrist" axis="0 1 0" range="-1.65 1.65"/>
+            <geom name="wrist_housing" type="cylinder" size="0.058 0.048" euler="1.5707963 0 0" mass="0.42" class="housing"/>
+            <geom name="gripper_palm" type="box" pos="0.082 0 0" size="0.035 0.072 0.033" mass="0.25" class="housing"/>
+            <body name="left_jaw" pos="0.12 0.030 0">
+              <joint name="left_finger" type="slide" axis="0 1 0" range="0 0.04" damping="0.6" armature="0.001"/>
+              <geom name="left_pad" type="box" pos="0.037 0 0" size="0.054 0.012 0.018" mass="0.065" rgba="0.20 0.48 0.54 1"/>
+            </body>
+            <body name="right_jaw" pos="0.12 -0.030 0">
+              <joint name="right_finger" type="slide" axis="0 -1 0" range="0 0.04" damping="0.6" armature="0.001"/>
+              <geom name="right_pad" type="box" pos="0.037 0 0" size="0.054 0.012 0.018" mass="0.065" rgba="0.20 0.48 0.54 1"/>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+    <body name="barrier" mocap="true" pos="0.74 0.30 0.51">
+      <geom name="workcell_stop" type="box" size="0.115 0.055 0.19" rgba="0.76 0.16 0.13 1"/>
+      <geom name="fixture_foot" type="box" pos="0 0 -0.235" size="0.14 0.08 0.045"
+        rgba="0.19 0.22 0.26 1" contype="0" conaffinity="0"/>
+      <geom name="fixture_post" type="box" pos="0 0 -0.367" size="0.064 0.042 0.142"
+        rgba="0.19 0.22 0.26 1" contype="0" conaffinity="0"/>
+    </body>
+  </worldbody>
+  <actuator>
+    <position name="yaw_drive" joint="yaw" kp="95" kv="13" ctrlrange="-1.8 1.8" forcerange="-20 20"/>
+    <position name="shoulder_drive" joint="shoulder" kp="260" kv="22" ctrlrange="-1.5 1.3" forcerange="-55 55"/>
+    <position name="elbow_drive" joint="elbow" kp="125" kv="10" ctrlrange="-2.8 2.8" forcerange="-25 25"/>
+    <position name="wrist_drive" joint="wrist" kp="55" kv="5" ctrlrange="-1.75 1.75" forcerange="-10 10"/>
+    <position name="left_drive" joint="left_finger" kp="850" kv="6" ctrlrange="0 0.04" forcerange="-12 12"/>
+    <position name="right_drive" joint="right_finger" kp="850" kv="6" ctrlrange="0 0.04" forcerange="-12 12"/>
+  </actuator>
+</mujoco>

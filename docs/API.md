@@ -70,8 +70,11 @@ Editor에서 바로 열려면 [고산 측량 씬](#지형-격자와-측량)이�
 | GLB 정비 매뉴얼·부품 분해 | `minvex_maintenance` · [Maintenance.cpp](../examples/QuickStart/Maintenance.cpp) | [Viewer.h](../include/minvex/Viewer.h) · [Ui.h](../include/minvex/Ui.h) | `MaintenanceGearbox.glb`, 대체 모델은 `--replacement`로 지정 |
 | 조립 부품 선택·측정 | `minvex_inspection_viewer` · [Inspection.cpp](../examples/QuickStart/Inspection.cpp) | [Inspection.h](../include/minvex/Inspection.h) · `minvex::inspection` | `SharedBox.glb` |
 | 제품 옵션 적용 | `minvex_product_viewer` · [Product.cpp](../examples/QuickStart/Product.cpp) | [ProductConfigurator.h](../include/minvex/ProductConfigurator.h) · `minvex::product_configurator` | `AccessoryStand.mvxcatalog.json` |
+| 장착 부품 표면 교차 검사 | `minvex_product_viewer` · [Product.cpp](../examples/QuickStart/Product.cpp) | [Inspection.h](../include/minvex/Inspection.h) · `minvex::inspection` | `GearboxInterference.mvxcatalog.json --inspect --part sensor clear` |
 | 모델 두 버전 비교 | `minvex_comparison_viewer` · [Comparison.cpp](../examples/QuickStart/Comparison.cpp) | [ModelComparison.h](../include/minvex/ModelComparison.h) · `minvex::model_comparison` | `MaintenanceGearbox.glb`, 이어서 `MaintenanceGearboxAlt.glb` |
 | 설비의 관절·센서 기록 재생 | `minvex_robot_replay` · [RobotReplay.cpp](../examples/QuickStart/RobotReplay.cpp) | [RobotReplay.h](../include/minvex/RobotReplay.h) · `minvex::robot_replay` | `RobotArm.mvxreplay.json` |
+| 로봇 관절·접촉 동역학 | `minvex_robot_workcell` · [RobotWorkcell.cpp](../examples/QuickStart/RobotWorkcell.cpp) | [RobotSimulation.h](../include/minvex/RobotSimulation.h) · `minvex::robotics` | `RobotWorkcell.xml` · MuJoCo 4.1.0과 `MINVEX_BUILD_ROBOTICS=ON` |
+| 자동차·모터사이클 주행과 노면 접촉 | `minvex_vehicle_demo` · [VehicleDemo.cpp](../examples/QuickStart/VehicleDemo.cpp) | [VehicleSimulation.h](../include/minvex/VehicleSimulation.h) · `minvex::vehicle` | `VehicleCar.xml` 또는 `VehicleMotorcycle.xml --bike` · `MINVEX_BUILD_VEHICLES=ON` |
 | 한 캐릭터의 의상·성별·동작 선택 | `minvex_wardrobe_fitting` · [WardrobeFitting.cpp](../examples/QuickStart/WardrobeFitting.cpp) | `minvex::viewer` · `minvex::scene_io` · [Garment.h](../include/minvex/Garment.h) | 버튼으로 제자리 걷기·달리기·앉기와 착장 교체. `--precise`로 정밀 천 접촉 |
 | 인체 착장 비교 / 접촉 검사 | `minvex_wardrobe` · [Wardrobe.cpp](../examples/QuickStart/Wardrobe.cpp) / `minvex_fit_review` · [FitReview.cpp](../examples/QuickStart/FitReview.cpp) | [Garment.h](../include/minvex/Garment.h) · [FitReview.h](../include/minvex/FitReview.h) · 검수는 `minvex::fit_review` · `minvex::embedded` | 각각 `--showcase` / `--sizes S L`. 동봉한 의상 사용 |
 | 바람과 몸의 움직임에 반응하는 천 | `minvex_cloth` · [Cloth.cpp](../examples/QuickStart/Cloth.cpp) | [Cloth.h](../include/minvex/Cloth.h) · [Scene.h](../include/minvex/Scene.h) | 인자 없이 실행. W로 바람 전환 |
@@ -582,6 +585,29 @@ if (auto saved = inspection.Save("assembly.mvxinspection.json"); !saved) {
 }
 ```
 
+### 3D 부품 조립 간섭 검사
+
+`InspectAssemblyInterference(scene, pairs, options)`는 지정한 쌍의 정적 LOD0 표면을 CPU에서 검사합니다. GPU 없이 `minvex::inspection`에 연결하고 Scene 소유 스레드에서 호출합니다. `AssemblyPartRef`는 Scene 객체 ID와 `ModelAsset::Parts` 인덱스입니다. 같은 메시를 공유하는 노드도 인덱스가 다르면 별개 부품입니다. GLB 노드와 Scene 부모·소켓 변환을 포함한 장착 위치를 사용합니다. 가시성, 부품 격리, 절단 평면과 렌더링 LOD는 판정에 영향을 주지 않습니다.
+
+```cpp
+#include <minvex/Inspection.h>
+
+const std::array pairs{lv::AssemblyPartPair{{gearbox, housingPart}, {sensor, 0}}};
+const auto report = lv::InspectAssemblyInterference(scene, pairs);
+if (report) {
+    for (const auto& pair : report.Value()) {
+        // Use pair.Parts and the world-space pair.Crossings in the host UI.
+    }
+} else {
+    // Show report.Error() as an incomplete inspection.
+}
+```
+
+- **판정**은 비공면인 두 삼각형의 내부가 공통 교선에 겹치는 길이를 사용합니다. `MinimumCrossingMeters` 기본값은 `0.0001`m이고, 이 값을 초과하는 교차를 반환합니다. 점·변 접촉과 공면 중첩은 교차 수에서 제외합니다. 표면이 완전히 포함되는 경우, 여유 간격, 관통 깊이와 이동 경로는 별도 검사가 필요합니다. 강체의 정적 배치를 사용하고 활성 포즈, 스키닝·모프·천 변형은 `UnsupportedFeature`로 처리합니다.
+- **결과**에는 교차가 있는 쌍만 들어갑니다. 중복·역순 입력을 합쳐 부품 참조 순으로 반환합니다. 쌍마다 최대 8개 월드 좌표 선분을 반환하며, 추가 선분을 검출했으면 `MoreCrossings`를 설정합니다. 호출자가 결과를 소유합니다. Scene을 수정하거나 다시 열면 새 객체 ID와 배치로 다시 검사하세요.
+- **한도와 오류**는 요청 최대 32,768쌍, 서로 다른 부품에서 읽은 입력 삼각형 최대 250,000개, 기본 삼각형 후보 쌍 검사 1,000,000회입니다. `MaxTrianglePairTests`로 후보 검사 예산을 조절합니다. 한도 초과는 `InsufficientResource`입니다. 존재하지 않는 부품이나 같은 부품끼리의 쌍은 `InvalidArgument`로 구분합니다. 성공한 빈 결과는 검사할 교차가 0쌍임을 뜻하고, 실패는 `Result`의 오류 값을 반환합니다.
+- **뷰어**는 `--inspect`에서 적용된 옵션과 기본 모델의 부품, 활성 옵션끼리 검사합니다. `--part sensor clear`로 정상부터 시작한 뒤 교차 옵션을 적용하고 **Focus crossing**과 **Section**으로 위치를 확인합니다. 정적 비교 씬의 왼쪽은 정상, 오른쪽은 센서가 하우징과 교차한 구성입니다. [기어박스 카탈로그](../examples/assets/GearboxInterference.mvxcatalog.json) · [비교 씬](../examples/assets/GearboxInterference.mvxscene.json) · [뷰어 소스](../examples/QuickStart/Product.cpp)
+
 ### 제품 옵션과 호환성
 
 `find_package(Minvex CONFIG REQUIRED COMPONENTS product_configurator)`로 설치 SDK의 선택형 모듈을 가져오고 `minvex::product_configurator`를 연결합니다. `ProductConfigurator`는 기존 Scene의 제품 객체와 `AssetRegistry`에 연결됩니다. 호출자가 Scene과 레지스트리의 수명을 관리하고, 각 호출은 Scene 소유 스레드에서 실행합니다. 모듈이 만든 슬롯과 부착 객체는 Scene의 소유입니다. 다른 제품 모델로 바꾸면 새 구성기를 연결합니다. [ProductConfigurator.h](../include/minvex/ProductConfigurator.h) · [독립 실행 예제](../examples/QuickStart/Product.cpp)
@@ -599,6 +625,24 @@ if (auto saved = inspection.Save("assembly.mvxinspection.json"); !saved) {
 - **변경 판정**은 추가·삭제·이동·메시·재질을 반환합니다. 이동은 임포트 좌표의 위치, 회전 또는 스케일 차이를 포함합니다. 위치 허용 오차 기본값은 축당 `0.0001` 모델 단위이며 선형 행렬은 각 성분에 `0.00001 × max(1, |a|, |b|)`를 적용합니다. 모델의 원점과 축이 같은 상태에서 비교합니다.
 - **메시·재질**은 LOD0의 정점·인덱스·모프 데이터, 재질 값과 텍스처 픽셀·샘플러를 비교합니다. 테이블을 재배열해도 부품의 이름과 참조하는 데이터 값을 기준으로 비교합니다. 메시의 정점 순서·삼각형 순서 변경은 메시 데이터 변경으로 표시합니다. 애니메이션 클립과 런타임 변형은 별도 비교 대상입니다.
 - **결과 행**은 변경 후 부품 순서와 변경 전 전용 부품 순서로 반환됩니다. 각 행은 양쪽 부품 인덱스, 메시 경계, 배치 변환과 조합 가능한 변경 플래그를 가집니다. 미확정 행에는 현재 확인할 수 있는 한쪽 부품의 정보가 들어갑니다.
+
+### 차량 주행 시뮬레이션
+
+차량 모듈은 MuJoCo 4.1.0을 사용하는 선택형 CPU 컴포넌트입니다. `MINVEX_BUILD_VEHICLES=ON`으로 구성하고 `MINVEX_MUJOCO_ROOT`를 지정합니다. 설치한 SDK에서는 같은 MuJoCo 경로를 준 뒤 `find_package(Minvex CONFIG REQUIRED COMPONENTS vehicle)`와 `minvex::vehicle`을 사용합니다. Windows에서는 `mujoco.dll`이 실행 파일과 함께 필요하며, 예제 빌드는 DLL을 복사합니다. Apple Silicon의 설치 경로는 `mujoco.framework`의 상위 디렉터리입니다. [MuJoCo SDK 설치 안내](https://mujoco.readthedocs.io/en/4.1.0/programming/index.html)
+
+- **차량 모델.** `VehicleSimulation::Load(path, layout)`은 `Car` 또는 `Motorcycle` 차체와 지정한 MJCF를 결합합니다. 차체는 `chassis`, 주 노면은 `road`, 선택형 요철은 `bump`입니다. +X가 전방입니다. 자동차 휠 접두사는 `front_left`, `front_right`, `rear_left`, `rear_right`이고 모터사이클은 `front`, `rear`입니다. 각 휠에 `_tire` 지오메트리, `_suspension`과 `_spin` 관절, `_motor` 토크 입력이 필요하고 앞바퀴에는 `_steer` 위치 입력이 더 필요합니다. 예제 MJCF의 입력 범위와 기어비를 차량 제어기가 사용합니다. [자동차 모델](../examples/assets/VehicleCar.xml) · [모터사이클 모델](../examples/assets/VehicleMotorcycle.xml)
+- **주행.** `SetControls()`의 구동·조향은 `[-1,1]`, 제동은 `[0,1]`입니다. 자동차 `SetDrive()`의 기본값 `RearWheel`은 뒤 두 바퀴에, `AllWheel`은 네 바퀴에 구동 토크를 나눕니다. 조향은 앞바퀴의 안팎 회전반경에 맞춰 각도를 달리하고, 제동은 모든 바퀴의 회전을 감속합니다. 2륜은 후륜 구동과 선택형 균형 보조를 사용합니다. 균형 보조를 켜면 코드에서 차체에 기울기 제어 토크를 가합니다.
+- **서스펜션과 마찰.** 질량·관성, 스프링 강성, 댐핑과 스트로크 한도는 MJCF에 정의합니다. `SetRoadGrip()`은 `road`와 `bump`의 무차원 미끄럼 마찰 계수를 `[0,3]`에서 바꿉니다. 예제는 노면 접촉 우선순위를 높여 노면 계수가 타이어와의 접촉에 적용되도록 합니다. 기본 접촉은 강체 타이어, 쿨롱 마찰, 회전·구름 마찰을 사용합니다. [MuJoCo 접촉 마찰](https://mujoco.readthedocs.io/en/4.1.0/computation/index.html#contact)
+- **갱신과 출력.** `Step(ticks)`는 MJCF 시간 간격으로 최대 10,000틱을 진행합니다. 샘플은 2ms 고정 간격입니다. `Chassis()`는 +Y 위쪽 월드 자세와 속도를, `Wheels()`는 각 바퀴의 서스펜션 변위(m), 회전 속도(rad/s), 실제 구동·제동 토크(N·m), 접촉 하중(N)을 반환합니다. 읽기 전용 `World()`에서 표시용 지오메트리 자세를 가져옵니다. 호출자는 한 인스턴스를 한 번에 한 스레드에서 사용합니다. `Reset()`은 배치와 시간을 되돌리고 조작 입력을 초기화합니다. 선택한 구동 모드·노면·균형 설정은 다시 출발할 때도 적용됩니다. [공개 헤더](../include/minvex/VehicleSimulation.h)
+
+### 로봇팔 작업 셀 시뮬레이션
+
+`RobotSimulation`은 MuJoCo 4.1.0의 강체 동역학과 접촉 제약을 사용하는 CPU 모듈입니다. 소스 빌드에서 `MINVEX_BUILD_ROBOTICS=ON`을 켜고 공식 SDK 경로를 `MINVEX_MUJOCO_ROOT`에 지정합니다. 같은 옵션으로 설치한 Minvex의 소비자는 `MINVEX_MUJOCO_ROOT`를 지정한 뒤 `find_package(Minvex CONFIG REQUIRED COMPONENTS robotics)`와 `minvex::robotics`를 사용합니다. Windows에서 사용자 실행 파일에는 MuJoCo의 `mujoco.dll`이 필요합니다. 소스와 설치 Quick Start는 Viewer 옆으로 DLL을 복사합니다. Apple Silicon에서는 공식 배포본의 `mujoco.framework`가 포함된 디렉터리 또는 MuJoCo의 헤더·동적 라이브러리 설치 폴더를 지정합니다. [MuJoCo 네이티브 SDK 안내](https://mujoco.readthedocs.io/en/4.1.0/programming/)
+
+- **모델**은 MuJoCo가 해석하는 MJCF 또는 URDF 파일입니다. 액추에이터, 충돌 프록시, 질량·관성, 마찰 및 관절 한계는 모델에서 정의합니다. 작업 셀 예제는 네 개의 회전 관절, 두 개의 직선 관절, 힘 한도가 있는 위치 액추에이터와 예측 접촉을 사용합니다. 예제의 질량과 구동 파라미터는 시연용입니다. [작업 셀 MJCF](../examples/assets/RobotWorkcell.xml) · [MuJoCo 접촉 계산](https://mujoco.readthedocs.io/en/4.1.0/computation/index.html#speculative-contacts)
+- **시뮬레이션**은 인스턴스가 모델과 상태를 소유합니다. 한 인스턴스는 한 번에 한 스레드에서 사용합니다. `SetControl(name, value, input)`은 모델의 액추에이터 입력 하나를 설정합니다. 선언된 입력 범위를 벗어난 값과 유한하지 않은 값은 오류를 반환합니다. `Step(ticks)`는 모델의 고정 간격으로 최대 10,000틱을 진행합니다. 0틱은 위치·접촉 스냅샷을 갱신합니다. `SetMocapPosition()`으로 고정 지그 등 모션 캡처 바디 위치를 지정하고 `Reset()`으로 초기 시각과 상태를 복원합니다.
+- **결과**는 `Joint()`에서 회전 관절의 라디안·rad/s·N·m 또는 직선 관절의 미터·m/s·N을 반환합니다. `GeometryPoses()`와 `Contacts()`는 위치를 Minvex의 +Y 위쪽 좌표와 미터로 변환해 소유된 스냅샷을 반환합니다. `Contacts()`에는 두 지오메트리 인덱스, 접점·법선, 부호 있는 분리 거리와 법선력이 들어 있습니다. `Geometries()`의 메타데이터는 시뮬레이터 수명 동안 빌려 쓰며 뷰어는 평면·구·캡슐·원기둥·상자를 그립니다. [공개 헤더](../include/minvex/RobotSimulation.h)
+- **오류**는 모델 읽기 실패, 알 수 없는 모델 이름, 명령 범위와 수치 오류를 `Result`로 표현합니다. 적분 중 수치 오류가 발생하면 `Reset()` 후 새 동작을 시작합니다. Win x64 소스와 설치 SDK 검증 기준이며 Apple Silicon 실행은 검증 대상입니다.
 
 ### 로봇·설비 상태 재생
 
@@ -645,7 +689,7 @@ scene.SetClothEnvironment(cape, air);
 - `UpdateCloth()`는 1/120초 고정 간격으로 실행합니다. 호출당 최대 0.1초를 누적하며 초과 시간은 버립니다. 0초는 진행하지 않습니다. Viewer는 기본적으로 `OnFrame` 뒤에 진행하며 `ViewerRunOptions::AdvanceCloth=false`로 직접 제어할 수 있습니다. Embedded는 `Update(scene, dt)`에서 진행하고 `Render()`는 현재 스냅샷을 사용합니다.
 - `GetClothSurface()`는 월드 공간 정점·법선과 경계를 담은 읽기 전용 소유 스냅샷을 반환합니다. 이전 스냅샷은 Scene이 다음 상태를 발행하거나 제거돼도 읽을 수 있습니다. 연결이 없으면 빈 핸들을 반환합니다. 렌더링, 그림자, 표면 피킹과 경계는 변형된 LOD0 형상을 사용합니다. Scene과 모델은 기존 소유 스레드·불변 에셋 계약을 따릅니다.
 - 시뮬레이션용 저해상도 메시를 쓰는 착용 의상은 최종 렌더 삼각형에서도 몸과 안쪽 레이어의 접촉을 보정합니다. 몸에서 천을 밀어낼 때 솔기를 공유하는 이웃 삼각형과 안쪽 레이어의 교차를 확인합니다. 상자 충돌체가 없는 장면에서도 작동합니다. 피팅을 검수할 때는 같은 자세에서 `scene.InspectGarmentContact(worn, 0.f).MaxDepth`로 표본의 미터 단위 최대 관통 깊이를 읽고, `scene.InspectGarmentLayerContact(worn, inner).CrossingCount`로 두 의상 사이의 교차를 확인합니다. 기본 허용오차 1mm를 사용한 보고서에서 최대 깊이 0은 1mm를 넘는 표본이 없다는 뜻입니다.
-- 프레임 시간을 우선하는 미리보기는 `scene.SetClothRenderMeshRefinement(false)`로 입자 충돌, 정점 피팅과 상자 충돌을 사용합니다. `true`로 전환하면 다음 시뮬레이션 단계에서 렌더 삼각형의 인체·레이어 보정까지 적용합니다. 새 Scene의 기본값은 `true`이며 이 실행 설정은 Scene 파일에 저장하지 않습니다. 두 경로의 비용은 같은 장면과 동작에서 `minvex_wardrobe --benchmark run`과 `minvex_wardrobe --benchmark run --preview`로 비교할 수 있습니다.
+- 미리보기와 정밀 모드는 상하의가 겹치는 곳에서 현재 프레임의 하의 표면으로 밑단을 피팅하고 렌더 삼각형 교차를 검사합니다. 밑단의 정점을 옮길 때는 같은 정점을 공유하는 면도 함께 검사합니다. 미리보기 `scene.SetClothRenderMeshRefinement(false)`는 입자 충돌, 정점 피팅과 상자 충돌을 사용합니다. `true`로 전환하면 다음 시뮬레이션 단계에서 인체 및 다른 의상 레이어에 대한 렌더 삼각형 보정도 적용합니다. 새 Scene의 기본값은 `true`이며 이 실행 설정은 Scene 파일에 저장하지 않습니다. 두 경로의 비용은 같은 장면과 동작에서 `minvex_wardrobe --benchmark run`과 `minvex_wardrobe --benchmark run --preview`로 비교할 수 있습니다.
 - `GetClothMotion()`은 마지막으로 진행한 `UpdateCloth()`의 모든 하위 단계에서 측정한 최대 정점 속도(`PeakSpeed`, 월드 m/s)와 최대 속도가 30mm/s 이하로 연속 유지된 시뮬레이션 시간(`SlowSeconds`)을 반환합니다. 핀도 측정에 포함합니다. `IsSettled()`는 이 상태가 0.5초 이상 지속되었을 때 참입니다. 하위 단계가 실행되지 않으면 직전 값이 유지되며, 새 바인딩과 `ResetCloth()`는 이력을 초기화합니다. 천 바인딩이 없으면 빈 `std::optional`을 반환합니다.
 - `PeakPublishedDisplacement`는 마지막으로 진행한 호출 전후의 발행 메시에서 같은 정점을 비교한 최대 이동 거리(월드 m)입니다.
 - `UpdateCloth(dt, timing)`은 호출마다 `ClothUpdateTiming`을 초기화하고 인체 충돌면 준비와 입자 접촉(`BodyCollisionMs`), 겹 의상 충돌과 허리 피팅(`LayerCollisionMs`) 등에 걸린 시간을 작업별로 합산합니다. 단위는 ms입니다. 병렬 작업은 시간이 겹칠 수 있고 최종 렌더 삼각형의 관통 보정 등은 이 항목들에 포함되지 않습니다. 전체 비용은 `UpdateCloth` 호출 전후의 경과 시간으로 측정하세요. `minvex_wardrobe --benchmark run`과 `--benchmark sit`은 각각 달리기와 앉기에서 이 경과 시간과 프레임 시간의 95백분위수를 출력합니다.
@@ -957,7 +1001,9 @@ void Reach(lv::Scene& scene, lv::ObjectId wearer, lv::Vec3 worldTarget, lv::Vec3
 - `EvaluatePoseBeforeIK()`로 보정 전 자세에서 목표를 구하면 직전 IK가 다음 계산에 섞이지 않습니다. `EvaluatePose()`·`Evaluate()`·`CapturePose()`와 Leader Pose 의상은 보정 결과를 사용합니다. 목표는 플레이어별 런타임 상태로 Scene에 저장되지 않습니다. 자세를 캡처하면 그 시점의 회전이 포함됩니다. 같은 플레이어를 동시에 수정하고 평가하지 마세요.
 - `lv::SolveTwoBoneIK(skeleton, pose, targets)`는 입력을 변경하지 않고 새 `PoseBuffer`를 반환합니다. 세 관절은 편집 가능한 직접 부모·자식 관계여야 합니다. 두 뼈는 길이가 있어야 하며 첫 두 관절의 로컬 스케일은 양의 균일 스케일이어야 합니다. 잘못된 체인, 유한하지 않은 좌표, 범위 밖 가중치, 퇴화한 자세는 설정 또는 평가 시 `std::invalid_argument`로 거부됩니다. 설정 실패 시 기존 목록을 유지합니다.
 
-[착장 예제](../examples/QuickStart/WardrobeScene.h)는 양쪽 허벅지가 올라오고 손이 무릎에 가까워지면 손을 얹습니다. [LapContact](../examples/QuickStart/LapContact.h)는 모델의 +Y를 위로 보고 손 피부를 다리와 하의 삼각형에 수직 투영합니다. 맨살에는 0.3mm, 천에는 1.5mm의 여유를 둡니다. 시뮬레이션 중인 천은 직전에 완성된 표면을 사용하므로 빠른 전환에서는 한 틱의 차이가 날 수 있습니다. [의상 피팅 예제](../examples/QuickStart/WardrobeFitting.cpp)는 원본 앉기 클립의 손이 무릎에 닿는 구간에 두 본 IK로 높이를 보정합니다. 일시정지 중 하의를 바꾸어도 새 표면에 맞춰 손 높이를 갱신합니다.
+[착장 예제](../examples/QuickStart/WardrobeScene.h)는 양쪽 허벅지가 올라오고 손이 무릎에 가까워지면 손을 얹습니다. [LapContact](../examples/QuickStart/LapContact.h)는 모델의 +Y를 위로 보고 손 피부를 다리와 하의 삼각형에 수직 투영합니다. 맨살에는 0.3mm, 천에는 1.5mm의 여유를 둡니다.
+
+`Scene::UpdateClothWithArmIK`는 하의의 현재 표면을 먼저 게시하고, 읽기 전용 콜백에서 팔 IK 목표를 받은 뒤 상의를 갱신합니다. 콜백은 착용자의 `UpperArm`, `Forearm`, `Palm` 체인에 모델 공간 목표를 제공합니다. 이 경로는 독립적으로 포즈를 평가하는 착용자와 전신 IK를 끈 상태에서 사용합니다. 상의가 충돌을 풀 때는 손이 기준으로 사용한 하의 표면을 고정합니다. [의상 피팅 예제](../examples/QuickStart/WardrobeFitting.cpp)는 이 갱신 순서를 앉기와 일시정지 중 하의 교체에 사용합니다.
 
 ### 전신 충돌 회피 IK
 
@@ -1399,7 +1445,7 @@ viewer.dispose();
 
 | 대상 | 주요 API |
 |---|---|
-| Viewer | `createViewer({canvas, quality, autoStart, onEvent, onError})`, `start/stop/render`, `setCamera/frameScene`, `setQuality/quality`, `sceneCommand`, `pollAnimationEvents`, `dispose` |
+| Viewer | `createViewer({canvas, quality, autoStart, onEvent, onError})`, `start/stop/render`, `setCamera/frameScene`, `setQuality/quality`, `sceneCommand/sceneQuery`, `pollAnimationEvents`, `dispose` |
 | Asset | 비동기 `loadModel(url, options)`, `loadBuffer(bytes, {name, files, resolve})`, `loadFiles(FileList, {entry})`임. GLB·외부 glTF의 buffers/images·base64 URI를 지원함 |
 | Object | `info`, `clone/remove`, `setTransform({position, rotation, scale})`, `setMaterial({baseColor, metallic, roughness, unlit, emissiveFactor, emissiveStrength, occlusionStrength}, index)`임. 발광색은 선형 RGB 배열이며 맵은 모델에서 가져옴 |
 | Animation | `play/pause/stop/seekAnimation`, `setAnimationSpeed`, `setMorphWeights/clearMorphWeights`, `playBlendTree`, `setBlendParameter/seekBlendTree`, `setAdditiveAnimation/setAdditiveWeight/seekAdditive/clearAdditiveAnimation`, `setAnimationEvents`임 |
@@ -1408,7 +1454,7 @@ viewer.dispose();
 
 메모리 입력은 임시 MEMFS에 복사한 뒤 기존 Importer를 호출하고 파일을 제거함. `files`는 URI→typed array의 Object/Map이며 `resolve(uri, absoluteURL, signal)`로 의존성을 제공할 수 있음. URL 로딩은 상대 URI를 원래 URL 기준으로 Fetch하고, File Input은 선택한 파일·상대 경로·유일한 basename으로 해석함. 네트워크/file URI를 C++ 파일 경로로 전달하지 않음. ArrayBuffer/typed array의 추가 소유 복사 전에 파일당 64 MiB·의존성 합계 128 MiB를 검사하며 초과는 `InsufficientResource`임. Import는 이미지 최대 4096·정점 50만을 허용함. JavaScript `load`/`clone`은 C++에서 만든 객체를 포함해 Scene에 객체가 256개 있으면 추가 생성을 거부함. dispose 후 resolver가 완료되어도 다음 의존성 요청이나 데이터 복사·Import를 진행하지 않음.
 
-WebGL2 Skinning은 최소 uniform 사양에 맞춰 Skin당 48 Joint이며 초과는 `UnsupportedFeature`임. Morph는 C++ 평가→객체·Node별 정점 stream→GPU Skinning 순서로 적용하며 공유 Asset의 weight를 바꾸지 않음. 직접광 PBR·Normal Map·Static Instancing·Frustum Culling을 재사용함. Canvas는 CSS pixel 기준임. `setCamera`는 position/target/up·projection·orthographicHeight·fovRadians·nearPlane/farPlane을 지원하고 입력은 드래그 Orbit·우클릭 Pan·휠 Zoom임.
+WebGL2는 Skin당 48관절까지 GPU 스키닝을 사용하고, 49~128관절은 CPU에서 스키닝한 정점을 객체·노드별 GPU 스트림으로 전달합니다. 한도는 `quality.maxSkinJoints`와 `quality.maxCpuSkinJoints`에서 확인합니다. Morph는 스키닝 전에 합성하며 공유 Asset의 weight는 유지합니다. 직접광 PBR·Normal Map·Static Instancing·Frustum Culling을 재사용함. Canvas는 CSS pixel 기준임. `setCamera`는 position/target/up·projection·orthographicHeight·fovRadians·nearPlane/farPlane을 지원하고 입력은 드래그 Orbit·우클릭 Pan·휠 Zoom임.
 
 품질은 `default`·`low`·`medium`·`high` 문자열 또는 `{preset, allowFallback, pbr, targetFps, resolutionScale, maxRenderHeight, shadow, postProcessing, fxaa, msaaSamples, onDemand}`입니다. `quality`를 생략하면 `default`를 사용해 PBR과 FXAA를 활성화합니다. Web 경로는 Shadow·HDR·BC3를 끄고 MSAA와 비등방성 필터를 1로 적용합니다. `allowFallback`은 기본적으로 true이며 장치 조정 내역은 품질 조회에 포함됩니다. false를 지정한 요청이 장치 기능을 초과하면 이전 설정을 유지합니다.
 
@@ -1421,10 +1467,11 @@ Viewer마다 독립 Wasm module·Canvas를 사용하며 같은 Canvas의 중복 
 | 콜백 | 실행 시점 |
 |---|---|
 | `OnInitialize(Scene&)` | Viewer를 초기화할 때 한 번 실행합니다. 이때 절차 메시, 객체 계층, 카메라를 구성할 수 있습니다. |
-| `OnFrame(Scene&, const ViewerFrameInfo&)` | 각 브라우저 틱이나 직접 `render()` 호출에서 애니메이션 진행 후, 그리기 전에 실행합니다. `FrameNumber`는 0부터 시작하고, 크기는 품질 축소 전 Canvas 픽셀입니다. 첫 렌더와 크기 변경에 따른 렌더는 `DeltaTimeSeconds`가 0일 수 있습니다. |
+| `OnFrame(Scene&, const ViewerFrameInfo&)` | 각 브라우저 틱이나 직접 `render()` 호출에서 그리기 전에 실행합니다. 기본 순서는 애니메이션 → `OnFrame` → 천 시뮬레이션입니다. `AdvanceAnimations`과 `AdvanceCloth`를 각각 `false`로 설정하면 콜백이 해당 단계를 직접 제어할 수 있습니다. `FrameNumber`는 0부터 시작하고, 크기는 품질 축소 전 Canvas 픽셀입니다. 첫 렌더와 크기 변경에 따른 렌더는 `DeltaTimeSeconds`가 0일 수 있습니다. |
 | `OnCommand(Scene&, name, payload)` | JavaScript의 `viewer.sceneCommand(name, payload = '')` 호출을 동기적으로 처리하는 `Result<void>` 콜백입니다. 이름은 UTF-8 1~128바이트, payload는 UTF-8 최대 16,384바이트 문자열입니다. 명령 자체는 렌더를 예약하지 않으므로 정지 상태에서는 `render()`로 반영합니다. |
+| `OnQuery(const Scene&, name)` | JavaScript의 `viewer.sceneQuery(name)` 호출에 `Result<std::string>`으로 응답합니다. 이름은 명령과 같은 한도를 사용하며 반환 문자열의 형식은 장면이 정합니다. 호출은 동기적이며 프레임을 진행하지 않습니다. |
 
-콜백은 모두 선택 사항이며 Viewer마다 팩터리를 호출합니다. 상태는 콜백이 소유하고 Scene과 문자열 참조는 콜백 호출 중 사용합니다. 콜백은 브라우저 메인 스레드에서 실행되므로 같은 Viewer로 재진입하거나 렌더러를 직접 제어하지 않습니다. WebGL context 복구 시 Scene과 콜백 상태를 유지합니다. 명령 콜백이 없는 모듈의 `sceneCommand`는 `UnsupportedFeature`를 반환합니다. 명령이 반환한 실패는 `MinvexError`로 전달되며, 콜백이 던진 예외는 `CallbackFailure`, 메모리 할당 실패는 `InsufficientResource`가 됩니다.
+콜백은 모두 선택 사항이며 Viewer마다 팩터리를 호출합니다. 상태는 콜백이 소유하고 Scene과 문자열 참조는 콜백 호출 중 사용합니다. 콜백은 브라우저 메인 스레드에서 실행되므로 같은 Viewer로 재진입하거나 렌더러를 직접 제어하지 않습니다. WebGL context 복구 시 Scene과 콜백 상태를 유지합니다. 해당 콜백이 없는 `sceneCommand`와 `sceneQuery`는 `UnsupportedFeature`를 반환합니다. 콜백이 반환한 실패는 `MinvexError`로 전달되며, 콜백이 던진 예외는 `CallbackFailure`, 메모리 할당 실패는 `InsufficientResource`가 됩니다.
 
 아래 명령을 Minvex 소스 루트에서 실행하면 네이티브 Quick Start의 `ProceduralScene.h`를 브라우저에서 재사용합니다. `http://localhost:8000/procedural.html`에서 관절을 돌릴 수 있습니다. 배포하려면 Web 컴포넌트를 설치한 뒤 `Web.html`을 설치된 `web` 폴더에 `procedural.html`로 복사합니다.
 
@@ -1434,6 +1481,18 @@ cmake --build out/build/web-scene --target minvex_web --parallel 4
 cmake -E copy examples/QuickStart/Web.html out/build/web-scene/web/procedural.html
 python -m http.server 8000 --directory out/build/web-scene/web
 ```
+
+#### 브라우저 의상 피팅 예제
+
+`MINVEX_WEB_WARDROBE_FITTING=ON`으로 빌드하고 [로컬 의상 피팅 예제](http://localhost:8000/wardrobe.html)를 엽니다. 데스크톱 예제와 같은 의상 GLB와 피팅 코드를 사용합니다. 애니메이션·발 IK → 현재 프레임의 하의 시뮬레이션 → 손 접촉 IK → 상의 시뮬레이션 순서로 진행합니다. 천과 IK는 브라우저 메인 스레드에서 실행합니다.
+
+```sh
+emcmake cmake -S . -B out/build/wasm-wardrobe -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DMINVEX_WEB_WARDROBE_FITTING=ON
+cmake --build out/build/wasm-wardrobe --target minvex_web --parallel 4
+python -m http.server 8000 --directory out/build/wasm-wardrobe/web
+```
+
+이 예제는 `MINVEX_WEB_SCENE_SOURCES`를 비운 별도 빌드 디렉터리를 사용합니다. 기본 동작이 제공되며, `MINVEX_WEB_WARDROBE_MOTIONS`에 `Walking.fbx`, `Slow Run.fbx`, `Stand To Sit.fbx`가 있는 디렉터리를 지정하면 해당 클립을 로드합니다. `cmake --install out/build/wasm-wardrobe --prefix out/wardrobe-web-sdk --component web`은 예제 페이지와 의상·선택한 동작을 담은 `minvex-native.data`를 Web 모듈과 함께 설치합니다.
 
 ### Embedded Runtime
 

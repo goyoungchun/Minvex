@@ -716,21 +716,17 @@ void BentLegContact(lv::GarmentStyle style) {
                     "the seated shirt clears the visible skirt even when the shirt was equipped first");
         const auto& shirt=scene.GetObject(top).Model->Meshes.front().Primitives.front().Geometry;
         const auto seated=scene.GetClothSurface(top);
+        const lv::detail::GarmentContactSurface lap(mesh,*posed);
         const auto hem=std::ranges::min_element(shirt.Vertices,{},[](const lv::Vertex& v){return v.Position[1];})->Position[1];
         std::vector<float> gaps;
         for (std::size_t i=0;i<shirt.Vertices.size();++i) {
             if (shirt.Vertices[i].Position[1]>hem+.012f) { continue; }
-            const auto p=seated->Vertices[i].Position;
-            float nearest=std::numeric_limits<float>::max();
-            for (const auto& vertex:posed->Vertices) {
-                const auto q=vertex.Position;
-                const float x=p[0]-q[0],y=p[1]-q[1],z=p[2]-q[2];
-                nearest=std::min(nearest,x*x+y*y+z*z);
-            }
-            gaps.push_back(std::sqrt(nearest));
+            const auto [x,y,z]=seated->Vertices[i].Position;
+            const auto patch=lap.NearestPatch({x,y,z},.08f);
+            gaps.push_back(patch ? std::hypot(x-patch->Surface.X,y-patch->Surface.Y,z-patch->Surface.Z) : .08f);
         }
         std::ranges::sort(gaps);
-        test::Check(!gaps.empty() && gaps[gaps.size()*9/10]<.040f,
+        test::Check(!gaps.empty() && gaps[gaps.size()*9/10]<.028f,
                     "the seated hem follows the pleats around the lap as well as clearing them");
         std::size_t tested=0,overstretched=0;
         for (std::size_t i=0;i<mesh.Indices.size();++i) {
@@ -1235,6 +1231,43 @@ void StructuredCollars() {
     }
 }
 
+void ClothArmIKOrder() {
+    lv::AssetRegistry assets;
+    const std::filesystem::path catalog=MINVEX_GARMENT_FIXTURE_DIR;
+    lv::Scene scene;
+    scene.SetClothRenderMeshRefinement(false);
+    const auto body=lv::MakeHumanModel(lv::HumanPreset::Male);
+    const auto wearer=scene.AddModel(body);
+    lv::GarmentSpec spec;
+    spec.Style=lv::GarmentStyle::PleatedSkirt;
+    spec.Source=assets.LoadModel(catalog/"long-maxi-skirt.glb");
+    const auto lower=scene.WearGarment(wearer,spec);
+    spec.Style=lv::GarmentStyle::DressShirt;
+    spec.Source=assets.LoadModel(catalog/"black-dress-shirt.glb");
+    const auto upper=scene.WearGarment(wearer,spec);
+    const auto oldLower=scene.GetClothSurface(lower)->Revision;
+    const auto oldUpper=scene.GetClothSurface(upper)->Revision;
+    const auto& skeleton=body->Skeleton;
+    const auto shoulder=lv::FindSkeletonJoint(skeleton,"UpperArm.L");
+    const auto elbow=lv::FindSkeletonJoint(skeleton,"Forearm.L");
+    const auto hand=lv::FindSkeletonJoint(skeleton,"Palm.L");
+    auto target=scene.EvaluatePose(wearer).Global[hand].TransformPoint({});
+    target.X-=.025f;
+    target.Y-=.021f;
+    std::uint64_t supportRevision=0;
+    scene.UpdateClothWithArmIK(1./60,wearer,[&](const lv::Scene& frame) {
+        supportRevision=frame.GetClothSurface(lower)->Revision;
+        test::Check(supportRevision>oldLower && frame.GetClothSurface(upper)->Revision==oldUpper,
+                    "hand contacts sample the current lower surface before the sleeves advance");
+        return std::vector<lv::TwoBoneIKTarget>{{shoulder,elbow,hand,target}};
+    });
+    const auto tip=scene.EvaluatePose(wearer).Global[hand].TransformPoint({});
+    test::Check(scene.GetClothSurface(lower)->Revision==supportRevision &&
+                scene.GetClothSurface(upper)->Revision>oldUpper &&
+                std::hypot(tip.X-target.X,tip.Y-target.Y,tip.Z-target.Z)<.001f,
+                "the lower surface stays fixed through hand IK and sleeve fitting");
+}
+
 void SeatedSkirtWaistband() {
     lv::AssetRegistry assets;
     const std::filesystem::path catalog=MINVEX_GARMENT_FIXTURE_DIR;
@@ -1665,6 +1698,7 @@ int main() {
         LongGarmentPatterns();
         FittedShirtAndSkirt();
         StructuredCollars();
+        ClothArmIKOrder();
         SeatedSkirtWaistband();
         SkirtIgnoresHands();
         HandbagMovesSkirt();

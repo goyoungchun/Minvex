@@ -500,6 +500,7 @@ void ResolveLayerContacts(ContactMesh mesh, const GarmentContactSurface& layer,c
     const auto vertices=mesh.Vertices;
     std::vector<std::size_t> updated(vertices.size(),1), tested(mesh.Triangles.size());
     std::size_t revision=1;
+    const float gap=waist ? waist->Clearance() : .002f;
     for (int pass=0;pass<(waist ? 16 : 10);++pass) {
         bool changed=false;
         for (std::size_t i=0;i<mesh.Triangles.size();++i) {
@@ -508,22 +509,33 @@ void ResolveLayerContacts(ContactMesh mesh, const GarmentContactSurface& layer,c
             tested[i]=revision;
             const std::array points{ToPoint(vertices[roots[0]].Position),
                 ToPoint(vertices[roots[1]].Position),ToPoint(vertices[roots[2]].Position)};
-            auto shift=layer.SeparateOuterFace(points,.002f);
-            if (DotVector(shift,shift)==0) { continue; }
+            auto shift=layer.SeparateOuterFace(points,gap);
             if (waist) {
-                // The underside of a folded waistband has the opposite winding.
-                // Use the wearer's lap direction to get out of the entire fold.
-                const auto outward=waist->Outward(BlendPoint(points[0],points[1],points[2],{1.f/3,1.f/3,1.f/3}));
+                const auto center=BlendPoint(points[0],points[1],points[2],{1.f/3,1.f/3,1.f/3});
                 const auto length=std::sqrt(DotVector(shift,shift));
-                // Persistent folds can have alternating normals even on
-                // their outside. Exit the whole fold along the lap instead
-                // of accumulating sideways displacements at the hem.
-                if (pass>=2 || DotVector(shift,outward)<.4f*length) {
-                    float distance=0;
-                    for (auto p:points) { distance=std::max(distance,layer.OutermostDistance(p,outward,.06f)); }
-                    shift=ScaleVector(outward,std::clamp(distance+.002f,.003f,.022f));
+                if (length==0) {
+                    // Coplanar panels can flicker without a triangle crossing.
+                    const auto patch=layer.NearestPatch(center,2*gap);
+                    if (!patch) { continue; }
+                    const auto outward=waist->Outward(center);
+                    const auto alignment=DotVector(patch->Normal,outward);
+                    const auto height=DotVector(SubtractVector(center,patch->Surface),patch->Normal);
+                    if (alignment<=.35f || height>=gap) { continue; }
+                    shift=ScaleVector(outward,(gap-height)/alignment);
+                } else {
+                    // Exit the entire fold along the lap when the hit is on
+                    // its underside or another correction left it crossing.
+                    const auto outward=waist->Outward(center);
+                    if (pass>=2 || DotVector(shift,outward)<.4f*length) {
+                        float distance=0;
+                        for (auto p:points) {
+                            distance=std::max(distance,layer.OutermostDistance(p,outward,.06f*waist->Scale()));
+                        }
+                        shift=ScaleVector(outward,std::clamp(distance+gap,1.5f*gap,.022f*waist->Scale()));
+                    }
                 }
             }
+            if (DotVector(shift,shift)==0) { continue; }
             if (footwearWearer) {
                 // A slanted boot shaft can send the cloth through the opposite shin.
                 // Check the swept correction against the wearer before moving the fan.

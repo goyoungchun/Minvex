@@ -2,7 +2,47 @@
 
 #include <minvex/Scene.h>
 
+#include <compare>
+#include <span>
+
 namespace lv {
+
+struct AssemblyPartRef {
+    ObjectId Object = NoObject;
+    std::size_t Part = 0; // Occurrence index in ModelAsset::Parts.
+    auto operator<=>(const AssemblyPartRef&) const = default;
+};
+
+struct AssemblyPartPair {
+    AssemblyPartRef First, Second;
+    auto operator<=>(const AssemblyPartPair&) const = default;
+};
+
+struct AssemblyCrossing { Vec3 Start, End; }; // World meters.
+
+struct AssemblyInterference {
+    AssemblyPartPair Parts;
+    std::vector<AssemblyCrossing> Crossings;
+    bool MoreCrossings = false;
+};
+
+inline constexpr std::size_t MaxAssemblyInspectionPairs = 32768;
+inline constexpr std::size_t MaxAssemblyInspectionTriangles = 250000;
+inline constexpr std::size_t MaxAssemblyCrossingsPerPair = 8;
+
+struct AssemblyInterferenceOptions {
+    double MinimumCrossingMeters = .0001;
+    std::size_t MaxTrianglePairTests = 1000000;
+};
+
+// Read-only CPU query on the Scene owner thread. Tests noncoplanar LOD0 surface
+// crossings at the current rigid placement. Visibility, section and isolation
+// affect presentation only. Duplicates and reversed pairs are coalesced.
+// Successful reports contain the crossing pairs in canonical order and own their
+// witnesses. A work limit or unsupported geometry returns an error for the query.
+Result<std::vector<AssemblyInterference>> InspectAssemblyInterference(
+    const Scene& scene, std::span<const AssemblyPartPair> pairs,
+    const AssemblyInterferenceOptions& options = {});
 
 struct InspectionView {
     Camera CameraPose;

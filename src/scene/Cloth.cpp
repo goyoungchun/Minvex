@@ -265,6 +265,7 @@ struct ClothInstance {
     std::vector<Vertex> DenseTemplate;
     std::vector<Vec3> DenseOffsets;
     std::vector<float> HemWeights;
+    std::vector<std::vector<std::uint32_t>> HemGroups;
     std::vector<float> SkirtWaistWeights;
     std::vector<std::uint32_t> DenseNormalGroups;
     std::vector<Triangle> DenseTriangles;
@@ -285,7 +286,6 @@ struct ClothInstance {
     std::vector<ArmholeGuide> Armholes,AbdomenGuides;
     std::vector<Triangle> ShoulderFaces;
     std::array<std::vector<std::uint32_t>,2> ElbowFaces;
-    std::vector<Triangle> HemFaces;
     std::vector<std::array<std::uint32_t,2>> ArmholeEdges;
     float SleeveSupport=0;
     ModelHandle GuideBody;
@@ -497,11 +497,30 @@ struct ClothInstance {
                     ElbowFaces[side].push_back(static_cast<std::uint32_t>(i/3));
                 }
             }
-            if (!HemWeights.empty() && std::ranges::any_of(roots,[&](auto i){return HemWeights[i]>.18f;})) {
-                HemFaces.push_back(roots);
-            }
             for (const auto corner:DenseTriangles.back()) {
                 DenseIncidentFaces[DenseNormalGroups[corner]].push_back(static_cast<std::uint32_t>(i/3));
+            }
+        }
+        if (!HemWeights.empty()) {
+            // Vertices in a group have disjoint incident triangles, so their
+            // welded fans can be tested and updated concurrently.
+            const auto unused=std::numeric_limits<std::uint32_t>::max();
+            std::vector<std::uint32_t> groups(DenseTemplate.size(),unused), occupied;
+            for (std::uint32_t root=0;root<groups.size();++root) {
+                if (DenseNormalGroups[root]!=root || HemWeights[root]<.20f) { continue; }
+                for (const auto face:DenseIncidentFaces[root]) {
+                    for (const auto corner:DenseTriangles[face]) {
+                        const auto group=groups[DenseNormalGroups[corner]];
+                        if (group!=unused) { occupied[group]=root; }
+                    }
+                }
+                const auto group=std::ranges::find_if(occupied,[&](auto used){return used!=root;})-occupied.begin();
+                if (group==static_cast<std::ptrdiff_t>(occupied.size())) {
+                    occupied.push_back(root);
+                    HemGroups.emplace_back();
+                }
+                groups[root]=static_cast<std::uint32_t>(group);
+                HemGroups[group].push_back(root);
             }
         }
         if (RenderProxy->Attachments.size()!=DenseTemplate.size() || std::ranges::any_of(RenderProxy->Attachments,
@@ -690,56 +709,99 @@ struct ClothInstance {
         }
     }
 
-    void ClearHem(std::span<Vertex> vertices,const GarmentContactSurface& inner,const WaistContact& waist,float gap) const {
-        const auto point=[&](auto i){return ToPoint(vertices[i].Position);};
-        std::vector<Vec3> moves(vertices.size());
-        for (int pass=0;pass<(waist.Settling() ? 4 : 2);++pass) {
-            bool changed=false;
-            bool crossingFound=false;
-            for (const auto& [i,j,k]:HemFaces) {
-                const std::array points{point(i),point(j),point(k)};
-                const auto [a,b,c]=points;
-                const Bounds face{{std::min({a.X,b.X,c.X}),std::min({a.Y,b.Y,c.Y}),std::min({a.Z,b.Z,c.Z})},
-                                  {std::max({a.X,b.X,c.X}),std::max({a.Y,b.Y,c.Y}),std::max({a.Z,b.Z,c.Z})}};
-                if (!Overlaps(face,waist.Area())) { continue; }
-                const auto center=BlendPoint(a,b,c,{1.f/3,1.f/3,1.f/3});
-                const auto outward=waist.Outward(center);
-                const auto crossing=inner.SeparateOuterFace(points,gap);
-                const auto length=std::sqrt(DotVector(crossing,crossing));
-                // Test the clearance band as well as true intersections. A
-                // nearly coplanar waistband can flicker without crossing it.
-                float distance=0;
-                if (const auto patch=inner.NearestPatch(center,2*gap)) {
-                    const auto radial=DotVector(outward,patch->Normal);
-                    if (radial>.35f) {
-                        const auto height=DotVector(SubtractVector(center,patch->Surface),patch->Normal);
-                        distance=std::max(0.f,(gap-height)/radial);
-                    }
+    void FitHemToLayers(std::span<Vertex> vertices,const GarmentContactSurface* body,
+                        std::span<const GarmentContactSurface> layers,std::span<const WaistContact> waists,
+                        float scale) const {
+        if (waists.empty() || HemGroups.empty()) { return; }
+        const auto inner=layers.last(waists.size());
+        const auto position=[&](auto i){return ToPoint(vertices[i].Position);};
+        const float reach=.05f*scale;
+        const auto inBox=[&](Vec3 p) {
+            return std::ranges::any_of(Environment.Boxes,[&](const auto& box) {
+                return Contains(Expand(box,Material.Thickness),ToVector(p));
+            });
+        };
+        const auto canMove=[&](std::uint32_t root,Vec3 target,float gap) {
+            if ((body && body->ContainsPoint(target)) || inBox(target)) { return false; }
+            const auto current=ToVector(position(root));
+            const auto candidate=ToVector(target);
+            for (const auto face:DenseIncidentFaces[root]) {
+                const auto& [a,b,c]=DenseTriangles[face];
+                const Triangle corners{DenseNormalGroups[a],DenseNormalGroups[b],DenseNormalGroups[c]};
+                if (corners[0]==corners[1] || corners[1]==corners[2] || corners[2]==corners[0]) { continue; }
+                const auto at=[&](auto i){return i==root ? target : position(i);};
+                const std::array before{position(corners[0]),position(corners[1]),position(corners[2])};
+                const std::array after{at(corners[0]),at(corners[1]),at(corners[2])};
+                const auto normal=[](const auto& p) {
+                    return ToVector(SubtractVector(p[1],p[0])).Cross(ToVector(SubtractVector(p[2],p[0])));
+                };
+                if (normal(before).Dot(normal(after))<=0) { return false; }
+                for (const auto i:corners) {
+                    if (i==root) { continue; }
+                    const auto neighbour=ToVector(position(i));
+                    const auto oldEdge=(neighbour-current).Length();
+                    const auto newEdge=neighbour-candidate;
+                    const auto limit=oldEdge+std::max(.0015*scale,.12*oldEdge);
+                    if (newEdge.Dot(newEdge)>limit*limit) { return false; }
                 }
-                if (length>1e-6f) {
-                    crossingFound=true;
-                    const auto alignment=DotVector(crossing,outward)/length;
-                    distance=std::max(distance,alignment>.35f ? length/alignment : gap);
-                    for (auto p:{a,b,c,center}) {
-                        const auto ray=inner.OutermostDistance(p,outward,12*gap);
-                        if (ray>0) { distance=std::max(distance,ray+gap); }
-                    }
+                const auto center=BlendPoint(after[0],after[1],after[2],{1.f/3,1.f/3,1.f/3});
+                if ((body && body->CrossingNormal(after)) || inBox(center)) { return false; }
+                for (const auto& layer:layers) {
+                    if (layer.CrossingNormal(after) || layer.NearestPatch(center,gap*.45f)) { return false; }
                 }
-                if (distance<=0) { continue; }
-                const auto shift=ScaleVector(outward,std::min(distance,5*gap));
-                for (const auto index:{i,j,k}) {
-                    if (DotVector(moves[index],moves[index])<DotVector(shift,shift)) { moves[index]=shift; }
-                }
-                changed=true;
             }
-            if (!changed) { break; }
-            for (std::size_t i=0;i<moves.size();++i) {
-                if (DotVector(moves[i],moves[i])>0) {
-                    vertices[i].Position=ToVector(AddVector(point(i),moves[i])).Array();
+            return true;
+        };
+        // Tighten against the actual lower panel. Validate every incident
+        // triangle of the welded corner to keep seams closed and folds clear.
+        const auto fit=[&](std::uint32_t i) {
+            const auto point=position(i);
+            Vec3 move{};
+            float gap=0;
+            float best=std::numeric_limits<float>::infinity();
+            for (std::size_t layer=0;layer<waists.size();++layer) {
+                const auto& waist=waists[layer];
+                if (!Contains(waist.Area(),ToVector(point))) { continue; }
+                const auto outward=waist.Outward(point);
+                const auto start=SubtractVector(point,ScaleVector(outward,reach));
+                const auto hit=inner[layer].OutermostDistance(start,outward,reach+waist.Clearance());
+                auto direction=outward;
+                auto clearance=reach-hit;
+                if (hit<=0) {
+                    // A ray can miss the open rim. Pull toward the nearest
+                    // edge only when it also brings the hem inward.
+                    const auto patch=inner[layer].NearestPatch(point,.036f*scale);
+                    if (!patch) { continue; }
+                    const auto from=SubtractVector(point,patch->Surface);
+                    clearance=std::sqrt(DotVector(from,from));
+                    if (clearance<1e-6f || DotVector(from,outward)<.6f*clearance ||
+                        DotVector(from,patch->Normal)<=0) { continue; }
+                    direction=ScaleVector(from,1/clearance);
                 }
-                moves[i]={};
+                const auto distance=(clearance-waist.Clearance())*HemWeights[i];
+                if (distance>=best) { continue; }
+                move=ScaleVector(direction,-std::min(distance,.034f*scale));
+                gap=waist.Clearance();
+                best=distance;
             }
-            if (!crossingFound) { break; }
+            if (!std::isfinite(best) || best<.0015f*scale) { return; }
+            for (const float fraction:{1.f,.5f,.25f}) {
+                const auto target=AddVector(point,ScaleVector(move,fraction));
+                if (!canMove(i,target,gap)) { continue; }
+                vertices[i].Position={target.X,target.Y,target.Z};
+                break;
+            }
+        };
+        constexpr std::size_t batchSize=96;
+        for (const auto& group:HemGroups) {
+            RunJobs((group.size()+batchSize-1)/batchSize,[&](std::size_t batch) {
+                for (const auto i:std::span(group).subspan(batch*batchSize,std::min(batchSize,group.size()-batch*batchSize))) {
+                    fit(i);
+                }
+            });
+        }
+        for (std::size_t i=0;i<vertices.size();++i) {
+            vertices[i].Position=vertices[DenseNormalGroups[i]].Position;
         }
     }
 
@@ -1129,19 +1191,12 @@ struct ClothInstance {
             }
             // Check the published geometry after every fitting guide has run.
             const auto* renderBody=refine ? body : nullptr;
-            if (!refine) {
-                const ContactTimer measure(layerTime);
-                for (std::size_t i=0;i<denseLayers.size();++i) {
-                    ClearHem(dense->Vertices,denseLayers[i],waists[i],.0025f*static_cast<float>(worldScale));
-                }
-            }
-            if (renderBody || (refine && !denseLayers.empty()) || !Environment.Boxes.empty()) {
+            if (renderBody || !denseLayers.empty() || !Environment.Boxes.empty()) {
                 std::span<const Vertex> previous;
                 if (DenseSurface) { previous = DenseSurface->Vertices; }
                 ResolveClothMeshContacts(dense->Vertices,previous,DenseTriangles,DenseNormalGroups,
                                          DenseIncidentFaces,Environment.Boxes,Material.Thickness,renderBody,
-                                         refine ? denseLayers : std::span<const GarmentContactSurface>{},
-                                         StrainEdges,waists,Shoes.size());
+                                         denseLayers,StrainEdges,waists,refine ? Shoes.size() : 0);
             }
             // UV and material seams may have duplicate render vertices. All
             // geometric corrections must end with a shared seam position.
@@ -1179,6 +1234,10 @@ struct ClothInstance {
                 if (std::max(candidate[0],candidate[1])<std::max(best[0],best[1])) { best=candidate; }
                 else { dense->Vertices=std::move(saved); }
             }
+        }
+        if (!waists.empty()) {
+            const ContactTimer measure(layerTime);
+            FitHemToLayers(dense->Vertices,body,denseLayers,waists,static_cast<float>(worldScale));
         }
         for (std::size_t i=0;i<dense->Vertices.size();++i) {
             const auto p=ToPoint(dense->Vertices[i].Position);
@@ -1364,10 +1423,21 @@ struct ClothInstance {
         }
     }
 
+    template<class Contact>
+    void ForEachContactParticle(const Contact& contact) {
+        constexpr std::size_t batchSize=384;
+        RunJobs((Particles.size()+batchSize-1)/batchSize,[&](std::size_t batch) {
+            const auto end=std::min((batch+1)*batchSize,Particles.size());
+            for (auto i=batch*batchSize;i<end;++i) {
+                auto& particle=Particles[i];
+                if (particle.InverseMass!=0) { contact(particle); }
+            }
+        });
+    }
+
     void SolvePriorLayers(std::span<const ClothLayer> layers,unsigned remaining) {
         if (layers.empty()) { return; }
-        for (auto& particle : Particles) {
-            if (particle.InverseMass == 0) { continue; }
+        ForEachContactParticle([&](Particle& particle) {
             for (const auto& layer : layers) {
                 if (remaining <= layer.SharedSteps) { continue; }
                 const auto p = ToPoint(particle.Position.Array());
@@ -1376,7 +1446,7 @@ struct ClothInstance {
                     particle.ContactNormal = ToVector(contact->Normal);
                 }
             }
-        }
+        });
     }
 
     void PrepareTrouserContacts(const MeshData& mesh,float waist,float height) {
@@ -1425,20 +1495,19 @@ struct ClothInstance {
         if (skirt) {
             // A skirt encloses both legs. Keep each panel outside the whole wearer
             // along its radial direction, including when a knee has passed the panel.
-            for (auto& particle:Particles) {
-                if (particle.InverseMass==0) { continue; }
+            ForEachContactParticle([&](Particle& particle) {
                 const auto target=ToVector(skirt->Project(ToPoint(particle.Position.Array())));
                 const auto offset=target-particle.Position;
                 const auto length=offset.Length();
-                if (length<=MinLength) { continue; }
+                if (length<=MinLength) { return; }
                 particle.Position=target;
                 particle.ContactNormal=offset*(1/length);
                 particle.ContactVelocity={};
-            }
+            });
             if (!LongGarment) { return; }
         }
-        for (auto& particle : Particles) {
-            if (RenderProxy && nearSupport && particle.InverseMass!=0) {
+        ForEachContactParticle([&](Particle& particle) {
+            if (RenderProxy && nearSupport) {
                 if (const auto entry=body.FirstEntry(ToPoint(particle.Previous.Array()),ToPoint(particle.Position.Array()))) {
                     const auto normal=ToVector(entry->Normal);
                     const auto offset=particle.Position-ToVector(entry->Position);
@@ -1449,7 +1518,7 @@ struct ClothInstance {
                 }
             }
             ProjectBodyVertex(particle,body);
-        }
+        });
         // Swept contacts keep the proxy on the body's side of a nearby rigid support.
         // Applying a second proxy edge correction can drive a supported fold into it.
         if (RenderProxy && nearSupport) { return; }
@@ -2005,7 +2074,39 @@ void Scene::UpdateCloth(double deltaSeconds, ClothUpdateTiming& timing) {
     UpdateClothImpl(deltaSeconds,&timing);
 }
 
-void Scene::UpdateClothImpl(double deltaSeconds, ClothUpdateTiming* timing, ObjectId fitWearer) {
+void Scene::UpdateClothWithArmIK(double seconds,ObjectId wearer,
+                                 const std::function<std::vector<TwoBoneIKTarget>(const Scene&)>& contacts) {
+    if (!std::isfinite(seconds) || seconds<0) {
+        throw std::invalid_argument("Cloth delta must be finite and nonnegative.");
+    }
+    const auto& object=GetObject(wearer);
+    auto& player=GetAnimation(wearer);
+    if (!contacts || object.LeaderPose || player.GetFullBodyIK()) {
+        throw std::invalid_argument("Cloth arm IK needs a callback and an independent wearer with full-body IK disabled.");
+    }
+    if (seconds==0) { return; }
+    const auto& skeleton=object.Model->Skeleton;
+    const std::array chains{
+        std::array{FindSkeletonJoint(skeleton,"UpperArm.L"),FindSkeletonJoint(skeleton,"Forearm.L"),FindSkeletonJoint(skeleton,"Palm.L")},
+        std::array{FindSkeletonJoint(skeleton,"UpperArm.R"),FindSkeletonJoint(skeleton,"Forearm.R"),FindSkeletonJoint(skeleton,"Palm.R")}};
+    const auto isArm=[&](const TwoBoneIKTarget& target) {
+        return std::ranges::find(chains,std::array{target.Root,target.Middle,target.Tip})!=chains.end();
+    };
+    std::vector<TwoBoneIKTarget> preserved;
+    for (const auto& target:player.IKTargets()) {
+        if (!isArm(target)) { preserved.push_back(target); }
+    }
+    if (preserved.size()!=player.IKTargets().size()) { player.SetIKTargets(preserved); }
+    UpdateClothImpl(seconds,nullptr,NoObject,wearer,ClothPass::BeforeArmIK);
+    auto targets=contacts(*this);
+    if (!std::ranges::all_of(targets,isArm)) { throw std::invalid_argument("Cloth arm contacts must target the wearer's arms."); }
+    preserved.insert(preserved.end(),targets.begin(),targets.end());
+    player.SetIKTargets(preserved);
+    UpdateClothImpl(seconds,nullptr,NoObject,wearer,ClothPass::AfterArmIK);
+}
+
+void Scene::UpdateClothImpl(double deltaSeconds, ClothUpdateTiming* timing, ObjectId fitWearer,
+                            ObjectId armWearer, ClothPass pass) {
     if (!std::isfinite(deltaSeconds) || deltaSeconds < 0) {
         throw std::invalid_argument("Cloth delta must be finite and nonnegative.");
     }
@@ -2068,25 +2169,31 @@ void Scene::UpdateClothImpl(double deltaSeconds, ClothUpdateTiming* timing, Obje
     // Use scene creation order for deterministic resolution of multiple shared layers.
     std::vector<ObjectId> ordered;
     std::map<ObjectId,ClothSurface> skinnedBottoms;
+    const auto scheduled=[&](bool afterArmIK) {
+        return pass==ClothPass::All || afterArmIK==(pass==ClothPass::AfterArmIK);
+    };
     ordered.reserve(cloths_.size());
     for (const auto id:order_) {
         const auto& object=GetObject(id);
+        const auto wearer=GarmentWearer(object);
         // A fitting publishes contact-corrected surfaces for one wearer.
         // Leave time, pin history, and unrelated simulations untouched.
-        if (fitWearer && GarmentWearer(object)!=fitWearer) { continue; }
-        if (cloths_.contains(id) && (!fitWearer || cloths_.at(id)->RenderProxy)) { ordered.push_back(id); }
+        if (fitWearer && wearer!=fitWearer) { continue; }
+        if (cloths_.contains(id) && (!fitWearer || cloths_.at(id)->RenderProxy)) {
+            const bool upper=armWearer && wearer==armWearer && WornRegion(object.Model->Garment->Spec)==GarmentRegion::UpperBody;
+            if (scheduled(upper)) { ordered.push_back(id); }
+        }
         if (!object.Model || !object.Model->Garment) { continue; }
         const auto& spec=object.Model->Garment->Spec;
         const bool bottom=WornRegion(spec)==GarmentRegion::LowerBody;
         const bool shoe=spec.Style!=GarmentStyle::Custom && GetGarmentRegion(spec.Style)==GarmentRegion::Footwear;
         const bool handbag=spec.Style==GarmentStyle::Handbag;
         if (!bottom && !shoe && !handbag) { continue; }
-        const auto wearer=GarmentWearer(object);
         if (!wearer || !HierarchyVisible(id)) { continue; }
         auto& frame=wearers[wearer];
         if (bottom) { frame.Bottoms.push_back(id); }
         if (shoe) { frame.Footwear.push_back(id); }
-        if (!handbag || fitWearer) { continue; }
+        if (!handbag || fitWearer || !scheduled(wearer==armWearer)) { continue; }
         const auto& body=*object.Model->Garment->Body;
         const auto pose=ResolvePose(wearer,poses);
         const auto bone=object.Model->Meshes.front().Primitives.front().Geometry.Vertices.front().Joints[0];
@@ -2113,7 +2220,7 @@ void Scene::UpdateClothImpl(double deltaSeconds, ClothUpdateTiming* timing, Obje
         const auto wearer=GarmentWearer(object);
         if (!wearer || (!fitWearer && !cloth.DueSteps(seconds)) || object.Model->Garment->RestColliders.empty()) { continue; }
         auto& frame=wearers[wearer];
-        frame.Dense|=bool(cloth.RenderProxy);
+        frame.Dense|=bool(cloth.RenderProxy) && (wearer!=armWearer || pass!=ClothPass::BeforeArmIK);
         if (frame.Cache) { continue; }
         frame.Cache=&cloth.BodyCache;
         frame.Model=object.Model->Garment->Body;
@@ -2244,6 +2351,17 @@ void Scene::UpdateClothImpl(double deltaSeconds, ClothUpdateTiming* timing, Obje
                     update.RenderPalette=palette;
                     update.RenderWorld=world;
                     continue;
+                }
+                if (pass==ClothPass::AfterArmIK && upper) {
+                    // The lap used by the IK solve stays fixed while the
+                    // outer garment advances with the corrected arm pose.
+                    for (const auto support:update.Bottoms) {
+                        const auto inner=cloths_.find(support);
+                        if (inner==cloths_.end()) { continue; }
+                        const auto& geometry=ClothMesh(GetObject(support).Model);
+                        const auto entry=layerSurfaces.try_emplace(support,geometry,*inner->second->Surface).first;
+                        update.Layers.push_back({&entry->second,instance->Material.Thickness+inner->second->Material.Thickness,0});
+                    }
                 }
                 bool earlier=true;
                 for (const auto inner : ordered) {
@@ -2419,7 +2537,7 @@ void Scene::UpdateClothImpl(double deltaSeconds, ClothUpdateTiming* timing, Obje
         std::vector<detail::GarmentContactSurface> denseLayers;
         std::vector<std::pair<detail::ClothInstance::CachedLayer*,std::size_t>> borrowed;
         const bool refine=refineClothRenderMesh_ && update.Cloth->RenderProxy;
-        const bool resolveLayers=refine || (update.FitWaist && !update.Cloth->HemFaces.empty());
+        const bool resolveLayers=refine || (update.FitWaist && update.Cloth->RenderProxy);
         auto& cache=update.Cloth->DenseLayerCache;
         std::erase_if(cache,[&](const auto& item) {
             return !resolveLayers || std::ranges::find(update.Bottoms,item.first)==update.Bottoms.end();
@@ -2462,8 +2580,12 @@ void Scene::UpdateClothImpl(double deltaSeconds, ClothUpdateTiming* timing, Obje
                 }
                 RunJobs(static_cast<std::size_t>(resolveLayers)+update.FitWaist,[&](std::size_t job) {
                     if (job==0 && update.FitWaist) {
-                        waists.emplace_back(innerSurface,mesh.Indices,Expand(overlap,.035f),*update.Wearer->Waist,
-                                            .003+thickness+update.Cloth->Material.Thickness);
+                        // Both rendered surfaces already include their fit against the body.
+                        // Keep only a thin visual clearance between the two layers.
+                        const auto& frame=*update.Wearer->Waist;
+                        const auto gap=std::clamp(.20*(thickness+update.Cloth->Material.Thickness),
+                                                  .0015*frame.Scale,.0025*frame.Scale);
+                        waists.emplace_back(innerSurface,mesh.Indices,Expand(overlap,.035f),frame,gap);
                     } else {
                         auto& entry=cache[inner];
                         const auto handle=GetObject(inner).Model;

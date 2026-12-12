@@ -210,7 +210,7 @@ Vec3 WaistContact::Project(Vec3 point,double hem,Vec3 guide) const {
     if (r<.001) { return point; }
     const auto u=Sector(delta);
     const auto i=static_cast<int>(u);
-    const auto level=std::clamp((y-.030-Base)/Step,0.,double(Rows-1));
+    const auto level=std::clamp((y-.009*Frame.Scale-Base)/Step,0.,double(Rows-1));
     const int row=static_cast<int>(level);
     double move=std::numeric_limits<double>::max();
     for (unsigned j=0;j<Normals.size();++j) {

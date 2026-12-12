@@ -1,0 +1,349 @@
+{
+  "ambientLight": {
+    "color": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "intensity": 0.0
+  },
+  "assets": [
+    {
+      "id": 1,
+      "import": {
+        "animationBakeRate": 30.0,
+        "generateMissingNormals": true,
+        "importAnimations": true,
+        "importMaterials": true,
+        "maxAnimationSamples": 2000000,
+        "maxFileBytes": 268435456,
+        "maxImageDimension": 8192,
+        "maxIndices": 12000000,
+        "maxMorphTargets": 8,
+        "maxNodes": 65536,
+        "maxResourceBytes": 536870912,
+        "maxVertices": 4000000,
+        "textureDirectory": ""
+      },
+      "path": "MaintenanceGearbox.glb"
+    },
+    {
+      "id": 2,
+      "import": {
+        "animationBakeRate": 30.0,
+        "generateMissingNormals": true,
+        "importAnimations": true,
+        "importMaterials": true,
+        "maxAnimationSamples": 2000000,
+        "maxFileBytes": 268435456,
+        "maxImageDimension": 8192,
+        "maxIndices": 12000000,
+        "maxMorphTargets": 8,
+        "maxNodes": 65536,
+        "maxResourceBytes": 536870912,
+        "maxVertices": 4000000,
+        "textureDirectory": ""
+      },
+      "path": "AssemblySensor.glb"
+    }
+  ],
+  "blendTrees": [],
+  "camera": {
+    "cinematic": {
+      "aperture": 4.0,
+      "applyManualExposure": true,
+      "exposureCompensation": 0.0,
+      "flareThreshold": 0.8500000238418579,
+      "focusDistance": 5.0,
+      "focusMode": "off",
+      "iso": 100.0,
+      "lensFlare": 0.0,
+      "letterboxAspect": 0.0,
+      "maxBlurPixels": 8.0,
+      "shutterSeconds": 0.015625,
+      "vignette": 0.0
+    },
+    "far": 35.0,
+    "fov": 1.0471975803375244,
+    "near": 0.10000000149011612,
+    "orthographicHeight": 5.199999809265137,
+    "position": [
+      1.0,
+      4.099999904632568,
+      8.699999809265137
+    ],
+    "projection": "orthographic",
+    "target": [
+      0.0,
+      0.25,
+      0.0
+    ],
+    "up": [
+      0.0,
+      1.0,
+      0.0
+    ]
+  },
+  "format": "MinvexScene",
+  "light": {
+    "ambient": 0.25,
+    "color": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "direction": [
+      -0.4000000059604645,
+      -0.800000011920929,
+      -0.6000000238418579
+    ],
+    "intensity": 0.75
+  },
+  "localShadowResolution": 512,
+  "objects": [
+    {
+      "animation": {
+        "additive": null,
+        "blend": null,
+        "clip": null,
+        "clipName": "",
+        "eventOverrides": [],
+        "loop": true,
+        "morphOverrides": [],
+        "morphSignature": "0000000000000000",
+        "overrides": {
+          "joints": [],
+          "name": "",
+          "skeleton": "14f7931759e0d75d"
+        },
+        "speed": 1.0,
+        "state": 0,
+        "time": 0.0,
+        "tree": null
+      },
+      "asset": 1,
+      "attachmentSocket": "",
+      "id": 1,
+      "leaderPose": 0,
+      "materials": [],
+      "name": "Clear assembly",
+      "parent": 0,
+      "position": [
+        -2.0799999237060547,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "sharedSkeleton": 0,
+      "sockets": [
+        {
+          "joint": "housing",
+          "name": "product_gearbox-interference_sensor",
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      ],
+      "userKey": "gearbox.clear",
+      "visible": true
+    },
+    {
+      "animation": {
+        "additive": null,
+        "blend": null,
+        "clip": null,
+        "clipName": "",
+        "eventOverrides": [],
+        "loop": true,
+        "morphOverrides": [],
+        "morphSignature": "0000000000000000",
+        "overrides": {
+          "joints": [],
+          "name": "",
+          "skeleton": "173bce210254e05f"
+        },
+        "speed": 1.0,
+        "state": 0,
+        "time": 0.0,
+        "tree": null
+      },
+      "asset": 2,
+      "attachmentSocket": "product_gearbox-interference_sensor",
+      "id": 2,
+      "leaderPose": 0,
+      "materials": [],
+      "name": "Sensor / clear",
+      "parent": 1,
+      "position": [
+        0.47999998927116394,
+        1.125,
+        -0.1899999976158142
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "sharedSkeleton": 0,
+      "sockets": [],
+      "userKey": "sensor.clear",
+      "visible": true
+    },
+    {
+      "animation": {
+        "additive": null,
+        "blend": null,
+        "clip": null,
+        "clipName": "",
+        "eventOverrides": [],
+        "loop": true,
+        "morphOverrides": [],
+        "morphSignature": "0000000000000000",
+        "overrides": {
+          "joints": [],
+          "name": "",
+          "skeleton": "14f7931759e0d75d"
+        },
+        "speed": 1.0,
+        "state": 0,
+        "time": 0.0,
+        "tree": null
+      },
+      "asset": 1,
+      "attachmentSocket": "",
+      "id": 3,
+      "leaderPose": 0,
+      "materials": [],
+      "name": "Crossing assembly",
+      "parent": 0,
+      "position": [
+        2.0799999237060547,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "sharedSkeleton": 0,
+      "sockets": [
+        {
+          "joint": "housing",
+          "name": "product_gearbox-interference_sensor",
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      ],
+      "userKey": "gearbox.crossing",
+      "visible": true
+    },
+    {
+      "animation": {
+        "additive": null,
+        "blend": null,
+        "clip": null,
+        "clipName": "",
+        "eventOverrides": [],
+        "loop": true,
+        "morphOverrides": [],
+        "morphSignature": "0000000000000000",
+        "overrides": {
+          "joints": [],
+          "name": "",
+          "skeleton": "173bce210254e05f"
+        },
+        "speed": 1.0,
+        "state": 0,
+        "time": 0.0,
+        "tree": null
+      },
+      "asset": 2,
+      "attachmentSocket": "product_gearbox-interference_sensor",
+      "id": 4,
+      "leaderPose": 0,
+      "materials": [],
+      "name": "Sensor / crossing",
+      "parent": 3,
+      "position": [
+        0.47999998927116394,
+        1.024999976158142,
+        -0.1899999976158142
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "sharedSkeleton": 0,
+      "sockets": [],
+      "userKey": "sensor.crossing",
+      "visible": true
+    }
+  ],
+  "particleEffects": [],
+  "pointLights": [],
+  "rectLights": [],
+  "sharedSkeletons": [],
+  "spotLights": [],
+  "studioLighting": {
+    "intensity": 1.0,
+    "rotation": 0.0
+  },
+  "version": 23
+}

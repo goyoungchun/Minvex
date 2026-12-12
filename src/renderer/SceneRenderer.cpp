@@ -587,7 +587,7 @@ void SceneRenderer::Prepare(const Scene& scene, std::vector<RenderItem> items, c
     }
 #if defined(__EMSCRIPTEN__)
     std::vector<ObjectId> live;for (const auto& item:items_) {live.push_back(item.Object);}
-    for (auto& [key,model]:models_) {(void)key;for (auto& mesh:model->Meshes) {for (auto& renderer:mesh) {renderer->PruneWebMorph(live);stats_.LogicalBufferBytes+=renderer->WebMorphBytes();}}}
+    for (auto& [key,model]:models_) {(void)key;for (auto& mesh:model->Meshes) {for (auto& renderer:mesh) {renderer->PruneWebDeformation(live);stats_.LogicalBufferBytes+=renderer->WebDeformationBytes();}}}
 #endif
     if (stats_.ResidentPrimitives) {stats_.LogicalTextureBytes+=MeshFallbackTextureBytes;}
     if (area_) {stats_.LogicalTextureBytes+=65536;}
@@ -827,6 +827,8 @@ void SceneRenderer::DrawImpl(const Scene& scene,const Camera& camera,const Mat4&
                     MeshLighting instances;
                     instances.Section=frameLighting.Section;
                     instances.MorphWeights = weights;
+                    instances.Object=item.Object;
+                    instances.Node=part.Node;
                     if (item.Cloth) {
                         instances.VertexOverride = clothStreams_.at(item.Object)->Buffer;
                         instances.Mirrored = item.Cloth->Mirrored;

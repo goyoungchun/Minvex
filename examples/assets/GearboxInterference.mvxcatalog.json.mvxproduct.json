@@ -1,0 +1,10 @@
+{
+  "catalog": "gearbox-interference",
+  "finish": "original",
+  "format": "MinvexProductSelection",
+  "parts": {
+    "sensor": "crossing"
+  },
+  "product": "7355602980559644607",
+  "version": 1
+}

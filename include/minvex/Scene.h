@@ -295,6 +295,10 @@ public:
     void UpdateCloth(double deltaSeconds);
     // Optional CPU timing of the most recent call. No clock sampling in the single-argument overload.
     void UpdateCloth(double deltaSeconds, ClothUpdateTiming& timing);
+    // Publish the support garments, sample them on the scene thread, then advance the sleeves.
+    // The callback supplies the wearer's UpperArm/Forearm/Palm targets. Full-body IK must be off.
+    void UpdateClothWithArmIK(double deltaSeconds,ObjectId wearer,
+                              const std::function<std::vector<TwoBoneIKTarget>(const Scene&)>& contacts);
     // Runtime setting, enabled by default. Disable for a lower-cost preview of proxy-driven garments.
     // Simulation contacts, vertex fitting and box colliders remain active. Set after loading a new Scene.
     void SetClothRenderMeshRefinement(bool enabled) noexcept { refineClothRenderMesh_ = enabled; }
@@ -336,7 +340,9 @@ private:
     std::unordered_map<ObjectId,std::shared_ptr<detail::HandbagDynamics>> handbags_;
     std::optional<Mat4> HandbagWorld(ObjectId id) const;
     detail::ClothInstance& RequireCloth(ObjectId id);
-    void UpdateClothImpl(double deltaSeconds, ClothUpdateTiming* timing, ObjectId fitWearer=NoObject);
+    enum class ClothPass { All, BeforeArmIK, AfterArmIK };
+    void UpdateClothImpl(double deltaSeconds, ClothUpdateTiming* timing, ObjectId fitWearer=NoObject,
+                         ObjectId armWearer=NoObject, ClothPass pass=ClothPass::All);
     static std::shared_ptr<detail::ClothInstance> PrepareCloth(const ModelHandle& model, const Mat4& world,
         std::span<const std::uint32_t> pins, const ClothMaterial& material,const EvaluatedPose* pose=nullptr);
     std::shared_ptr<detail::ClothInstance> RefitCloth(ObjectId id,const ModelHandle& model,const Mat4& world,

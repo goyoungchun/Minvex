@@ -1,4 +1,14 @@
 {
+  "mujoco": {
+    "source": "https://github.com/google-deepmind/mujoco/releases/tag/4.1.0",
+    "version": "4.1.0",
+    "license": "Apache-2.0; upstream binaries include LICENSE and THIRD_PARTY_NOTICES.txt",
+    "build": "External optional shared library for minvex::robotics and minvex::vehicle; acquired separately",
+    "sha256": {
+      "mujoco-4.1.0-windows-x86_64.zip": "1c5c6ec5da048e242082ea794e92fc52fe4bb0e90f4cf474407b233edc52e748",
+      "mujoco-4.1.0-macos-universal2.dmg": "d32ee72dbb63a9a3e40947fabe89d8f16f19c8709c8a7e18ad43797b0ce4e699"
+    }
+  },
   "libwebp": {
     "source": "https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.6.0.tar.gz",
     "version": "1.6.0",

@@ -1,0 +1,84 @@
+<mujoco model="Minvex four-wheel test car">
+  <compiler angle="radian"/>
+  <option timestep="0.002" integrator="implicitfast" cone="elliptic" iterations="65">
+    <flag speculative="enable"/>
+  </option>
+  <default>
+    <geom condim="6" friction="0.95 0.008 0.002" solref="0.008 1" solimp="0.94 0.99 0.002"/>
+    <default class="suspension"><joint type="slide" axis="0 0 1" limited="true" range="-0.12 0.16" stiffness="28500" damping="3200"/></default>
+    <default class="spin"><joint axis="0 1 0" damping="0.1" armature="0.09"/></default>
+    <default class="steering"><joint axis="0 0 1" range="-0.67 0.67" damping="14" armature="0.15"/></default>
+    <default class="tire"><geom type="cylinder" size="0.33 0.125" euler="1.570796326795 0 0" mass="19" rgba="0.052 0.061 0.075 1"/></default>
+    <default class="hub"><geom type="sphere" size="0.065" mass="4" contype="0" conaffinity="0" rgba="0 0 0 0"/></default>
+    <default class="trim"><geom contype="0" conaffinity="0" mass="0"/></default>
+    <default class="drive"><motor ctrllimited="true" ctrlrange="-1000 1000"/></default>
+    <default class="steering_motor"><position kp="3200" kv="125" ctrllimited="true" ctrlrange="-0.67 0.67" forcelimited="true" forcerange="-680 680"/></default>
+  </default>
+  <worldbody>
+    <geom name="road" type="plane" size="65 50 0.1" priority="2" rgba="0.18 0.22 0.25 1"/>
+    <geom name="bump" type="box" pos="9 0 -0.065" size="0.50 1.9 0.125" priority="2" rgba="0.84 0.61 0.17 1"/>
+    <body name="chassis" pos="0 0 0.55">
+      <freejoint/>
+      <geom name="car_platform" type="box" pos="0 0 0.12" size="1.76 0.72 0.12" mass="650" rgba="0.12 0.48 0.61 1"/>
+      <geom name="cabin" type="box" pos="-0.18 0 0.31" size="0.73 0.60 0.12" mass="90" rgba="0.12 0.22 0.31 1"/>
+      <geom name="front_headlights" type="box" pos="1.755 0 0.16" size="0.018 0.65 0.025" class="trim" rgba="0.91 0.95 0.75 1"/>
+      <geom name="rear_lights" type="box" pos="-1.755 0 0.16" size="0.018 0.65 0.025" class="trim" rgba="0.85 0.12 0.07 1"/>
+      <body name="front_left_hub" pos="1.22 0.81 -0.205">
+        <joint name="front_left_suspension" class="suspension"/>
+        <joint name="front_left_steering" class="steering"/>
+        <geom class="hub"/>
+        <body name="front_left_wheel">
+          <joint name="front_left_spin" class="spin"/>
+          <geom name="front_left_tire" class="tire"/>
+          <geom type="cylinder" pos="0 0.127 0" size="0.21 0.009" euler="1.570796326795 0 0" class="trim" rgba="0.44 0.55 0.61 1"/>
+          <geom type="box" pos="0 0.139 0.1" size="0.02 0.007 0.075" class="trim" rgba="0.86 0.72 0.34 1"/>
+        </body>
+      </body>
+      <body name="front_right_hub" pos="1.22 -0.81 -0.205">
+        <joint name="front_right_suspension" class="suspension"/>
+        <joint name="front_right_steering" class="steering"/>
+        <geom class="hub"/>
+        <body name="front_right_wheel">
+          <joint name="front_right_spin" class="spin"/>
+          <geom name="front_right_tire" class="tire"/>
+          <geom type="cylinder" pos="0 -0.127 0" size="0.21 0.009" euler="1.570796326795 0 0" class="trim" rgba="0.44 0.55 0.61 1"/>
+          <geom type="box" pos="0 -0.139 0.1" size="0.02 0.007 0.075" class="trim" rgba="0.86 0.72 0.34 1"/>
+        </body>
+      </body>
+      <body name="rear_left_hub" pos="-1.22 0.81 -0.205">
+        <joint name="rear_left_suspension" class="suspension"/>
+        <geom class="hub"/>
+        <body name="rear_left_wheel">
+          <joint name="rear_left_spin" class="spin"/>
+          <geom name="rear_left_tire" class="tire"/>
+          <geom type="cylinder" pos="0 0.127 0" size="0.21 0.009" euler="1.570796326795 0 0" class="trim" rgba="0.44 0.55 0.61 1"/>
+          <geom type="box" pos="0 0.139 0.1" size="0.02 0.007 0.075" class="trim" rgba="0.86 0.72 0.34 1"/>
+        </body>
+      </body>
+      <body name="rear_right_hub" pos="-1.22 -0.81 -0.205">
+        <joint name="rear_right_suspension" class="suspension"/>
+        <geom class="hub"/>
+        <body name="rear_right_wheel">
+          <joint name="rear_right_spin" class="spin"/>
+          <geom name="rear_right_tire" class="tire"/>
+          <geom type="cylinder" pos="0 -0.127 0" size="0.21 0.009" euler="1.570796326795 0 0" class="trim" rgba="0.44 0.55 0.61 1"/>
+          <geom type="box" pos="0 -0.139 0.1" size="0.02 0.007 0.075" class="trim" rgba="0.86 0.72 0.34 1"/>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <contact>
+    <exclude body1="chassis" body2="front_left_wheel"/>
+    <exclude body1="chassis" body2="front_right_wheel"/>
+    <exclude body1="chassis" body2="rear_left_wheel"/>
+    <exclude body1="chassis" body2="rear_right_wheel"/>
+  </contact>
+  <actuator>
+    <position name="front_left_steer" joint="front_left_steering" class="steering_motor"/>
+    <position name="front_right_steer" joint="front_right_steering" class="steering_motor"/>
+    <motor name="front_left_motor" joint="front_left_spin" class="drive"/>
+    <motor name="front_right_motor" joint="front_right_spin" class="drive"/>
+    <motor name="rear_left_motor" joint="rear_left_spin" class="drive"/>
+    <motor name="rear_right_motor" joint="rear_right_spin" class="drive"/>
+  </actuator>
+</mujoco>

@@ -84,16 +84,34 @@ inline void ResetBody(lv::Scene& scene,const BodyRig& avatar) {
 
 enum class HandContacts { AvoidBody, SupportSampledHands, PlaceHandsOnLap };
 
-// Fit the sampled hands to the posed thighs before the clothes see the body.
-// Start from the sampled pose so a seek is independent of prior IK results.
-inline lv::EvaluatedPose FitHandsToLap(lv::Scene& scene,const BodyRig& avatar,
-                                      std::optional<lv::Bounds> obstacle={},HandContacts contacts=HandContacts::AvoidBody) {
+inline bool HasLapSupport(const lv::SkeletonAsset& skeleton,const lv::EvaluatedPose& pose) {
+    for (const bool left:{true,false}) {
+        const auto hip=lv::FindSkeletonJoint(skeleton,left ? "Hip.L" : "Hip.R");
+        const auto knee=lv::FindSkeletonJoint(skeleton,left ? "Shin.L" : "Shin.R");
+        const auto a=pose.Global[hip].TransformPoint({}),b=pose.Global[knee].TransformPoint({});
+        const auto horizontal=std::hypot(b.X-a.X,b.Z-a.Z);
+        if (horizontal<=.46f*std::hypot(horizontal,b.Y-a.Y)) { return false; }
+    }
+    return true;
+}
+
+struct LapHandPlan {
+    lv::EvaluatedPose Base;
+    std::vector<lv::TwoBoneIKTarget> Targets;
+    std::optional<lv::FullBodyIK> Avoidance;
+};
+
+// Start from the sampled pose so prior hand goals never feed back into a seek.
+inline LapHandPlan PlanHandsOnLap(const lv::Scene& scene,const BodyRig& avatar,HandContacts contacts,
+                                 std::optional<lv::Bounds> obstacle={},bool currentSurface=false) {
     const auto wearer=avatar.Body;
-    auto& player=scene.GetAnimation(wearer);
+    const auto& player=scene.GetObject(wearer).Animation;
     const auto& model=*player.Model();
     const auto& skeleton=model.Skeleton;
     const auto local=player.EvaluatePoseBeforeIK();
-    auto pose=lv::ComposePose(skeleton,local);
+    auto base=lv::ComposePose(skeleton,local);
+    const auto resolved=currentSurface ? std::optional{scene.EvaluatePose(wearer)} : std::nullopt;
+    const auto& pose=resolved ? *resolved : base;
     const auto joint=[&](std::string_view name) {
         const auto it=std::ranges::find(skeleton.Joints,name,&lv::SkeletonJoint::Name);
         return it==skeleton.Joints.end() ? lv::NoJoint : static_cast<lv::JointId>(it-skeleton.Joints.begin());
@@ -195,9 +213,13 @@ inline lv::EvaluatedPose FitHandsToLap(lv::Scene& scene,const BodyRig& avatar,
                 if (auto correction=lap->Lift(hand,hip,x,z);correction && std::abs(*correction)<.65f*length) {
                     target.X=wrist.X+x;
                     target.Z=wrist.Z+z;
-                    // A hand entering the fabric needs clearance as it
-                    // arrives, even while the lap support is still fading in.
-                    const float clearance=!alignWithKnee && *correction>0 ? smooth(weight/.78f) : weight;
+                    // Once a hand is over the current lap, its approach
+                    // can fade in but the resulting pose must clear the surface.
+                    float clearance=weight;
+                    if (*correction>0) {
+                        if (currentSurface) { clearance=1.f; }
+                        else if (!alignWithKnee) { clearance=smooth(weight/.78f); }
+                    }
                     target.Y=std::lerp(target.Y,wrist.Y+*correction,clearance);
                     // The real knee tapers much more than its thigh capsule.
                     // Use the measured surface instead of adding both gaps.
@@ -220,19 +242,35 @@ inline lv::EvaluatedPose FitHandsToLap(lv::Scene& scene,const BodyRig& avatar,
             }
         }
         if (target.X!=wrist.X || target.Y!=wrist.Y || target.Z!=wrist.Z) {
+            // Floor/heel IK can elevate the resolved pose relative to the
+            // animation player's model-space goals.
+            if (resolved) {
+                const auto rawHand=base.Global[hand].TransformPoint({});
+                const auto rawElbow=base.Global[elbow].TransformPoint({});
+                const auto elbowPoint=point(elbow);
+                target={rawHand.X+target.X-wrist.X,rawHand.Y+target.Y-wrist.Y,rawHand.Z+target.Z-wrist.Z};
+                pole={rawElbow.X+pole.X-elbowPoint.X,rawElbow.Y+pole.Y-elbowPoint.Y,rawElbow.Z+pole.Z-elbowPoint.Z};
+            }
             goals[count++]={arm,elbow,hand,target,alignWithKnee ? std::optional{pole} : std::nullopt};
         }
     }
-    player.SetIKTargets(std::span(goals).first(count));
-    if (rig) { player.SetFullBodyIK(*rig); }
+    return {std::move(base),{goals.begin(),goals.begin()+count},std::move(rig)};
+}
+
+inline lv::EvaluatedPose FitHandsToLap(lv::Scene& scene,const BodyRig& avatar,
+                                      std::optional<lv::Bounds> obstacle={},HandContacts contacts=HandContacts::AvoidBody) {
+    auto plan=PlanHandsOnLap(scene,avatar,contacts,obstacle);
+    auto& player=scene.GetAnimation(avatar.Body);
+    player.SetIKTargets(plan.Targets);
+    if (plan.Avoidance) { player.SetFullBodyIK(*plan.Avoidance); }
     else { player.ClearFullBodyIK(); }
-    return pose; // Root motion is sampled before the limb corrections.
+    return std::move(plan.Base);
 }
 
 enum class MotionContacts { AvoidBody, PreserveArms };
 
-inline void SampleInPlace(lv::Scene& scene,const BodyRig& avatar,std::size_t clip,double seconds,
-                          MotionContacts contacts=MotionContacts::AvoidBody) {
+inline lv::EvaluatedPose SampleInPlace(lv::Scene& scene,const BodyRig& avatar,std::size_t clip,double seconds,
+                                      MotionContacts contacts=MotionContacts::AvoidBody) {
     auto& player=scene.GetAnimation(avatar.Body);
     if (player.Clip()!=clip) { player.Play(clip); player.Pause(); }
     player.Seek(seconds);
@@ -241,12 +279,13 @@ inline void SampleInPlace(lv::Scene& scene,const BodyRig& avatar,std::size_t cli
         player.ClearIKTargets();
         player.ClearFullBodyIK();
     }
-    const auto pose=preserve ? player.Evaluate() : FitHandsToLap(scene,avatar);
+    auto pose=preserve ? player.Evaluate() : FitHandsToLap(scene,avatar);
     const auto hips=pose.Global[avatar.Pelvis].TransformPoint({});
     auto transform=avatar.Station;
     transform.Position.X+=avatar.RestPelvis.X-hips.X;
     transform.Position.Z+=avatar.RestPelvis.Z-hips.Z;
     scene.SetTransform(avatar.Body,transform);
+    return pose;
 }
 
 inline void ApplyMotion(lv::Scene& scene,const BodyRig& avatar,Motion motion,double seconds,bool bag=false) {

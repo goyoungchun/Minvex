@@ -120,7 +120,11 @@ cmake --build --preset windows-release --target minvex_wardrobe_fitting
 & .\out\build\windows-release\bin\minvex_wardrobe_fitting.exe
 ~~~
 
+Apple Silicon에서는 `cmake --preset macos-release`와 `cmake --build --preset macos-release --target minvex_wardrobe_fitting`으로 Metal 예제를 빌드한 뒤 `out/build/macos-release/bin/minvex_wardrobe_fitting`을 실행합니다.
+
 Editor 시작 화면이나 **File → Examples → Wardrobe Fitting Sample**에서 초기 착장을 편집 가능한 장면으로 열 수 있습니다. 버튼을 사용한 착장 교체와 동작 재생은 Quick Start 실행 파일에서 체험할 수 있습니다. [Editor에서 여는 의상 피팅 씬](examples/assets/WardrobeFitting.mvxscene.json) · [예제 코드](examples/QuickStart/WardrobeFitting.cpp)
+
+WebGL2 브라우저에서도 같은 피팅 예제에서 캐릭터, 의상, 동작을 바꿀 수 있습니다. [브라우저 예제 빌드와 실행](docs/API.md#브라우저-의상-피팅-예제)
 
 #### 후디와 와이드진 착장 실행
 
@@ -215,6 +219,17 @@ Alpine Lake 시작 묶음에는 전망대와 얕은 물가의 Scene, 편집할 �
 
 **Finish**와 슬롯별 **Part**를 고르고 **Apply selection**으로 화면에 반영합니다. 예제에서는 검은 헤드폰을 Original 또는 Graphite 마감과 조합할 수 있습니다. **Save selection / Restore selection**은 적용한 조합을 기본적으로 `<카탈로그>.mvxproduct.json`에 저장하고 복원합니다. `--selection <경로>`로 저장 위치를, `--restore`로 시작 시 복원을 선택할 수 있습니다. [제품 옵션 API](docs/API.md#제품-옵션과-호환성)
 
+#### 3D 부품 조립 간섭 검사
+
+현재 소스의 제품 Viewer에서 기어박스에 정상 센서를 장착한 상태로 검사를 시작합니다. **Next part → Apply selection**으로 교차 옵션을 장착하면 하우징과 센서의 교차 위치가 빨간 선으로 표시됩니다. **Focus crossing**으로 위치를 확대하고 **Section**으로 하우징 내부를 확인하세요.
+
+```powershell
+cmake --build --preset windows-release --target minvex_product_viewer
+& .\out\build\windows-release\bin\minvex_product_viewer.exe .\examples\assets\GearboxInterference.mvxcatalog.json --inspect --part sensor clear
+```
+
+이 소스에서 설치한 SDK에서는 전체 Quick Start의 `minvex_product_viewer`를 빌드하고 `share/minvex/examples/assets`의 같은 카탈로그를 넘깁니다. 두 배치를 나란히 편집하려면 Editor의 **Open Scene**으로 비교 씬을 엽니다. 검사 범위는 장착 상태의 정적 표면 교차입니다. [기어박스 비교 씬](examples/assets/GearboxInterference.mvxscene.json) · [C++ 검사 API](docs/API.md#3d-부품-조립-간섭-검사)
+
 #### GLB 모델 버전 비교
 
 `minvex_comparison_viewer`에 변경 전과 변경 후 GLB를 순서대로 넘깁니다.
@@ -224,6 +239,42 @@ Alpine Lake 시작 묶음에는 전망대와 얕은 물가의 Scene, 편집할 �
 ```
 
 **Before / After**로 같은 카메라에서 두 버전을 확인합니다. 추가는 초록, 삭제는 빨강, 이동은 주황, 메시·재질 변경은 보라색 경계로 표시합니다. **Previous part / Next part**나 모델 클릭으로 부품을 고르고 **Isolate part**로 해당 부품을 살펴볼 수 있습니다. **Frame both** 또는 `F`로 두 모델을 함께 화면에 맞춥니다. [모델 버전 비교 API](docs/API.md#모델-버전-비교)
+
+#### 차량 주행 시뮬레이션
+
+`minvex_vehicle_demo`는 4륜 자동차와 2륜 모터사이클의 주행을 계산합니다. 각 바퀴의 스프링·댐퍼·스트로크 한도와 타이어 접촉 마찰이 차체 운동에 반영됩니다. 자동차는 후륜 2WD와 4WD를 전환할 수 있고, 모터사이클은 균형 보조를 켜거나 끌 수 있습니다. 화면에서 바퀴별 서스펜션 스트로크와 접촉 하중을 확인하세요. [자동차 모델](examples/assets/VehicleCar.xml) · [2륜 모델](examples/assets/VehicleMotorcycle.xml) · [차량 C++ API](docs/API.md#차량-주행-시뮬레이션)
+
+Windows x64 Developer PowerShell에서 공식 MuJoCo 4.1.0 ZIP을 푼 경로를 지정합니다. [MuJoCo 4.1.0 배포본](https://github.com/google-deepmind/mujoco/releases/tag/4.1.0)
+
+```powershell
+cmake --preset windows-release -DMINVEX_BUILD_VEHICLES=ON '-DMINVEX_MUJOCO_ROOT=C:/sdk/mujoco-4.1.0'
+cmake --build --preset windows-release --target minvex_vehicle_demo
+& .\out\build\windows-release\bin\minvex_vehicle_demo.exe .\examples\assets\VehicleCar.xml
+& .\out\build\windows-release\bin\minvex_vehicle_demo.exe .\examples\assets\VehicleMotorcycle.xml --bike
+```
+
+macOS Apple Silicon에서는 DMG의 `mujoco.framework`를 사용할 디렉터리로 복사하고 그 상위 경로를 지정합니다.
+
+```sh
+cmake --preset macos-release -DMINVEX_BUILD_VEHICLES=ON -DMINVEX_MUJOCO_ROOT="/path/to/mujoco-sdk"
+cmake --build --preset macos-release --target minvex_vehicle_demo
+./out/build/macos-release/bin/minvex_vehicle_demo ./examples/assets/VehicleCar.xml
+./out/build/macos-release/bin/minvex_vehicle_demo ./examples/assets/VehicleMotorcycle.xml --bike
+```
+
+**WASD** 또는 방향키로 주행하고 **Space**로 제동합니다. **G**는 노면 마찰, 자동차의 **T**는 2WD·4WD, 모터사이클의 **B**는 균형 보조를 전환합니다. **R**로 시작 위치로 돌아갑니다. Windows x64에서 물리와 Viewer를 검증했으며 Apple Silicon에서의 실행 검증은 남아 있습니다.
+
+#### 로봇팔 작업 셀 시뮬레이션
+
+선택형 `minvex::robotics`는 MuJoCo에서 로봇의 관절·모터·접촉을 CPU로 계산하고 Minvex 씬에 결과를 표시합니다. **Blocked travel**과 **Free travel**은 같은 목표각에서 작업 셀 장애물의 영향을 비교합니다. **Fold arm**으로 로봇 자체 접촉을 확인하고, **Open gripper**로 두 그리퍼 손가락을 구동할 수 있습니다. 패널에는 실제 관절각, 모터 토크와 접촉력이 표시됩니다. [로봇팔 작업 셀 모델](examples/assets/RobotWorkcell.xml) · [C++ 로봇 시뮬레이션 API](docs/API.md#로봇팔-작업-셀-시뮬레이션)
+
+Windows x64 Developer PowerShell에서 MuJoCo 4.1.0 ZIP을 푼 폴더를 지정합니다. Apple Silicon에서는 `mujoco.framework`가 있는 디렉터리와 `macos-release` 프리셋을 사용합니다. [MuJoCo 4.1.0 배포본](https://github.com/google-deepmind/mujoco/releases/tag/4.1.0)
+
+```powershell
+cmake --preset windows-release -DMINVEX_BUILD_ROBOTICS=ON '-DMINVEX_MUJOCO_ROOT=C:/sdk/mujoco-4.1.0'
+cmake --build --preset windows-release --target minvex_robot_workcell
+& .\out\build\windows-release\bin\minvex_robot_workcell.exe .\examples\assets\RobotWorkcell.xml
+```
 
 #### 로봇·설비 상태 재생
 
