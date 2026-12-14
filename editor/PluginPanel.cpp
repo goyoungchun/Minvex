@@ -134,6 +134,7 @@ void EditorUI::PluginPanel() {
     }
     if (ImGui::Checkbox("Event behavior",&draft.Behavior)) pluginNeedsRegistration_ = true;
     if (draft.Behavior && ImGui::TreeNode("Behavior script")) {
+        ImGui::TextWrapped("Scene actions: move, show, camera, play. Text requires a C++ UiCanvas.");
         if (ImGui::InputText("Behavior ID",&draft.BehaviorId)) pluginNeedsRegistration_ = true;
         field(PluginInput::Script);
         ImGui::TreePop();

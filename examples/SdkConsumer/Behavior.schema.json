@@ -1,6 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Minvex behavior v1",
+  "description": "Check UTF-8 byte limits in addition to character counts. The loader verifies step links, conflicts and host capabilities.",
+  "x-minvex-maxFileBytes": 1048576,
   "type": "object",
   "required": ["format","version","steps"],
   "additionalProperties": false,
@@ -9,6 +11,7 @@
     "version": {"const":1},
     "steps": {
       "type":"array", "minItems":1, "maxItems":256,
+      "contains":{"anyOf":[{"required":["at"]},{"required":["event"]}]},
       "items": {
         "type":"object", "additionalProperties":false, "required":["id","actions"],
         "properties":{
@@ -27,7 +30,7 @@
     }
   },
   "$defs": {
-    "name":{"type":"string","minLength":1,"maxLength":128,"pattern":"^[^\\u0000]+$"},
+    "name":{"type":"string","minLength":1,"maxLength":128,"x-minvex-maxUtf8Bytes":128,"pattern":"^[^\\u0000]+$"},
     "point":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"}},
     "action":{
       "type":"object","required":["kind"],"unevaluatedProperties":false,
@@ -35,7 +38,7 @@
         {"properties":{"kind":{"const":"move"},"object":{"$ref":"#/$defs/name"},"position":{"$ref":"#/$defs/point"}},"required":["object","position"]},
         {"properties":{"kind":{"const":"show"},"object":{"$ref":"#/$defs/name"},"visible":{"type":"boolean"}},"required":["object","visible"]},
         {"properties":{"kind":{"const":"camera"},"position":{"$ref":"#/$defs/point"},"target":{"$ref":"#/$defs/point"}},"required":["position","target"]},
-        {"properties":{"kind":{"const":"text"},"key":{"$ref":"#/$defs/name"},"text":{"type":"string","maxLength":16384,"pattern":"^[^\\u0000]*$"}},"required":["key","text"]},
+        {"properties":{"kind":{"const":"text"},"key":{"$ref":"#/$defs/name"},"text":{"type":"string","maxLength":16384,"x-minvex-maxUtf8Bytes":16384,"pattern":"^[^\\u0000]*$"}},"required":["key","text"]},
         {"properties":{"kind":{"const":"play"},"object":{"$ref":"#/$defs/name"},"clip":{"type":"integer","minimum":0}},"required":["object","clip"]}
       ]
     }

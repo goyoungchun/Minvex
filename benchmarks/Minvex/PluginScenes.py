@@ -28,7 +28,11 @@ def require(condition, message):
 
 
 def read(path):
-    return json.loads(path.read_text(encoding="utf-8"))
+    def unique(pairs):
+        obj = dict(pairs)
+        require(len(obj) == len(pairs), f"Duplicate JSON field in {path}")
+        return obj
+    return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique)
 
 
 def write(path, data):
@@ -177,7 +181,8 @@ def record(binary, output, repeats):
 def verify(folder):
     saved = read(folder / "summary.json")
     actual = summarize(folder, saved["repeats"])
-    require(saved == actual, f"Stale summary in {folder}")
+    # JSON booleans must not match numeric 0/1 in a stored verdict.
+    require(json.dumps(saved, sort_keys=True) == json.dumps(actual, sort_keys=True), f"Stale summary in {folder}")
     return actual
 
 
@@ -194,24 +199,80 @@ def compare(first, second):
             "platforms": {r["backend"]: r for r in reports}}
 
 
-def main():
+def assess(folders, *, requested=True, required=False, pair=False, repeats=None, backend=None, version=None):
+    """Assess saved files independently of process exit codes and SDK installation."""
+    require(requested or not required, "A required measurement cannot be disabled")
+    result = {"requested": requested, "required": required, "executed": False,
+              "status": "NOT_REQUESTED", "meets30Fps": None, "meets60Fps": None}
+    if not requested:
+        return result
+    try:
+        # An incomplete collection can contain real samples. Never treat an
+        # image-only scene check or a summary alone as a performance run.
+        result["executed"] = any((folder / f"{name}-1.json").is_file()
+                                 for folder in folders for name in CASES)
+        expected = 2 if pair else 1
+        if len(folders) < expected:
+            raise FileNotFoundError(f"Expected {expected} measurement folders, got {len(folders)}")
+        require(len(folders) == expected, "Unexpected extra measurement folder")
+        data = compare(*folders) if pair else verify(folders[0])
+        reports = data["platforms"] if pair else {data["backend"]: data}
+        if repeats is not None:
+            require(all(r["repeats"] == repeats for r in reports.values()), "Unexpected repetition count")
+        if backend is not None:
+            require(backend in reports, f"Expected {backend} measurements")
+        if version is not None:
+            require(data["engineVersion"] == version, "Measurement SDK version differs from the candidate")
+        result.update(status="PASS" if data["meets30Fps"] else "BELOW_BASELINE",
+                      executed=True, meets30Fps=data["meets30Fps"], meets60Fps=data["meets60Fps"],
+                      engineVersion=data["engineVersion"],
+                      platforms={key: {"runs": len(r["runs"]), "meets30Fps": r["meets30Fps"],
+                                       "meets60Fps": r["meets60Fps"]} for key, r in reports.items()})
+    except FileNotFoundError as error:
+        result.update(status="MISSING", reason=str(error))
+    except (OSError, ValueError, TypeError, KeyError, OverflowError) as error:
+        result.update(status="INVALID", reason=str(error))
+    return result
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", help="Run the example binaries and save a new results directory")
     run.add_argument("binary", type=Path)
     run.add_argument("output", type=Path)
     run.add_argument("--repeats", type=int, default=3)
+    run.add_argument("--binary-file", action="store_true", help="Read the directory written by VerifySdk QUICKSTART_BIN_FILE")
     check = commands.add_parser("verify", help="Recheck one saved session offline")
     check.add_argument("folder", type=Path)
     pair = commands.add_parser("compare", help="Verify and pair Windows x64 and Apple Silicon sessions")
     pair.add_argument("first", type=Path)
     pair.add_argument("second", type=Path)
     pair.add_argument("output", type=Path)
-    for command in (run, check, pair):
+    status = commands.add_parser("assess", help="Write a verdict even when reports are missing or disabled")
+    status.add_argument("output", type=Path)
+    status.add_argument("folders", nargs="*", type=Path)
+    status.add_argument("--pair", action="store_true", help="Require one Windows and one Apple Silicon report")
+    status.add_argument("--not-requested", action="store_true")
+    status.add_argument("--repeats", type=int)
+    status.add_argument("--version")
+    for command in (run, check, pair, status):
         command.add_argument("--require-baseline", action="store_true",
                              help="Fail if any run misses 30 FPS average or exceeds 1000/30 ms at p95")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if args.command == "assess":
+        result = assess(args.folders, requested=not args.not_requested, required=args.require_baseline,
+                        pair=args.pair, repeats=args.repeats, version=args.version)
+        require(not args.output.exists(), "Choose a new assessment file")
+        write(args.output, result)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        if result["status"] in ("MISSING", "INVALID"):
+            return 1
+        return 2 if args.require_baseline and not result["meets30Fps"] else 0
     if args.command == "run":
+        if args.binary_file:
+            args.binary = Path(args.binary.read_text(encoding="utf-8").strip())
+            require(args.binary.is_absolute(), "Expected an absolute Quick Start binary directory")
         result = record(args.binary, args.output, args.repeats)
     elif args.command == "verify":
         result = verify(args.folder)

@@ -1,5 +1,7 @@
 """Offline contract checks for the plugin scene runner. No graphics device required."""
 import sys
+import io
+from contextlib import redirect_stdout
 import tempfile
 import unittest
 from pathlib import Path
@@ -108,6 +110,68 @@ class PluginScenes(unittest.TestCase):
             runner.write(folder / "summary.json", result)
             with self.assertRaises(ValueError):
                 runner.verify(folder)
+
+    def test_disabled_missing_and_partial_measurements_have_no_verdict(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            runner.write(root / "results.json", {"status": "PASS"})
+            disabled = runner.assess([root], requested=False)
+            self.assertEqual(disabled["status"], "NOT_REQUESTED")
+            self.assertFalse(disabled["requested"])
+            self.assertFalse(disabled["executed"])
+            missing = runner.assess([root], required=True)
+            self.assertEqual(missing["status"], "MISSING")
+            self.assertFalse(missing["executed"])
+            self.assertIsNone(missing["meets30Fps"])
+            runner.write(root / "rack-1.json", snapshot())
+            partial = runner.assess([root], required=True)
+            self.assertTrue(partial["executed"])
+            self.assertEqual(partial["status"], "MISSING")
+            self.assertIsNone(partial["meets60Fps"])
+            with self.assertRaises(ValueError):
+                runner.assess([], requested=False, required=True)
+
+    def test_measured_below_budget_is_reported_with_distinct_exit_status(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(runner, "scenes") as scenes, redirect_stdout(io.StringIO()):
+            scenes.return_value = {"backend": "D3D11", "engineVersion": "test", "checks": []}
+            root = Path(temp)
+            for name in runner.CASES:
+                raw = snapshot()
+                if name == "cloud":
+                    raw["metrics"][2]["value"] = 40
+                runner.write(root / f"{name}-1.json", raw)
+            runner.write(root / "summary.json", runner.summarize(root, 1))
+            for mode, expected in (([], 0), (["--require-baseline"], 2)):
+                path = root / f"assessment-{expected}.json"
+                self.assertEqual(runner.main(["assess", str(path), str(root), *mode]), expected)
+                result = runner.read(path)
+                self.assertTrue(result["executed"])
+                self.assertFalse(result["meets30Fps"])
+                self.assertEqual(result["status"], "BELOW_BASELINE")
+            for mismatch in (dict(repeats=3), dict(backend="Metal"), dict(version="other")):
+                self.assertEqual(runner.assess([root], **mismatch)["status"], "INVALID")
+            self.assertEqual(runner.assess([root, root], pair=True)["status"], "INVALID")
+            self.assertEqual(runner.assess([root], pair=True)["status"], "MISSING")
+            (root / "cloud-1.json").unlink()
+            self.assertEqual(runner.main(["assess", str(root / "incomplete.json"), str(root)]), 1)
+
+    def test_pair_has_independent_budget_and_platform_verdicts(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(runner, "scenes") as scenes:
+            roots = [Path(temp) / key for key in ("D3D11", "Metal")]
+            scenes.side_effect = lambda root: {"backend": root.name, "engineVersion": "test", "checks": []}
+            for root in roots:
+                root.mkdir()
+                for case in runner.CASES:
+                    raw = snapshot(root.name)
+                    if root.name == "Metal" and case == "junction":
+                        raw["metrics"][2]["value"] = 35
+                    runner.write(root / f"{case}-1.json", raw)
+                runner.write(root / "summary.json", runner.summarize(root, 1))
+            result = runner.assess(roots, pair=True, required=True, version="test", repeats=1)
+            self.assertEqual(result["status"], "BELOW_BASELINE")
+            self.assertTrue(result["platforms"]["D3D11"]["meets30Fps"])
+            self.assertFalse(result["platforms"]["Metal"]["meets30Fps"])
+            self.assertEqual(runner.assess(roots + roots[:1], pair=True)["status"], "INVALID")
 
     def test_compare_requires_both_platforms_and_same_version(self):
         windows = {"backend": "D3D11", "engineVersion": "1", "repeats": 3, "meets30Fps": True, "meets60Fps": False}

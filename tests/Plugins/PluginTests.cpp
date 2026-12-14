@@ -112,6 +112,28 @@ void Events(Scene& scene) {
     CHECK(host.Stop() && host.Start() && host.Tick(.25) && received.size() == 4);
 }
 
+void TickFailure() {
+    Scene scene;
+    const auto id = scene.CreateObject();
+    std::string stopped;
+    PluginRegistry host(scene);
+    auto writer = Named("writer");
+    writer.OnTick = [id](Scene& world, const PluginFrame&) {
+        world.SetVisible(id, false);
+        return Result<void>::Success();
+    };
+    writer.OnStop = [&](Scene&) { stopped += "W"; };
+    auto failing = Named("failing", {"writer"});
+    failing.OnTick = [](Scene&, const PluginFrame&) -> Result<void> { throw std::runtime_error("late failure"); };
+    failing.OnStop = [&](Scene&) { stopped += "F"; };
+    CHECK(host.Register(writer) && host.Register(failing) && host.Start());
+    auto result = host.Tick(1);
+    CHECK(!result && result.Error().Code == ErrorCode::CallbackFailure);
+    CHECK(result.Error().Message.find("failing") != std::string::npos);
+    CHECK(stopped == "FW" && !scene.GetObject(id).Visible && !host.Tick(0));
+    CHECK(host.Clear());
+}
+
 void Behavior(Scene& scene) {
     auto id = scene.CreateObject();
     scene.SetUserKey(id,"indicator");
@@ -175,6 +197,7 @@ int main(int argc, char** argv) try {
     lv::Scene scene;
     Lifecycle(scene);
     Events(scene);
+    TickFailure();
     Behavior(scene);
     Properties(scene, argv[1]);
     return 0;

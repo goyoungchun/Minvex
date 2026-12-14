@@ -118,6 +118,7 @@
       "id": "fitting",
       "intent": "Pin a reference look, fit a hoodie to 18 cm chest ease and verify in-place walking, running and sitting.",
       "target": "minvex_fitting",
+      "requires": ["fit_review"],
       "source": "FitStudio.h",
       "entry": "fitting::Studio::Build",
       "controls": {
@@ -216,6 +217,7 @@
       "intent": "Plan a dockside delivery, interrupt the direct route and recover from a blocked bypass.",
       "target": "minvex_route",
       "component": "simulation",
+      "requires": ["simulation"],
       "source": "RouteScene.h",
       "entry": "route::RouteScene::Build",
       "controls": {
@@ -245,6 +247,7 @@
       "intent": "Measure free fall, an inelastic collision and sliding friction at full and half gravity.",
       "target": "minvex_physics_lab",
       "component": "physics",
+      "requires": ["physics"],
       "source": "PhysicsLab.h",
       "entry": "physics_lab::Lab::Build",
       "controls": {
@@ -273,6 +276,7 @@
       "intent": "Select the rack, snap a 1.47 m drag to 1.5 m, undo and redo.",
       "target": "minvex_rack",
       "component": "interaction",
+      "requires": ["behavior", "interaction"],
       "source": "RackScene.h",
       "entry": "rack::Build",
       "controls": {
@@ -296,6 +300,7 @@
       "intent": "Inspect a shared fin array and lift the removable cooling loop.",
       "target": "minvex_geometry_viewer",
       "component": "geometry",
+      "requires": ["geometry"],
       "source": "GeometryScene.h",
       "entry": "cooling::Build",
       "controls": {
@@ -317,6 +322,7 @@
       "intent": "Inspect rack B at 0, 4 and 8 s and seek back to peak load.",
       "target": "minvex_datacenter",
       "component": "visualization",
+      "requires": ["behavior", "interaction", "visualization", "timeline"],
       "source": "DataCenterScene.h",
       "entry": "datacenter::Room",
       "controls": {
@@ -349,6 +355,7 @@
       "intent": "Check the GeoJSON footprint and expose the ground floor by lifting the upper storey.",
       "target": "minvex_site",
       "component": "architecture",
+      "requires": ["architecture", "gis", "exchange"],
       "source": "SiteScene.h",
       "entry": "site::Build",
       "controls": {"E":"Separate or assemble floors", "R":"Reset"},
@@ -370,6 +377,7 @@
       "id":"junction",
       "intent":"Two pairs board different shuttles. Two pairs cross at separate lights. All eight reach their destinations.",
       "target":"minvex_lab","component":"crowd","source":"LabScene.h","entry":"lab::Junction",
+      "requires":["traffic","crowd","field","audio"],
       "controls":{"Space":"Pause","R":"Restart","N":"Next stop","V":"Switch experiment","A":"Toggle audio"},
       "states":["junction-start","junction-board","junction-crossing","junction-transfer","junction-arrival","junction-reset"],
       "measurements":{
@@ -391,6 +399,8 @@
       "id":"thermal",
       "intent":"Inspect a temperature volume and its central Z slice after one stable diffusion step.",
       "target":"minvex_lab","component":"field","source":"LabScene.h","entry":"lab::Thermal",
+      "requires":["traffic","crowd","field","audio"],
+      "arguments":["--thermal"],
       "controls":{"V":"Switch experiment","E":"Toggle section"},
       "states":["thermal-volume","thermal-slice"],
       "measurements":{

@@ -3,7 +3,7 @@
   "version": 1,
   "release": "2.1.0",
   "scope": "native C++ SDK",
-  "auxiliaryGate": "N/A: Python and Web are separately packaged auxiliary paths, outside native SDK approval",
+  "auxiliaryGate": "N/A: CPython, WebGL2, Node.js and IFC/STEP/IGES checks are reported separately from native SDK approval by tests/RunAuxiliary.py",
   "deploymentTarget": "14.0",
   "baselineRevision": "baec81d11018abbe5d73fc38092873ae50c26fda",
   "architectures": {"Windows": "x64", "Darwin": "arm64"},
@@ -11,6 +11,7 @@
   "minimumMachine": {"model": "MacBookAir10,1", "chip": "Apple M1", "memoryBytes": 8589934592, "osMajor": 14, "osMinor": 0},
   "display": {"width": 1280, "height": 720, "quality": "Low", "vsync": false, "targetFps": 0},
   "performance": {"frames": 6000, "repetitions": 3, "continuousFrames": 18000, "minimumAverageFps": 30, "p95LimitMs": 33.333333, "uiMaximumMs": 33.333333, "gpuRegressionRatio": 1.10},
+  "pluginBenchmarks": "report",
   "stability": {"cycles": 100, "soakSeconds": 1800, "rssGrowthAllowanceBytes": 16777216},
   "scenes": [
     {"id": "shared-cubes-v2-unbatched", "objects": 1000, "sources": ["benchmarks/Minvex/Main.cpp", "src/core/Mesh.cpp"]},
@@ -25,7 +26,7 @@
     "G6-debug": "Debug Viewer/Editor: native open/save success and cancellation, import preview, drag/drop, Gizmo, undo/redo, animation, equipment and save/reopen.",
     "G6-release": "Repeat the interactive workflow in Release.",
     "P01-foreground": "Keep each P01 window visible and foreground; record any focus/display/occlusion changes and their times.",
-    "P05": "Record cold import, first visible image and complete runnable deployment size; do not equate runtime initialization with first display.",
+    "P05": "Record first import in a fresh process, first visible model and complete runnable deployment size. State the OS cache policy. On Windows use benchmarks/Minvex/Startup.py, review the client previews and verify the comparison. Initialization alone cannot confirm display.",
     "G8-thermal": "Record ambient/power state, heat and throttling observations before and after the 30 minute run."
   },
   "supportStatus": "validation target; minimum-environment execution and manual gates remain required"

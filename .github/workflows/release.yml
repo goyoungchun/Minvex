@@ -108,8 +108,15 @@ jobs:
         run: cmake --build out/release --config Release --parallel 4
       - name: Check CPU API contracts
         run: ctest --test-dir out/release -C Release --parallel 4 --no-tests=error --output-on-failure
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Install the test-only JSON Schema validator
+        run: 'python -m pip install --only-binary=:all: -r tests/Consumer/Schemas/requirements.txt'
       - name: Verify package checksum, relocation and independent consumers
-        run: cmake -DBUILD_DIR=out/release -DCONFIG=Release -DPACKAGE=ON -DVERIFY_KOREAN_NINJA=${{ runner.os == 'Windows' }} -P cmake/VerifySdk.cmake
+        run: >-
+          cmake -DBUILD_DIR=out/release -DCONFIG=Release -DPACKAGE=ON -DVERIFY_PLUGIN_SCHEMAS=ON
+          -DVERIFY_KOREAN_NINJA=${{ runner.os == 'Windows' }} -P cmake/VerifySdk.cmake
       - name: Record the verified digest independently from the uploaded files
         id: digest
         shell: pwsh

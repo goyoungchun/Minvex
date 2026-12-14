@@ -12,6 +12,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import RunTests as validation
 
 
+def lifecycle():
+    samples = [{"phase": "after-shutdown", "rssBytes": 1000000, "logicalBytes": 0, "seconds": i / 4}
+               for i in range(100)]
+    samples += [{"phase": "soak", "rssBytes": 2000000, "logicalBytes": 512, "seconds": 25 + i}
+                for i in range(1800)]
+    samples.append({"phase": "soak-shutdown", "rssBytes": 1000000, "logicalBytes": 0, "seconds": 1825})
+    return {"format": "MinvexLifecycleProbe", "cycles": 100, "soakSeconds": 1800, "elapsedSeconds": 1826,
+            "failures": 0, "samples": samples}
+
+
 class EvidenceTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="minvex-validation-")
@@ -33,7 +43,9 @@ class EvidenceTests(unittest.TestCase):
         by_name = {s.name: s for s in steps}
         self.assertIn("--no-tests=error", by_name["debug-tests"].command)
         self.assertTrue(by_name["debug-variants"].validation)
-        self.assertIn("-DRUN_PLUGIN_BENCHMARKS=ON", by_name["release-sdk"].command)
+        self.assertIn("-DRUN_PLUGIN_BENCHMARKS=OFF", by_name["release-sdk"].command)
+        self.assertEqual(by_name["plugin-scenes"].requires, ["release-sdk"])
+        self.assertNotEqual(by_name["plugin-scenes"].gate, "G9")
         for option in ("RENDERER", "PLUGINS", "SIMULATION", "EXAMPLES"):
             self.assertIn(f"-DMINVEX_BUILD_{option}=ON", by_name["release-configure"].command)
         self.assertNotIn("-DRUN_PLUGIN_BENCHMARKS=ON", by_name["debug-sdk"].command)
@@ -54,6 +66,41 @@ class EvidenceTests(unittest.TestCase):
                     self.assertTrue(set(step.requires) <= available, step.name)
                     available.add(step.name)
             self.assertNotIn("profile-configure", {s.name for s in complete})
+
+    def test_optional_measurements_off_keeps_sdk_and_required_performance(self):
+        for system in ("Windows", "Darwin"):
+            steps, _ = validation.plan(self.output, system=system, suite="release", plugin_benchmarks="off")
+            by_name = {s.name: s for s in steps}
+            self.assertNotIn("plugin-scenes", by_name)
+            self.assertIn("p03-lighting-3", by_name)
+            for name in ("debug-sdk", "release-sdk"):
+                self.assertIn("-DPACKAGE=ON", by_name[name].command)
+                self.assertIn("-DRUN_PLUGIN_BENCHMARKS=OFF", by_name[name].command)
+                self.assertIn("cmake/VerifySdk.cmake", by_name[name].command)
+
+    def test_plugin_measurement_cannot_change_sdk_gate(self):
+        results = {name: {"gate": "G9", "status": "PASS"} for name in ("release-sdk", "debug-sdk")}
+        disabled = self.assess(results)
+        self.assertEqual(disabled["pluginBenchmarks"]["status"], "NOT_REQUESTED")
+        self.assertFalse(disabled["measurements"]["executed"])
+        required = validation.assess(self.output, results, True, True, True, {}, plugin_benchmarks="required")
+        self.assertEqual(required["pluginBenchmarks"]["status"], "NOT_RUN")
+        self.assertEqual(required["gates"]["G7"], "FAIL")
+        self.assertEqual(required["gates"]["G9"], "PASS")
+        results["plugin-scenes"] = {"gate": "PLUGIN", "status": "PASS"}
+        missing = self.assess(results)
+        self.assertEqual(missing["pluginBenchmarks"]["status"], "MISSING")
+        self.assertEqual(missing["gates"]["G9"], "PASS")
+        self.assertEqual(missing["gates"]["G7"], "FAIL")
+
+    def test_invalid_lighting_cases_are_not_measurements(self):
+        name = "p03-lighting-1"
+        self.write(name + ".json", dict(format="MinvexLightingBenchmark", version=1, width=1280, height=720,
+                   cubeInstances=100, pointLights=4, rectLights=4, shadowFaceSize=512, frames=600,
+                   cases=[{"name": "one-moving-point", "completedMeanMs": 1}] * 4))
+        report = self.assess({name: {"gate": "G7", "status": "PASS"}})
+        self.assertEqual(report["measurements"]["issues"][name], "INVALID")
+        self.assertEqual(report["gates"]["G7"], "FAIL")
 
     def test_windows_plan_contains_no_macos_tools_or_flags(self):
         steps, _ = validation.plan(self.output, system="Windows")
@@ -143,9 +190,48 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(report["gates"]["G8"], "FAIL")
 
     def test_short_probe_does_not_complete_long_stability_gate(self):
-        self.write("g8-lifecycle.json", {"cycles": 100, "soakSeconds": 2, "elapsedSeconds": 30, "failures": 0})
+        self.write("g8-lifecycle.json", dict(lifecycle(), soakSeconds=2, elapsedSeconds=30))
         report = self.assess({"g8-lifecycle": {"gate": "G8", "status": "PASS"}})
         self.assertEqual(report["gates"]["G8"], "PENDING")
+
+    def test_stability_limit_applies_to_each_phase_and_excludes_final_shutdown(self):
+        allowance = validation.POLICY["stability"]["rssGrowthAllowanceBytes"]
+        self.assertEqual(allowance, 16 * 1024 * 1024)
+        for phase, end in (("after-shutdown", 100), ("soak", 1900)):
+            with self.subTest(phase=phase):
+                evidence = lifecycle()
+                tail = evidence["samples"][end - 10:end]
+                for row in tail:
+                    row["rssBytes"] += allowance
+                tail[0]["rssBytes"] *= 2  # A single outlier cannot change the median.
+                self.write("g8-lifecycle.json", evidence)
+                report = self.assess({"g8-lifecycle": {"gate": "G8", "status": "PASS"}})
+                self.assertEqual(report["stability"]["phases"][phase]["growthBytes"], allowance)
+                self.assertEqual(report["stability"]["status"], "PASS")
+                self.assertEqual(report["gates"]["G8"], "PENDING")  # Thermal review still required.
+                for row in tail:
+                    row["rssBytes"] += 1
+                self.write("g8-lifecycle.json", evidence)
+                report = self.assess({})
+                self.assertEqual(report["stability"]["status"], "FAIL")
+                self.assertEqual(report["gates"]["G8"], "FAIL")
+
+    def test_lifecycle_requires_ordered_complete_samples_and_stable_allocations(self):
+        for index, key, value in ((0, "rssBytes", True), (200, "rssBytes", None), (101, "seconds", 25),
+                                  (0, "logicalBytes", None), (-1, "phase", "soak")):
+            with self.subTest(index=index, key=key):
+                evidence = lifecycle()
+                evidence["samples"][index][key] = value
+                self.assertEqual(validation.assess_lifecycle(evidence)["status"], "PENDING")
+        evidence = lifecycle()
+        for sample in evidence["samples"][100:-1]:
+            sample["seconds"] = 25 + (sample["seconds"] - 25) * .5
+        self.assertEqual(validation.assess_lifecycle(evidence)["status"], "PENDING")
+        for index in (0, 100, -1):
+            evidence = lifecycle()
+            evidence["samples"][index]["logicalBytes"] += 1
+            self.assertEqual(validation.assess_lifecycle(evidence)["status"], "FAIL")
+        self.assertEqual(validation.assess_lifecycle(dict(lifecycle(), failures=1))["status"], "FAIL")
 
     def test_metal_step_failure_survives_missing_variant_report(self):
         report = self.assess({"debug-metal": {"gate": "G3", "status": "FAIL"}})
@@ -163,7 +249,7 @@ class EvidenceTests(unittest.TestCase):
             self.assertFalse((self.output / "extracted").exists())
 
     def test_complete_evidence_can_pass_after_human_review(self):
-        steps, _ = validation.plan(self.output)
+        steps, _ = validation.plan(self.output, plugin_benchmarks="off")
         results = {s.name: {"gate": s.gate, "status": "PASS", "validationRequested": s.validation} for s in steps}
         for step in steps:
             name = step.name
@@ -182,19 +268,40 @@ class EvidenceTests(unittest.TestCase):
             if name.startswith("p02-morph-"):
                 self.write(name + ".json", {"frames": 6000, "width": 1280, "height": 720, "meanMs": 5, "p95Ms": 7,
                                             "animation": True, "ui": "none"})
+            if name.startswith("p03-lighting-"):
+                self.write(name + ".json", dict(format="MinvexLightingBenchmark", version=1, width=1280, height=720,
+                           cubeInstances=100, pointLights=4, rectLights=4, shadowFaceSize=512, frames=600,
+                           cases=[{"name": case, "completedMeanMs": 1} for case in
+                                  ("no-local-shadows", "static-cached", "one-moving-point", "four-moving-points")]))
         for config in ("debug", "release"):
             self.write(config + "-variants.json", {"caseCount": 160, "unsupported": 0, "failures": 0, "cases": [{"status": "PASS"} for _ in range(160)]})
             (self.output / (config + "-metal.log")).write_text("Metal API Validation Enabled\nMetal GPU Validation Enabled\n", encoding="utf-8")
         for mode in ("near", "far-lod", "overdraw", "instancing"):
             for run in (1, 2, 3):
                 for prefix in ("p04-", "baseline-"): self.write(prefix + mode + "-" + str(run) + ".json", {"format": "MinvexGpuCacheProbe", "version": 2, "mode": mode, "width": 1280, "height": 720, "frames": 1200 if mode == "instancing" else 6000, "objects": 1000 if mode == "instancing" else 1, "completedMeanMs": 1})
-        samples = [{"phase": "after-shutdown", "rssBytes": 1000000, "seconds": i / 4} for i in range(100)]
-        samples += [{"phase": "soak", "rssBytes": 1000000, "seconds": 25 + i} for i in range(1800)]
-        self.write("g8-lifecycle.json", {"cycles": 100, "soakSeconds": 1800, "elapsedSeconds": 1826, "failures": 0, "samples": samples})
+        self.write("g8-lifecycle.json", lifecycle())
         self.write("g8-observation.json", {"phase": "late", "elapsedSeconds": 1800, "leaks": {"exitCode": 0, "output": "0 leaks for 0 total leaked bytes"}})
         manual = {name: {"status": "PASS", "evidence": "fixture evidence", "assessor": "test operator", "date": "2026-11-16"} for name in validation.POLICY["manualChecks"]}
         report = self.assess(results, manual=manual)
         self.assertEqual(report["conclusion"], "PASS", report)
+        self.assertEqual(report["measurements"]["expectedRuns"], 52)
+        self.assertEqual(report["measurements"]["executedRuns"], 52)
+        results["plugin-scenes"] = {"gate": "PLUGIN", "status": "PASS"}
+        with patch.object(validation.PluginScenes, "assess", side_effect=lambda *a, **kw: {
+                "requested": True, "required": kw["required"], "executed": True, "status": "BELOW_BASELINE"}):
+            for mode, expected in (("report", "PASS"), ("required", "FAIL")):
+                verdict = validation.assess(self.output, results, True, True, True, manual, plugin_benchmarks=mode)
+                self.assertEqual(verdict["gates"]["G9"], "PASS")
+                self.assertEqual(verdict["conclusion"], expected)
+        del results["plugin-scenes"]
+        for name in ("p03-lighting-2", "baseline-near-2", "p04-overdraw-3"):
+            path = self.output / (name + ".json")
+            content = path.read_bytes()
+            path.unlink()
+            verdict = self.assess(results, manual=manual)
+            self.assertEqual(verdict["measurements"]["issues"][name], "MISSING")
+            self.assertEqual(verdict["conclusion"], "FAIL")
+            path.write_bytes(content)
 
 
 if __name__ == "__main__":

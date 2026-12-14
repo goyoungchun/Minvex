@@ -49,11 +49,29 @@ void Scripts(const Path& dir, const Path& modelPath) {
         {"id":"limit","event":"value","min":30,"actions":[{"kind":"show","object":"panel","visible":true}]}
     )");
     PluginRegistry host(scene);
+    // Event-only and chained steps must be checked even before the first tick.
+    auto noUi = LoadBehaviorScript("layout", path);
+    CHECK(!noUi && noUi.Error().Code == ErrorCode::UnsupportedFeature && noUi.Error().SourcePath == path);
+    CHECK(noUi.Error().Message.find("start") != std::string::npos && noUi.Error().Message.find("UiCanvas") != std::string::npos);
+    auto restricted = [&](BehaviorHost capabilities, std::string_view step, std::string_view action) {
+        auto result = LoadBehaviorScript("layout", path, capabilities);
+        CHECK(!result && result.Error().Code == ErrorCode::UnsupportedFeature);
+        const auto& message = result.Error().Message;
+        CHECK(message.find("layout") != std::string::npos && message.find(step) != std::string::npos);
+        CHECK(message.find(action) != std::string::npos);
+    };
+    restricted({.Ui=&ui, .Camera=false}, "focus", "camera");
+    restricted({.Ui=&ui, .Move=false}, "start", "move");
+    restricted({.Ui=&ui, .Play=false}, "start", "play");
+    restricted({.Ui=&ui, .Show=false}, "hide", "show");
+    CHECK(ui.Revision() == revision && scene.GetObject(panel).Visible);
     CHECK(host.Register(LoadBehaviorScript("actions",path,&ui).Value()));
     CHECK(host.Start() && host.Tick(0) && !scene.GetObject(panel).Visible);
     CHECK(host.Post({"approach","x",3}) && host.Tick(0) && ui.Revision() == revision);
     CHECK(host.Post({"approach","x",2}) && host.Post({"approach","x",1}) && host.Tick(.05));
     CHECK(scene.GetObject(target).LocalTransform.Position.X == 2 && ui.Revision() > revision);
+    const auto ready = ui.Revision();
+    CHECK(ui.SetRuntimeText(label, "Ready") && ui.Revision() == ready);
     CHECK(ui.Get(label).Value().Text.empty());
     CHECK(scene.GetAnimation(target).State() == PlaybackState::Playing);
     CHECK(scene.MainCamera.Position.Z != 6 && host.Tick(.05) && scene.MainCamera.Position.Z == 6);

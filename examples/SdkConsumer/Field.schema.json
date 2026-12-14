@@ -1,6 +1,7 @@
 {
   "$schema":"https://json-schema.org/draft/2020-12/schema",
   "title":"MinvexField v1",
+  "x-minvex-maxFileBytes":33554432,
   "type":"object","additionalProperties":false,
   "required":["format","version","quantity","unit","seconds","size","origin","spacing","samples"],
   "$defs":{

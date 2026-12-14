@@ -20,6 +20,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 POLICY = json.loads((ROOT / "tests/Acceptance.json").read_text(encoding="utf-8"))
+sys.path.insert(0, str(ROOT / "benchmarks/Minvex"))
+import PluginScenes
 
 
 @dataclass
@@ -32,7 +34,7 @@ class Step:
     validation: bool = False
 
 
-def plan(output, baseline=None, system="Darwin", suite="all", trace=False):
+def plan(output, baseline=None, system="Darwin", suite="all", trace=False, plugin_benchmarks=POLICY["pluginBenchmarks"]):
     mac = system == "Darwin"
     prefix = "macos" if mac else "windows"
     suffix = "" if mac else ".exe"
@@ -69,9 +71,15 @@ def plan(output, baseline=None, system="Darwin", suite="all", trace=False):
             add(config + "-variants", "G3", [builds[config] / ("minvex_lighting_pixels" + suffix), "--shader-variants", output / (config + "-variants.json")], [config + "-build"], validation=mac)
             sdk = ["cmake", "-DBUILD_DIR=" + str(builds[config]), "-DCONFIG=" + config.title(),
                    "-DPACKAGE=ON", "-DRUN_DESKTOP=ON", "-DRUN_BENCHMARK=ON"]
-            if config == "release":
-                sdk += ["-DRUN_PLUGIN_BENCHMARKS=ON", "-DPython3_EXECUTABLE=" + sys.executable]
+            sdk.append("-DRUN_PLUGIN_BENCHMARKS=OFF")
+            if config == "release" and plugin_benchmarks != "off":
+                sdk.append("-DQUICKSTART_BIN_FILE=" + str(output / "quickstart-bin.txt"))
             add(config + "-sdk", "G9", sdk + ["-P", "cmake/VerifySdk.cmake"], [config + "-build"])
+            if config == "release" and plugin_benchmarks != "off":
+                # Keep the installation result even if collection or the budget fails.
+                add("plugin-scenes", "PLUGIN", [sys.executable, ROOT / "benchmarks/Minvex/PluginScenes.py",
+                    "run", output / "quickstart-bin.txt", output / "plugin-scenes", "--binary-file",
+                    "--repeats", POLICY["performance"]["repetitions"]], ["release-sdk"])
     release = builds["release"]
     baseline_requires = []
     if baseline is None:
@@ -104,7 +112,7 @@ def plan(output, baseline=None, system="Darwin", suite="all", trace=False):
             if step.name in common: return True
             if suite == "contracts": return step.name == "metadata" or step.name.startswith("core-") or step.name in ("debug-tests", "release-tests")
             if suite == "graphics": return step.name.endswith(("-architecture", "-deployment", "-metal", "-variants"))
-            return step.name == "metadata" or step.name.endswith("-sdk") or step.gate in ("G7", "G8", "DIAGNOSTIC")
+            return step.name == "metadata" or step.name.endswith("-sdk") or step.gate in ("G7", "G8", "PLUGIN", "DIAGNOSTIC")
         steps = [step for step in steps if included(step)]
     return steps, builds
 
@@ -327,13 +335,142 @@ def cadence_metrics(name, report):
     return report.get(keys[0]), report.get(keys[1])
 
 
-def assess(output, results, minimum_environment, clean_source, unchanged, manual, external_baseline=False, system="Darwin"):
+def positive(value):
+    return type(value) in (int, float) and math.isfinite(value) and value > 0
+
+
+def measurement(name, data):
+    """Validate the workload before applying its budget. P03 records timings only."""
+    limits = POLICY["performance"]
+    if name.startswith("p01-"):
+        continuous = name == "p01-continuous"
+        fields = {"ui": "dense-dynamic" if continuous else name[4:].rsplit("-", 1)[0],
+                  "width": POLICY["display"]["width"], "height": POLICY["display"]["height"],
+                  "animation": False, "frames": limits["continuousFrames" if continuous else "frames"]}
+        maximum, stalls = data.get("maxMs"), data.get("over33ms")
+        if not matches_fields(data, fields) or not positive(maximum) or type(stalls) is not int or stalls < 0:
+            return "INVALID"
+        return "PASS" if not stalls and maximum <= limits["uiMaximumMs"] else "BELOW_BASELINE"
+    if name.startswith("p02-"):
+        mean, p95 = cadence_metrics(name, data)
+        if not positive(mean) or not positive(p95):
+            return "INVALID"
+        return "PASS" if 1000 / mean >= limits["minimumAverageFps"] and p95 <= limits["p95LimitMs"] else "BELOW_BASELINE"
+    if name.startswith("p03-"):
+        fields = {"format": "MinvexLightingBenchmark", "version": 1, "width": 1280, "height": 720,
+                  "cubeInstances": 100, "pointLights": 4, "rectLights": 4, "shadowFaceSize": 512, "frames": 600}
+        cases = data.get("cases")
+        names = ["four-moving-points", "no-local-shadows", "one-moving-point", "static-cached"]
+        if (not matches_fields(data, fields) or not isinstance(cases, list)
+                or not all(isinstance(c, dict) and isinstance(c.get("name"), str)
+                           and positive(c.get("completedMeanMs")) for c in cases)
+                or sorted(c["name"] for c in cases) != names):
+            return "INVALID"
+        return "MEASURED"
+    mode = name.split("-", 1)[1].rsplit("-", 1)[0]
+    fields = {"format": "MinvexGpuCacheProbe", "version": 2, "mode": mode, "width": 1280, "height": 720,
+              "frames": 1200 if mode == "instancing" else 6000, "objects": 1000 if mode == "instancing" else 1}
+    return "MEASURED" if matches_fields(data, fields) and positive(data.get("completedMeanMs")) else "INVALID"
+
+
+def assess_measurements(output, results, expected):
+    names = [s.name for s in expected if s.gate == "G7" and str(output / (s.name + ".json")) in s.command]
+    timings, issues = {}, {}
+    executed = 0
+    for name in names:
+        step = results.get(name, {})
+        if step.get("status") == "PASS" or step.get("pid"):
+            executed += 1
+        if step.get("status") != "PASS":
+            issues[name] = "FAILED" if step.get("status") == "FAIL" else "NOT_RUN"
+            continue
+        path = output / (name + ".json")
+        data = read_json(path)
+        status = measurement(name, data) if data else ("INVALID" if path.exists() else "MISSING")
+        if status not in ("PASS", "MEASURED"):
+            issues[name] = status
+        elif name.startswith(("p04-", "baseline-")):
+            timings[name] = data["completedMeanMs"]
+
+    comparisons = {}
+    runs = range(1, POLICY["performance"]["repetitions"] + 1)
+    for mode in ("near", "far-lod", "overdraw", "instancing"):
+        target = [timings.get(f"p04-{mode}-{i}") for i in runs]
+        baseline = [timings.get(f"baseline-{mode}-{i}") for i in runs]
+        if None in target + baseline:
+            comparisons[mode] = {"status": "PENDING", "reason": "missing or invalid target or baseline"}
+            continue
+        ratio = statistics.median(target) / statistics.median(baseline)
+        comparisons[mode] = {"status": "PASS" if ratio <= POLICY["performance"]["gpuRegressionRatio"] else "FAIL", "ratio": ratio}
+        if comparisons[mode]["status"] == "FAIL":
+            issues["p04-" + mode] = "BELOW_BASELINE"
+    requested = any(name in results for name in names)
+    status = next((v for v in ("FAILED", "INVALID", "MISSING", "BELOW_BASELINE", "NOT_RUN") if v in issues.values()), "PASS")
+    return {"required": True, "requested": requested, "executed": bool(executed),
+            "expectedRuns": len(names), "executedRuns": executed,
+            "status": status if requested else "NOT_REQUESTED", "issues": issues if requested else {}}, comparisons
+
+
+def assess_lifecycle(data):
+    """Assess probe samples only. Process exit, thermal review and macOS leaks remain separate G8 checks."""
+    policy = POLICY["stability"]
+    allowance = policy["rssGrowthAllowanceBytes"]
+    window = 10
+    report = {"status": "PENDING", "rssGrowthAllowanceBytes": allowance, "windowSamples": window, "phases": {}}
+
+    def incomplete(reason):
+        return dict(report, reason=reason)
+
+    if not isinstance(data, dict) or data.get("format") != "MinvexLifecycleProbe":
+        return incomplete("Missing lifecycle probe")
+    if type(data.get("failures")) is not int or data["failures"] < 0:
+        return incomplete("Missing failure count")
+    if data["failures"]:
+        return dict(report, status="FAIL", reason="Lifecycle assertions failed")
+    cycles, seconds, elapsed = (data.get(key) for key in ("cycles", "soakSeconds", "elapsedSeconds"))
+    if (type(cycles) is not int or cycles < policy["cycles"] or type(seconds) is not int or
+            seconds < policy["soakSeconds"] or not positive(elapsed) or elapsed < seconds):
+        return incomplete("Insufficient duration or cycles")
+    samples = data.get("samples")
+    if not isinstance(samples, list) or len(samples) < cycles + int(seconds * .8) + 1:
+        return incomplete("Insufficient cycle or soak samples")
+    previous = -1
+    for index, sample in enumerate(samples):
+        phase = "after-shutdown" if index < cycles else "soak-shutdown" if index == len(samples) - 1 else "soak"
+        if not isinstance(sample, dict) or sample.get("phase") != phase:
+            return incomplete("Missing or unordered lifecycle phases")
+        tick = sample.get("seconds")
+        if type(tick) not in (int, float) or not 0 <= tick <= elapsed or tick <= previous:
+            return incomplete("Invalid or repeated sample timestamp")
+        previous = tick
+        if type(sample.get("logicalBytes")) is not int or sample["logicalBytes"] < 0:
+            return incomplete("Missing logical GPU allocation")
+        if type(sample.get("rssBytes")) is not int or sample["rssBytes"] <= 0:
+            return incomplete("Missing resident memory sample")
+    soak = samples[cycles:-1]
+    if soak[-1]["seconds"] - soak[0]["seconds"] < seconds - 5:
+        return incomplete("Soak samples do not cover the requested duration")
+    logical = soak[0]["logicalBytes"]
+    restored = (logical > 0 and all(s["logicalBytes"] == logical for s in soak)
+                and all(s["logicalBytes"] == 0 for s in samples[:cycles]) and samples[-1]["logicalBytes"] == 0)
+    report.update(logicalRestored=restored, soakLogicalBytes=logical, cycles=cycles, soakSeconds=seconds,
+                  elapsedSeconds=elapsed)
+    for name, rows in (("after-shutdown", samples[:cycles]), ("soak", soak)):
+        rss = [row["rssBytes"] for row in rows]
+        first, last = statistics.median(rss[:window]), statistics.median(rss[-window:])
+        report["phases"][name] = {"samples": len(rss), "spanSeconds": rows[-1]["seconds"] - rows[0]["seconds"],
+                                  "firstMedianBytes": first, "lastMedianBytes": last, "growthBytes": last - first,
+                                  "withinAllowance": last - first <= allowance}
+    report["status"] = "PASS" if restored and all(p["withinAllowance"] for p in report["phases"].values()) else "FAIL"
+    return report
+
+
+def assess(output, results, minimum_environment, clean_source, unchanged, manual, external_baseline=False,
+           system="Darwin", plugin_benchmarks=None):
     def manual_status(names):
         rows = [manual.get(name, {}) for name in names]
         if any(row.get("status") == "FAIL" for row in rows): return "FAIL"
         return "PASS" if all(row.get("status") == "PASS" and row.get("evidence") and row.get("assessor") and row.get("date") for row in rows) else "PENDING"
-    def positive(value):
-        return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0
     gates = {}
     expected, _ = plan(output, Path(".") if external_baseline else None, system)
     for gate in ("G0", "G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9", "G10"):
@@ -360,56 +497,38 @@ def assess(output, results, minimum_environment, clean_source, unchanged, manual
     gates["G6"] = manual_status(["G6-debug", "G6-release"])
     if gates["G5"] == "PASS" and not all(s == "PASS" for s in pixel_steps): gates["G5"] = "PENDING"
     if gates["G6"] == "PASS" and not all(results.get(c + "-tests", {}).get("status") == "PASS" for c in ("debug", "release")): gates["G6"] = "PENDING"
-    for name in [n for n in results if n.startswith("p01-") and n != "p01-trace"]:
-        if results[name]["status"] != "PASS": continue
-        report = read_json(output / (name + ".json"))
-        if not report or not report.get("frames"): gates["G7"] = "FAIL"; continue
-        continuous = name == "p01-continuous"
-        ui_mode = "dense-dynamic" if continuous else name[4:].rsplit("-", 1)[0]
-        fields = {"ui": ui_mode, "width": POLICY["display"]["width"], "height": POLICY["display"]["height"],
-                  "animation": False, "over33ms": 0, "frames": POLICY["performance"]["continuousFrames" if continuous else "frames"]}
-        maximum = report.get("maxMs")
-        if not matches_fields(report, fields) or not positive(maximum) or maximum > POLICY["performance"]["uiMaximumMs"]: gates["G7"] = "FAIL"
-    for name in [n for n in results if n.startswith("p02-")]:
-        if results[name]["status"] != "PASS": continue
-        report = read_json(output / (name + ".json"))
-        mean, p95 = cadence_metrics(name, report or {})
-        if (not positive(mean) or not positive(p95) or 1000 / mean < POLICY["performance"]["minimumAverageFps"]
-                or p95 > POLICY["performance"]["p95LimitMs"]): gates["G7"] = "FAIL"
-    comparisons = {}
-    runs = range(1, POLICY["performance"]["repetitions"] + 1)
-    for mode in ("near", "far-lod", "overdraw", "instancing"):
-        target = [read_json(output / ("p04-" + mode + "-" + str(i) + ".json")) for i in runs]
-        baseline = [read_json(output / ("baseline-" + mode + "-" + str(i) + ".json")) for i in runs]
-        if not all(target + baseline): continue
-        fields = {"format": "MinvexGpuCacheProbe", "version": 2, "mode": mode, "width": 1280, "height": 720,
-                  "frames": 1200 if mode == "instancing" else 6000, "objects": 1000 if mode == "instancing" else 1}
-        comparable = all(matches_fields(report, fields) for report in target + baseline)
-        if not comparable or not all(positive(v.get("completedMeanMs")) for v in target + baseline): comparisons[mode] = {"status": "PENDING", "reason": "baseline contract differs or timing is invalid"}; continue
-        ratio = statistics.median(v["completedMeanMs"] for v in target) / statistics.median(v["completedMeanMs"] for v in baseline)
-        comparisons[mode] = {"status": "PASS" if ratio <= POLICY["performance"]["gpuRegressionRatio"] else "FAIL", "ratio": ratio}
+    measurements, comparisons = assess_measurements(output, results, expected)
+    if plugin_benchmarks is None:
+        plugin_benchmarks = POLICY["pluginBenchmarks"] if "plugin-scenes" in results else "off"
+    plugin_step = results.get("plugin-scenes", {})
+    collected = plugin_step.get("status") == "PASS"
+    plugins = PluginScenes.assess([output / "plugin-scenes"] if collected else [], requested=plugin_benchmarks != "off",
+                                  required=plugin_benchmarks == "required", repeats=POLICY["performance"]["repetitions"],
+                                  backend="Metal" if system == "Darwin" else "D3D11", version=POLICY["release"])
+    if plugins["requested"] and not collected:
+        plugins.update(status="FAILED" if plugin_step.get("status") == "FAIL" else "NOT_RUN",
+                       reason=plugin_step.get("reason", "No successful collection step"),
+                       executed=bool(plugin_step.get("pid")), meets30Fps=None, meets60Fps=None)
     performance_review = manual_status(["P01-foreground", "P05"])
-    if performance_review == "FAIL" or any(v["status"] == "FAIL" for v in comparisons.values()): gates["G7"] = "FAIL"
-    elif gates["G7"] != "FAIL" and (len(comparisons) != 4 or any(v["status"] != "PASS" for v in comparisons.values()) or performance_review != "PASS" or system == "Darwin" and not minimum_environment): gates["G7"] = "PENDING"
-    lifecycle = read_json(output / "g8-lifecycle.json")
+    if (performance_review == "FAIL" or measurements["status"] in ("FAILED", "INVALID", "MISSING", "BELOW_BASELINE")
+            or plugins["status"] in ("FAILED", "MISSING", "INVALID")
+            or plugins["required"] and plugins["status"] != "PASS"):
+        gates["G7"] = "FAIL"
+    elif gates["G7"] != "FAIL" and (measurements["status"] != "PASS" or plugins["status"] == "NOT_RUN" or performance_review != "PASS"
+                                     or system == "Darwin" and not minimum_environment):
+        gates["G7"] = "PENDING"
+    stability = assess_lifecycle(read_json(output / "g8-lifecycle.json"))
     observation = read_json(output / "g8-observation.json")
-    if manual_status(["G8-thermal"]) == "FAIL": gates["G8"] = "FAIL"
+    if manual_status(["G8-thermal"]) == "FAIL" or stability["status"] == "FAIL": gates["G8"] = "FAIL"
     if gates["G8"] != "FAIL":
-        complete = lifecycle and lifecycle.get("cycles", 0) >= 100 and lifecycle.get("soakSeconds", 0) >= 1800 and lifecycle.get("elapsedSeconds", 0) >= 1800 and not lifecycle.get("failures")
-        rss = [v.get("rssBytes") for v in (lifecycle or {}).get("samples", []) if v.get("phase") == "soak"]
-        cycles_rss = [v.get("rssBytes") for v in (lifecycle or {}).get("samples", []) if v.get("phase") == "after-shutdown"]
-        soak_samples = [v for v in (lifecycle or {}).get("samples", []) if v.get("phase") == "soak"]
-        known_rss = len(rss) >= int(POLICY["stability"]["soakSeconds"] * .8) and all(positive(v) for v in rss)
-        if known_rss: known_rss = soak_samples[-1].get("seconds", 0) - soak_samples[0].get("seconds", 0) >= POLICY["stability"]["soakSeconds"] - 5
-        known_cycles = len(cycles_rss) >= 100 and all(positive(v) for v in cycles_rss)
-        excessive = any(statistics.median(values[-10:]) - statistics.median(values[:10]) > POLICY["stability"]["rssGrowthAllowanceBytes"] for values, known in ((rss, known_rss), (cycles_rss, known_cycles)) if known)
-        if excessive: gates["G8"] = "FAIL"
-        elif not complete or not known_rss or not known_cycles or manual_status(["G8-thermal"]) != "PASS": gates["G8"] = "PENDING"
+        if stability["status"] != "PASS" or manual_status(["G8-thermal"]) != "PASS": gates["G8"] = "PENDING"
         elif system == "Darwin" and (not observation or observation.get("phase") != "late" or observation.get("elapsedSeconds", 0) < POLICY["stability"]["soakSeconds"] - 60 or observation.get("leaks", {}).get("exitCode") != 0 or not re.search(r"\b0 leaks for\b", observation.get("leaks", {}).get("output", ""))): gates["G8"] = "PENDING"
     gates["G10"] = "N/A"
     review = manual_status(["release-review"])
     conclusion = "FAIL" if "FAIL" in gates.values() or review == "FAIL" else "PENDING" if "PENDING" in gates.values() or review != "PASS" else "PASS"
-    return {"gates": gates, "comparisons": comparisons, "releaseReview": review, "conclusion": conclusion, "auxiliaryReason": POLICY["auxiliaryGate"]}
+    return {"gates": gates, "measurements": measurements, "pluginBenchmarks": plugins, "comparisons": comparisons,
+            "stability": stability,
+            "releaseReview": review, "conclusion": conclusion, "auxiliaryReason": POLICY["auxiliaryGate"]}
 
 
 def main(argv=None):
@@ -419,12 +538,19 @@ def main(argv=None):
     parser.add_argument("--suite", choices=("contracts", "graphics", "release", "all"), default="all")
     parser.add_argument("--platform", choices=("windows", "macos"), help="target platform (also checked before execution)")
     parser.add_argument("--trace", action="store_true", help="add a separate instrumented build; never replace normal performance evidence")
+    parser.add_argument("--plugin-benchmarks", choices=("off", "report", "required"),
+                        help="Release plugin scenes: disable, report both budgets, or require the 30 FPS baseline")
     parser.add_argument("--assess", type=Path, help="reassess collected evidence after completing manual-results.json")
+    parser.add_argument("--assess-lifecycle", type=Path, help="check a lifecycle JSON's RSS and logical allocations only")
     parser.add_argument("--extract-baseline", nargs=2, type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--inspect-pe", nargs="+", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--output", type=Path, help="shared evidence directory for all three suites; defaults to a source-specific directory")
     parser.add_argument("--baseline-dir", type=Path, help="matching baseline GPU probe executable directory on this same Mac")
     args = parser.parse_args(argv)
+    if args.assess_lifecycle:
+        report = assess_lifecycle(read_json(args.assess_lifecycle))
+        print(json.dumps(report, indent=2))
+        return 0 if report["status"] == "PASS" else 1
     if args.extract_baseline:
         extract_baseline(*args.extract_baseline); return 0
     if args.inspect_pe:
@@ -439,9 +565,16 @@ def main(argv=None):
         environment = read_json(output / "environment.json")
         results = read_json(output / "exit-codes.json")
         if not environment or not results: parser.error("Collected environment.json and exit-codes.json are required.")
+        recorded = environment.get("pluginBenchmarks")
+        if recorded not in (None, "off", "report", "required"):
+            parser.error("Invalid recorded plugin benchmark mode.")
+        if args.plugin_benchmarks and recorded and args.plugin_benchmarks != recorded and args.plugin_benchmarks != "required":
+            parser.error("Cannot relax or replace the recorded plugin benchmark mode during reassessment.")
         minimum = environment.get("minimumEnvironment", False)
         unchanged = None if "sourceUnchanged" not in environment else environment["sourceUnchanged"] and environment.get("policy") == POLICY and environment.get("sourceHashes") == fingerprint()
-        report = assess(output, results, minimum, environment.get("sourceClean", False), unchanged, read_json(output / "manual-results.json") or {}, environment.get("baseline", {}).get("external", False), environment.get("system", "Darwin"))
+        report = assess(output, results, minimum, environment.get("sourceClean", False), unchanged,
+                        read_json(output / "manual-results.json") or {}, environment.get("baseline", {}).get("external", False),
+                        environment.get("system", "Darwin"), args.plugin_benchmarks or recorded)
         report.update(assessor="Automated reassessment of collected evidence and named manual reviews",recordedAtUtc=datetime.now(timezone.utc).isoformat())
         (output / "warning-summary.json").write_text(json.dumps(warning_summary(output, results), indent=2), encoding="utf-8")
         (output / "approval.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
@@ -453,9 +586,13 @@ def main(argv=None):
     source_id = hashlib.sha256(json.dumps([head, source], sort_keys=True).encode()).hexdigest()[:16]
     platform_name = "macos" if system == "Darwin" else "windows"
     output = (args.output or ROOT / "out/test-results" / platform_name / source_id).resolve()
-    steps, builds = plan(output, args.baseline_dir.resolve() if args.baseline_dir else None, system, args.suite, args.trace)
+    args.plugin_benchmarks = args.plugin_benchmarks or POLICY["pluginBenchmarks"]
+    steps, builds = plan(output, args.baseline_dir.resolve() if args.baseline_dir else None, system, args.suite,
+                         args.trace, args.plugin_benchmarks)
     if args.plan or not args.execute:
-        print(json.dumps({"platform": platform_name, "suite": args.suite, "output": str(output), "policy": POLICY, "steps": [asdict(s) for s in steps]}, indent=2)); return 0
+        print(json.dumps({"platform": platform_name, "suite": args.suite, "output": str(output), "policy": POLICY,
+                          "pluginBenchmarks": args.plugin_benchmarks if args.suite in ("release", "all") else "off",
+                          "steps": [asdict(s) for s in steps]}, indent=2)); return 0
     if platform.system() != system or platform.machine().lower() not in (("arm64",) if system == "Darwin" else ("amd64", "x86_64")):
         parser.error("Execution requires native Windows x64 or Apple Silicon macOS; --plan works on either host.")
     required_tools = ("git", "cmake", "ctest", "ninja") + (("xcrun", "leaks", "file", "otool") if system == "Darwin" else ("cl",))
@@ -477,6 +614,8 @@ def main(argv=None):
         "version": ["sw_vers"], "model": ["sysctl", "-n", "hw.model"], "ram": ["sysctl", "-n", "hw.memsize"], "rosetta": ["sysctl", "-in", "sysctl.proc_translated"], "power": ["pmset", "-g", "batt"], "powerSettings": ["pmset", "-g", "custom"], "display": ["system_profiler", "SPDisplaysDataType", "-json"], "thermal": ["pmset", "-g", "therm"], "xcode": ["xcodebuild", "-version"], "clang": ["xcrun", "clang", "--version"], "cmake": ["cmake", "--version"], "ninja": ["ninja", "--version"], "git": ["git", "rev-parse", "HEAD"], "changes": ["git", "status", "--porcelain"]})
     environment = old_environment or {name: capture(command) for name, command in commands.items()}
     environment.update(system=system,host=platform.node(),head=head,architecture=platform.machine(),osVersion=platform.mac_ver()[0] if system == "Darwin" else platform.version(),sourceHashes=source,sourceClean=clean_source(),policy=POLICY)
+    if args.suite in ("release", "all"):
+        environment["pluginBenchmarks"] = args.plugin_benchmarks
     baseline_directory=args.baseline_dir.resolve() if args.baseline_dir else builds["baseline"]
     environment["baseline"]={"directory":str(baseline_directory),"revision":POLICY["baselineRevision"] if not args.baseline_dir else "user-supplied; review provenance","external":bool(args.baseline_dir)}
     (output / "environment.json").write_text(json.dumps(environment, indent=2), encoding="utf-8")
@@ -497,7 +636,8 @@ def main(argv=None):
     binary=baseline_directory/("minvex_gpu_efficiency_tests" + (".exe" if system == "Windows" else ""))
     environment["baseline"]["probeSha256"]=hashlib.sha256(binary.read_bytes()).hexdigest() if binary.is_file() else None
     (output / "environment.json").write_text(json.dumps(environment, indent=2), encoding="utf-8")
-    report = assess(output, results, minimum, environment["sourceClean"], environment["sourceUnchanged"], read_json(output / "manual-results.json") or {}, bool(args.baseline_dir), system)
+    report = assess(output, results, minimum, environment["sourceClean"], environment["sourceUnchanged"],
+                    read_json(output / "manual-results.json") or {}, bool(args.baseline_dir), system, environment.get("pluginBenchmarks"))
     (output / "warning-summary.json").write_text(json.dumps(warning_summary(output, results), indent=2), encoding="utf-8")
     report.update(assessor="Minvex automated evidence and named manual reviews",recordedAtUtc=datetime.now(timezone.utc).isoformat(),minimumEnvironment=minimum)
     (output / "approval.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
@@ -505,7 +645,9 @@ def main(argv=None):
     suite_status = "FAIL" if any(r["status"] == "FAIL" for r in selected.values()) or not environment["sourceUnchanged"] else "PENDING" if any(r["status"] != "PASS" for r in selected.values()) else "PASS"
     if args.suite in ("release", "all") and any(report["gates"][gate] == "FAIL" for gate in ("G7", "G8", "G9")): suite_status = "FAIL"
     if args.suite == "graphics" and any(report["gates"][gate] == "FAIL" for gate in ("G3", "G4")): suite_status = "FAIL"
-    summary = {"suite": args.suite, "status": suite_status, "approval": report["conclusion"], "output": str(output), "steps": selected}
+    summary = {"suite": args.suite, "status": suite_status, "approval": report["conclusion"], "output": str(output),
+               "measurements": report["measurements"], "pluginBenchmarks": report["pluginBenchmarks"],
+               "stability": report["stability"], "steps": selected}
     (output / (args.suite + ".json")).write_text(json.dumps(summary, indent=2), encoding="utf-8")
     print("Suite: " + suite_status + "; overall approval: " + report["conclusion"])
     build_lock.close()

@@ -17,6 +17,7 @@
   "runtime": "@MINVEX_SDK_RUNTIME@",
   "components": [@_sdk_manifest_components@],
   "pluginCatalog": @_sdk_plugin_catalog@,
+  "quickStart": @_sdk_quickstart@,
   "sceneVersion": 13,
   "terrainSceneVersion": 14,
   "particleSceneVersion": 15,

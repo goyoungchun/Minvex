@@ -699,10 +699,16 @@ if(BUILD_TESTING)
         target_link_libraries(minvex_sdk_exchange PRIVATE minvex::exchange)
         minvex_configure_target(minvex_sdk_exchange)
         if(MINVEX_EXCHANGE_PYTHON)
-            add_test(NAME plugins.exchange COMMAND "${MINVEX_EXCHANGE_PYTHON}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tests/Plugins/ExchangeFixtures.py"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tools/MinvexExchange.py"
-                "${CMAKE_CURRENT_BINARY_DIR}/exchange-fixtures" "$<TARGET_FILE:minvex_sdk_exchange>")
+            foreach(_format IN ITEMS ifc step iges)
+                add_test(NAME plugins.exchange.${_format} COMMAND "${MINVEX_EXCHANGE_PYTHON}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/Plugins/ExchangeFixtures.py"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tools/MinvexExchange.py"
+                    "${CMAKE_CURRENT_BINARY_DIR}/exchange-fixtures" "$<TARGET_FILE:minvex_sdk_exchange>"
+                    --format ${_format})
+                set_tests_properties(plugins.exchange.${_format} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 150)
+            endforeach()
+        else()
+            message(STATUS "Skipping IFC/STEP/IGES conversion checks: MINVEX_EXCHANGE_PYTHON not set")
         endif()
         add_executable(minvex_sdk_timeline examples/SdkConsumer/Timeline.cpp)
         target_link_libraries(minvex_sdk_timeline PRIVATE minvex::timeline minvex::visualization)
@@ -748,7 +754,11 @@ if(BUILD_TESTING)
                         "${CMAKE_CURRENT_SOURCE_DIR}/tests/Plugins/LiveDataTests.mjs"
                         "$<TARGET_FILE:minvex_sdk_replay>" "${CMAKE_CURRENT_SOURCE_DIR}/examples/SdkConsumer")
                     set_tests_properties(plugins.live PROPERTIES TIMEOUT 30)
+                else()
+                    message(STATUS "Skipping plugins.live: Node.js 24 or later required, found ${_node_version}")
                 endif()
+            else()
+                message(STATUS "Skipping plugins.live: Node.js not found")
             endif()
         endif()
     endif()

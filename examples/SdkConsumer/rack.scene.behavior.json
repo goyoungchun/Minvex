@@ -1,0 +1,13 @@
+{
+  "format": "MinvexBehavior",
+  "version": 1,
+  "steps": [
+    {"id":"inspect","event":"pick","object":"rack","min":1,"actions":[
+      {"kind":"camera","position":[3.1,2.25,6],"target":[0,-0.25,0]}
+    ]},
+    {"id":"reset","event":"reset","actions":[
+      {"kind":"move","object":"rack","position":[0,0,0]},
+      {"kind":"show","object":"rack","visible":true}
+    ]}
+  ]
+}

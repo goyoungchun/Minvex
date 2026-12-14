@@ -1,12 +1,21 @@
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {resolve, join} from 'node:path';
-import {pathToFileURL} from 'node:url';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 
-const root = resolve(new URL('../../', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
+const root = fileURLToPath(new URL('../../', import.meta.url));
 const artifact = resolve(process.env.MINVEX_WEB_DIR ?? join(root, 'out/build/wasm-release/web'));
-const {chromium, firefox} = await import(process.env.MINVEX_PLAYWRIGHT_MODULE ? pathToFileURL(process.env.MINVEX_PLAYWRIGHT_MODULE).href : 'playwright');
+function unavailable(reason) {
+  console.log(reason);
+  process.exit(77);
+}
+const playwright = process.env.MINVEX_PLAYWRIGHT_MODULE ? pathToFileURL(process.env.MINVEX_PLAYWRIGHT_MODULE).href : 'playwright';
+const {chromium, firefox} = await import(playwright).catch(error => {
+  if (error.code === 'ERR_MODULE_NOT_FOUND' && error.message.includes("Cannot find package 'playwright'"))
+    unavailable('Playwright is not installed. Install the web test dependencies.');
+  throw error;
+});
 const ribbon = JSON.parse(await readFile(join(root, 'examples/assets/MorphRibbon.gltf'), 'utf8'));
 ribbon.scenes[0].nodes = ribbon.scenes[0].nodes.filter(node => node !== 4);
 const external = structuredClone(ribbon);
@@ -39,7 +48,12 @@ const requested = process.env.MINVEX_BROWSERS?.split(',') ?? ['chromium'];
 const testScene = process.env.MINVEX_TEST_WEB_SCENE === '1';
 try {
   for (const name of requested) {
-    const browser = name === 'firefox' ? await firefox.launch({headless: true, firefoxUserPrefs: {'webgl.force-enabled': true, 'gfx.webrender.software': true}}) : await chromium.launch({headless: true, channel: name === 'edge' ? 'msedge' : name === 'chromium' ? undefined : 'chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-gpu-sandbox']});
+    const launch = name === 'firefox' ? firefox.launch({headless: true, firefoxUserPrefs: {'webgl.force-enabled': true, 'gfx.webrender.software': true}}) : chromium.launch({headless: true, channel: name === 'edge' ? 'msedge' : name === 'chromium' ? undefined : 'chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-gpu-sandbox']});
+    const browser = await launch.catch(error => {
+      if (/Executable doesn't exist|distribution .* is not found/i.test(error.message))
+        unavailable(name + ' browser executable is not installed.');
+      throw error;
+    });
     try {
       const page = await browser.newPage();const errors = [];
       page.on('pageerror', error => errors.push(error.message));
@@ -48,7 +62,7 @@ try {
       await page.evaluate(async () => {
         const {createViewer, MinvexError} = await import('/minvex.js');
         const check = (condition, message) => {if (!condition) throw Error(message);};
-        const expect = async (code, work) => {try {await work();} catch (error) {check(error instanceof MinvexError && error.code === code, `Expected ${code}: ${error.code} ${error.message}`);return;}throw Error(`Missing ${code}`);};
+        const expect = async (code, work) => {try {await work();} catch (error) {check(error instanceof MinvexError && error.code === code, `Expected ${code}: ${error.code} ${error.message}`);return error;}throw Error(`Missing ${code}`);};
         const canvas = document.querySelector('canvas');
         window.viewer = await createViewer({canvas, autoStart: false});
         const startup = viewer.quality;
@@ -113,7 +127,10 @@ try {
         console.log(JSON.stringify({browser:name,cppScene:true,contextRestored:true,disposed:true}));
         continue;
       }
-      const core = await page.evaluate(async () => {
+      const rack = {};
+      for (const name of ['rack.bindings.json','rack.json','rack.behavior.json','rack.scene.behavior.json'])
+        rack[name] = await readFile(join(root, 'examples/SdkConsumer', name), 'utf8');
+      const core = await page.evaluate(async rack => {
         await expect('UnsupportedFeature', () => viewer.sceneCommand('turn', 'right'));
         const base = pixels();
         const box = await viewer.loadModel('/assets/SharedBox.glb');
@@ -150,6 +167,35 @@ try {
           viewer.stopPlugins();
           viewer.clearPlugins();
           check(viewer.plugins.length===0,'Registry not cleared');
+
+          const warning = box.clone();
+          box.setUserKey('rack');
+          warning.setUserKey('warning');
+          viewer.registerReplay('sensors',rack['rack.bindings.json'],rack['rack.json']);
+          const original = JSON.stringify(viewer.plugins);
+          const error = await expect('UnsupportedFeature',()=>viewer.registerBehavior('layout',rack['rack.behavior.json']));
+          for (const token of ['behavior','layout','ready','text','UiCanvas'])
+            check(error.message.includes(token), 'Missing diagnostic: '+token);
+          check(JSON.stringify(viewer.plugins)===original && box.info.scale[1]===1 && warning.info.visible,
+            'Rejected script changed the registry or scene');
+          viewer.registerBehavior('scene',rack['rack.scene.behavior.json']);
+          box.setTransform({position:[1,0,0]});
+          viewer.startPlugins();
+          check(!warning.info.visible,'Unexpected warning at time zero');
+          viewer.postPluginEvent('reset');
+          viewer.tickPlugins(1);
+          check(box.info.position[0]===0 && box.info.scale[1]===2.5 && warning.info.visible,'Rack replay or reset failed');
+          viewer.stopPlugins();
+          viewer.registerBehavior('late',JSON.stringify({format:'MinvexBehavior',version:1,steps:[
+            {id:'bad',at:1,actions:[{kind:'show',object:'missing',visible:false}]}]}));
+          viewer.startPlugins();
+          check(!warning.info.visible && box.info.scale[1]===1,'Replay did not restart');
+          await expect('InvalidHandle',()=>viewer.tickPlugins(1));
+          check(viewer.plugins.every(p=>!p.active) && box.info.scale[1]===2.5 && warning.info.visible,
+            'Runtime failure did not preserve earlier writes and stop all plugins');
+          viewer.clearPlugins();
+          warning.remove();
+          box.setTransform({scale:[1,1,1]});
         } else {
           await expect('UnsupportedFeature',()=>viewer.startPlugins());
         }
@@ -198,7 +244,7 @@ try {
         await expect('InsufficientResource',()=>viewer.loadBuffer(new ArrayBuffer(64*1024*1024+1)));
         const gltfDocument=await (await fetch('/fixtures/nested/model.gltf')).json();await expect('AssetLoad',()=>viewer.loadBuffer(new TextEncoder().encode(JSON.stringify(gltfDocument)),{name:'missing.gltf'}));
         return {pixelChecks:true,plugins:viewer.pluginsAvailable,events:events.length};
-      });
+      }, rack);
       assert.equal(core.plugins,process.env.MINVEX_EXPECT_PLUGINS!=='off','Unexpected Web plugin configuration');
       const lifecycle = await page.evaluate(async () => {
         const json=await (await fetch('/fixtures/morph.gltf')).arrayBuffer();const file=new File([json],'사용자.gltf');const input=document.createElement('input');input.type='file';input.multiple=true;const transfer=new DataTransfer();transfer.items.add(file);input.files=transfer.files;
@@ -233,7 +279,7 @@ try {
         next.dispose();return {fileInput:true,contextRestored:true,disposed:true};
       });
       assert.equal(errors.length,0,errors.join('\n'));
-      console.log(JSON.stringify({browser:name,...core,...lifecycle}));
+      console.log(JSON.stringify({browser:name,browserVersion:browser.version(),...core,...lifecycle}));
     } finally {await browser.close();}
   }
 } finally {await new Promise(done=>server.close(done));}

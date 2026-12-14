@@ -84,6 +84,43 @@ class BindingTests(unittest.TestCase):
             self.assertEqual(scene.plugins, [])
         self.error(mvx.ErrorCode.InvalidState, lambda: scene.plugins)
 
+    @unittest.skipUnless(mvx.plugins_available, "Plugins disabled")
+    def test_rack_behavior_host(self):
+        folder = args.fixtures.parent / "SdkConsumer"
+        def read(name):
+            return (folder / name).read_text(encoding="utf-8")
+
+        with mvx.Viewer() as viewer:
+            scene = viewer.scene
+            rack = scene.create_object("Rack")
+            warning = scene.create_object("Warning")
+            rack.user_key, warning.user_key = "rack", "warning"
+            warning.visible = False
+            scene.register_replay("sensors", read("rack.bindings.json"), read("rack.json"))
+            original = scene.plugins
+            error = self.error(mvx.ErrorCode.UnsupportedFeature,
+                               lambda: scene.register_behavior("layout", read("rack.behavior.json")))
+            for token in ("behavior", "layout", "ready", "text", "UiCanvas"):
+                self.assertIn(token, error.message)
+            self.assertEqual(scene.plugins, original)
+            self.assertEqual((rack.transform.scale.y, warning.visible), (1, False))
+            scene.register_behavior("scene", read("rack.scene.behavior.json"))
+            scene.start_plugins()
+            scene.post_plugin_event("pick", "rack", 1)
+            scene.tick_plugins(1)
+            self.assertEqual((rack.transform.scale.y, warning.visible, scene.camera.position.z), (2.5, True, 6))
+            scene.stop_plugins()
+
+            # Object keys can disappear after registration. An earlier successful
+            # replay tick survives a later callback failure in the same frame.
+            scene.register_behavior("late", json.dumps({"format":"MinvexBehavior", "version":1, "steps":[
+                {"id":"bad", "at":1, "actions":[{"kind":"show","object":"missing","visible":False}]}]}))
+            scene.start_plugins()
+            self.assertEqual((rack.transform.scale.y, warning.visible), (1, False))
+            self.error(mvx.ErrorCode.InvalidHandle, lambda: scene.tick_plugins(1))
+            self.assertFalse(any(p["active"] for p in scene.plugins))
+            self.assertEqual((rack.transform.scale.y, warning.visible), (2.5, True))
+
     def test_lighting_state_and_archive(self):
         with mvx.Viewer() as viewer, tempfile.TemporaryDirectory() as directory:
             scene = viewer.scene

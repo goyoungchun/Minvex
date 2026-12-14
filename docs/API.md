@@ -180,7 +180,19 @@ python share/minvex/benchmarks/Minvex/PluginScenes.py verify measurements
 
 ```sh
 python share/minvex/benchmarks/Minvex/PluginScenes.py compare windows-results macos-results comparison.json
+python share/minvex/benchmarks/Minvex/PluginScenes.py assess verdict.json windows-results macos-results --pair --repeats 3 --require-baseline
 ```
+
+`assess`는 한 환경의 결과 또는 `--pair`로 지정한 Windows x64·macOS arm64 결과를 원본 측정 파일과 캡처까지 다시 대조합니다. `--version 2.1.0`과 `--repeats 3`으로 기대하는 SDK 버전과 반복 횟수를 지정할 수 있습니다. 결과 파일은 새 경로를 사용하세요.
+
+| `status` | 의미 |
+|---|---|
+| `NOT_REQUESTED` | `assess verdict.json --not-requested`로 측정을 생략했다고 명시했습니다. |
+| `MISSING` / `INVALID` | 결과가 빠졌거나 원본과 요약이 다르거나 플랫폼 구성이 잘못됐습니다. 종료 코드는 1입니다. |
+| `BELOW_BASELINE` | 검증 가능한 측정값 중 하나 이상이 30 FPS 기준에 미달합니다. `--require-baseline`을 지정하면 종료 코드 2를 반환합니다. |
+| `PASS` | 모든 측정이 30 FPS 기준을 충족합니다. 60 FPS 충족 여부는 `meets60Fps`로 확인하세요. |
+
+`requested`는 측정 요청 여부, `required`는 30 FPS 기준의 필수 여부입니다. `executed`는 측정 파일이 있으면 참이며 일부 파일만 남은 경우도 포함합니다. 측정값을 검증할 수 없으면 두 FPS 판정은 `null`입니다. 장면의 동작 검사나 SDK 설치 성공만으로는 성능을 판정할 수 없습니다.
 
 ## 정적 플러그인과 데이터 연결
 
@@ -192,9 +204,40 @@ include("${Minvex_DIR}/MinvexMSVCDependencies.cmake" OPTIONAL)
 target_link_libraries(my_viewer PRIVATE minvex::data_binding)
 ```
 
+### 플러그인 JSON 설정 검증
+
+설치본의 `share/minvex/examples/SdkConsumer`에는 JSON Schema Draft 2020-12 문서가 있습니다. 설치한 모듈에서 사용하는 파일은 `sdk-manifest.json`의 `pluginCatalog.modules` 아래 각 모듈의 `schemas` 목록으로 확인합니다.
+
+| 스키마 | C++ 로더 | 파일 상한 | 주요 한도 |
+|---|---|---|---|
+| [DataBindings](../examples/SdkConsumer/DataBindings.schema.json) | `lv::LoadDataBindings` | 4 MiB | 바인딩 4,096개, 채널·객체 키 128바이트 |
+| [Behavior](../examples/SdkConsumer/Behavior.schema.json) | `lv::LoadBehaviorScript` | 1 MiB | 단계 256개, 단계당 동작 64개, 이름·키 128바이트, 문구 16,384바이트 |
+| [Measurements](../examples/SdkConsumer/Measurements.schema.json) | `lv::LoadMeasurements` | 4 MiB | 측정 1,024개, 라벨 1,024바이트 |
+| [TimelineInputs](../examples/SdkConsumer/TimelineInputs.schema.json) | `lv::LoadTimelineInputs` | 4 MiB | 입력 4,096개, 이름·객체 키 128바이트 |
+| [Exchange](../examples/SdkConsumer/Exchange.schema.json) | `lv::LoadExchange` | 64 MiB | 노드 4,096개, 단위·종류 128바이트, 노드 이름 1,024바이트 |
+| [Field](../examples/SdkConsumer/Field.schema.json) | `lv::LoadField` | 32 MiB | 축마다 1~512칸, 표본 4,194,304개 |
+
+`maxLength`는 유니코드 문자 수를 셉니다. 표준 검사기는 Minvex의 두 확장 키를 무시할 수 있으므로 다음 조건도 확인하세요.
+
+- `x-minvex-maxFileBytes`는 공백과 이스케이프 표기를 포함한 원본 파일의 바이트 수 상한입니다.
+- `x-minvex-maxUtf8Bytes`는 JSON 문자열을 해석한 뒤 UTF-8로 인코딩한 바이트 수 상한입니다. ASCII 125자와 `한`은 128바이트입니다. ASCII 한 글자를 더 붙이면 127자여도 129바이트이므로 거부됩니다.
+
+최종 판정은 해당 로더의 `Result`로 확인하세요. 버전은 정수 토큰 `1`로 씁니다. `1.0`, 중복 필드, 중복 기록 대상, 연결되지 않은 단계, 잘못된 도형·시간 순서·표본 수 등은 스키마 검사를 통과해도 `InvalidData`가 될 수 있습니다. 실행 환경의 동작 지원 여부는 별도로 검사합니다. Editor에서는 설정 검증과 등록이 모두 성공해야 기존 등록이 교체됩니다.
+
 ### Editor와 Python 및 Web에서 플러그인 사용
 
-세 환경 모두 `data_binding`의 JSON 기록 재생과 `behavior`의 이벤트 동작을 지원합니다. 정적 C++ 콜백 작성, 모듈 간 의존성 지정, 로봇·차량·의상 어댑터 등록은 C++ SDK에서 합니다. 이 세 환경의 기본 등록 함수는 `UiCanvas`를 연결하지 않습니다. `text` 동작이 실행되면 `InvalidState`가 발생합니다.
+네이티브 SDK에 포함된 플러그인 목록과 각 실행 환경의 빌드 설정은 독립적입니다. Python 휠과 WebAssembly 모듈은 별도로 빌드하거나 설치하세요.
+
+| 환경 | 필요한 설정과 지원 범위 |
+|---|---|
+| CPython 3.12 | `minvex.graphics_available`로 창을 열 수 있는 빌드인지 확인합니다. CPU 전용 빌드에서도 모델과 장면 데이터를 처리하며 플러그인은 `minvex.plugins_available`로 따로 확인합니다. |
+| WebGL2 | `viewer.pluginsAvailable`이 거짓이면 플러그인 시작은 `UnsupportedFeature`를 반환합니다. 모델 열기와 렌더링은 계속 사용할 수 있습니다. |
+| Node.js 24 | [실시간 입력 예제](../examples/SdkConsumer/LiveData.mjs)는 HTTP·WebSocket·MQTT를 통해 받은 표본을 C++ 재생 예제에 전달합니다. |
+| IFC·STEP·IGES | [오프라인 변환](#ifc와-cad-변환) 후 `exchange`로 JSON을 읽습니다. 변환 라이브러리는 원본을 처리하는 환경에만 필요합니다. |
+
+세 환경 모두 `data_binding`의 JSON 기록 재생과 `behavior`의 `move`, `show`, `camera`, `play`를 지원합니다. `text`는 C++에서 `UiCanvas`를 연결해야 합니다. Editor·Python·Web은 이 동작이 포함된 스크립트를 등록할 때 `UnsupportedFeature`와 모듈명, 인스턴스 ID, 단계 ID, 사유를 반환합니다. 기존 등록과 장면은 유지됩니다. 정적 C++ 콜백 작성, 모듈 간 의존성 지정, 로봇·차량·의상 어댑터 등록은 C++ SDK에서 합니다.
+
+**공통 랙 예제**에서는 객체 두 개에 `rack`과 `warning` 키를 지정합니다. [바인딩](../examples/SdkConsumer/rack.bindings.json)과 [표본](../examples/SdkConsumer/rack.json)을 재생 모듈에, [장면 동작](../examples/SdkConsumer/rack.scene.behavior.json)을 동작 모듈에 등록합니다. 0초에는 Y축 배율 1과 경고 숨김, 1초에는 배율 2.5와 경고 표시가 적용됩니다. `pick` 이벤트에 객체 키 `rack`과 값 1을 전달하면 카메라가 랙을 향합니다.
 
 **Editor**에서 `Window → Plugins`를 엽니다. 목록에는 현재 Editor에서 등록한 인스턴스가 표시됩니다.
 
@@ -225,18 +268,25 @@ target_link_libraries(my_viewer PRIVATE minvex::data_binding)
 
 렌더링과 플러그인 시간 진행은 독립적입니다. 호출자가 초 단위로 시간을 전달합니다. 이벤트는 다음 갱신에서 처리됩니다. 등록 목록의 각 항목은 `id`, `module`, `dependencies`, `active`와 API 버전(`api_version` 또는 `apiVersion`)을 제공합니다. 콜백 실패 시 실행이 정지하고 앞서 성공한 장면 변경은 남을 수 있습니다. Python에서 `scene.load()`가 성공하거나 뷰어가 닫히면 등록이 해제됩니다.
 
+아래 Python 예제는 `examples/SdkConsumer`가 있는 폴더에서 실행합니다. 설치본에서는 `share/minvex`가 기준 폴더입니다.
+
 ```python
+from pathlib import Path
 import minvex as mvx
+
+def read(name):
+    return (Path("examples/SdkConsumer") / name).read_text(encoding="utf-8")
 
 with mvx.Viewer() as viewer:
     scene = viewer.scene
-    box = scene.create_object("Box")
-    box.user_key = "target"
-    bindings = '{"format":"MinvexDataBindings","version":1,"bindings":[{"channel":"level","object":"target","property":"scale.y"}]}'
-    scene.register_replay("level", bindings, '[{"time":0,"level":1},{"time":1,"level":2}]')
+    rack, warning = scene.create_object("Rack"), scene.create_object("Warning")
+    rack.user_key, warning.user_key = "rack", "warning"
+    scene.register_replay("sensors", read("rack.bindings.json"), read("rack.json"))
+    scene.register_behavior("layout", read("rack.scene.behavior.json"))
     scene.start_plugins()
+    scene.post_plugin_event("pick", "rack", 1)
     scene.tick_plugins(1)
-    assert box.transform.scale.y == 2
+    assert rack.transform.scale.y == 2.5 and warning.visible
     scene.stop_plugins()
     scene.clear_plugins()
 ```
@@ -359,6 +409,10 @@ node share/minvex/examples/SdkConsumer/LiveData.mjs http://127.0.0.1:8080/rack |
 | `Esc` / `Z` / `Y` / `Home` | 드래그 취소(대기 중 종료) / 실행 취소 / 다시 실행 / 배치 초기화 |
 
 **JSON 동작.** `LoadBehaviorScript("layout", path, &ui)`의 반환값을 확인하고 `PluginRegistry::Register`에 전달합니다. [스키마](../examples/SdkConsumer/Behavior.schema.json)의 `MinvexBehavior` v1 파일 한도는 1 MiB입니다. 레지스트리는 실행 계획을 소유하고 선택적으로 받은 `UiCanvas`는 빌립니다. 캔버스를 레지스트리보다 오래 유지하고 Scene 소유 스레드에서 사용하세요.
+
+`LoadBehaviorScript`와 `ParseBehaviorScript`의 세 번째 인자에는 `UiCanvas*` 또는 `lv::BehaviorHost`를 전달할 수 있습니다. `BehaviorHost`의 `Move`, `Show`, `Camera`, `Play`는 기본값이 `true`이며 `Ui`는 기본값이 `nullptr`입니다. 예를 들어 `lv::ParseBehaviorScript("layout", json, lv::BehaviorHost{.Camera = false})`는 카메라 제어를 허용하지 않습니다. `text`에는 유효한 `Ui`가 필요합니다.
+
+문서 검증 후 이벤트와 지연 단계를 포함해 선언 순서로 지원 여부를 검사합니다. 첫 미지원 동작에서 `UnsupportedFeature`를 반환하며 파일로 읽은 경우 `SourcePath`도 제공합니다. 객체 키, 클립, UI 바인딩은 실제 동작 시점에 확인합니다. 실행 중 오류가 발생하면 레지스트리는 정지하고 앞선 콜백의 변경은 유지됩니다. Editor의 `Apply once`는 편집 단위 전체를 복원합니다.
 
 - `steps`는 1~256개입니다. 각 고유 `id`에 `at`(시작 후 초) 또는 `event`를 지정하거나 다른 단계의 `next`로 연결합니다. `after`는 트리거 또는 직전 단계 이후 추가 대기 시간입니다. 이름과 키는 UTF-8 1~128바이트입니다. 음수 시간, 순환, 없는 단계, 도달할 수 없는 단계는 거부합니다.
 - `pick`은 선택 결과를 전달합니다. 접근 거리, 충돌, 값 변경은 앱이 `Post({"approach","rack",distance})`, `Post({"collision","rack",1})`, `Post({"value","rack",temperature})`처럼 전달합니다. 이벤트 이름은 앱에서 정합니다. `object`는 키 필터, `min`과 `max`는 양 끝을 포함한 조건입니다. 한 단계에 같은 틱의 이벤트 여러 개가 일치하면 한 번 실행합니다.
@@ -547,6 +601,8 @@ void AddSite(lv::Scene& scene) {
 `minvex_sdk_spatial site.geojson`은 [예시 입력](../examples/SdkConsumer/site.geojson)의 첫 외곽선으로 층을 만듭니다. 네이티브 예제 `minvex_site`는 실행 파일 옆의 같은 입력과 자체 생성한 지도를 사용합니다. `E`로 위층을 2.5 m 들어 올리거나 다시 내리고 `R`로 초기화합니다.
 
 ### IFC와 CAD 변환
+
+IFC만 사용하면 `ifcopenshell==0.8.5`, STEP·IGES만 사용하면 `cadquery-ocp-novtk==7.9.3.1.1`을 설치할 수 있습니다. 아래 의존성 파일은 두 패키지를 모두 지정합니다.
 
 원본은 선택형 Python 도구로 한 번 변환합니다. 소스 루트 또는 설치본의 `share/minvex`에서 가상환경을 활성화한 뒤 실행하세요. 마지막 두 명령은 빌드한 예제 실행 파일이 검색 경로에 있을 때 사용할 수 있습니다.
 
@@ -2400,12 +2456,22 @@ cmake --build build/macos-release --target minvex_quickstart
 
 ### 설치 SDK의 추가 예제
 
+`share/minvex/sdk-manifest.json`의 `quickStart`에서 장면 ID별 빌드 타깃(`target`), 시작 인자(`arguments`), 필요 컴포넌트(`requires`)와 누락 목록(`missing`)을 확인합니다. CPU 전용 SDK의 `quickStart`는 `null`입니다. 네이티브 SDK에서 `missing`이 비어 있으면 동봉 소스로 빌드할 수 있습니다. `executable`에 경로가 있으면 SDK 루트 기준으로 바로 실행할 수 있고, 빌드가 필요하거나 장면이 제외된 경우에는 `null`입니다.
+
+아래 구성 명령의 `MINVEX_LIST_EXAMPLES=ON`은 이 설치본에서 사용할 수 있는 플러그인, 장면별 실행 방법과 제외 사유를 표시합니다. `find_package`가 설정하는 `Minvex_PLUGIN_COMPONENTS`는 설치된 모듈 전체이고 `Minvex_AVAILABLE_PLUGIN_COMPONENTS`는 현재 환경에서 사용할 수 있는 모듈입니다. 선택 컴포넌트는 `OPTIONAL_COMPONENTS`로 요청하고 `Minvex_<이름>_FOUND`와 `Minvex_<이름>_NOT_FOUND_MESSAGE`를 확인합니다. MuJoCo 4.1.0을 찾지 못하면 동역학과 해당 플러그인을 사용할 수 없습니다. `MINVEX_MUJOCO_ROOT`를 지정한 뒤 다시 구성하세요.
+
+| 장면 ID | 실행 방법 | 추가 요구 사항 |
+|---|---|---|
+| `rack` | `minvex_rack --exercise`로 선택·이동·실행 취소·다시 실행 확인 | `behavior`, `interaction`과 실행 파일 옆의 `rack.behavior.json` |
+| `junction` | `minvex_lab`으로 교차로 열기. `--exercise`로 교통과 온도 실험 확인 | `traffic`, `crowd`, `field`, `audio` |
+| `thermal` | `minvex_lab --thermal`로 온도 실험 열기 | 교차로와 실행 파일을 공유하므로 시뮬레이션을 포함한 동일한 구성이 필요 |
+
 네이티브 SDK 루트에서 [대표 예제의 빌드 타깃](#제품과-동작)을 선택합니다. 아래 명령은 산업용 로봇 암을 열고 대표 예제의 검사 결과를 `scene-results`에 저장합니다. `--target` 뒤의 이름과 실행 파일을 바꾸면 다른 장면을 열 수 있습니다. 경로 탐색은 `minvex_route`, 물리 실험은 `minvex_physics_lab`입니다.
 
 **Windows x64**의 `windows-release` 프리셋은 첫 장면만 빌드합니다. 다른 예제에는 별도 빌드 폴더를 사용하는 `windows-release-examples`를 선택하세요.
 
 ```powershell
-cmake -S share/minvex/examples/QuickStart --preset windows-release-examples
+cmake -S share/minvex/examples/QuickStart --preset windows-release-examples -DMINVEX_LIST_EXAMPLES=ON
 cmake --build build/windows-release-examples --target minvex_quickstart_procedural minvex_scene_check
 ./build/windows-release-examples/minvex_quickstart_procedural.exe
 ./build/windows-release-examples/minvex_scene_check.exe ./scene-results
@@ -2416,7 +2482,7 @@ cmake --build build/windows-release-examples --target minvex_quickstart_procedur
 ```sh
 cmake -S share/minvex/examples/QuickStart -B build/macos-release-examples -G Ninja \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 \
-  -DCMAKE_PREFIX_PATH="$PWD" -DMINVEX_QUICKSTART_BUILD_EXTRAS=ON
+  -DCMAKE_PREFIX_PATH="$PWD" -DMINVEX_QUICKSTART_BUILD_EXTRAS=ON -DMINVEX_LIST_EXAMPLES=ON
 cmake --build build/macos-release-examples --target minvex_quickstart_procedural minvex_scene_check
 ./build/macos-release-examples/minvex_quickstart_procedural
 ./build/macos-release-examples/minvex_scene_check ./scene-results
@@ -2494,6 +2560,21 @@ cmake --build --preset windows-release --target minvex_scene_benchmark
 Apple Silicon에서는 `macos-release` 프리셋과 확장자 없는 실행 파일을 사용합니다. CPU 전용 빌드에서도 같은 타깃을 사용할 수 있습니다. 설치 SDK에서는 `<sdk>/share/minvex/benchmarks/Minvex`를 CMake 소스 디렉터리로, `<sdk>`를 `CMAKE_PREFIX_PATH`로 지정합니다.
 
 입력 모델을 공유하는 인스턴스 1,000개가 첫 클립을 같은 시점부터 재생합니다. 지형은 별도의 고정 장면입니다. 두 작업 모두 최초 호출을 `firstMs`로 분리하고 이후 60회에서 평균과 95백분위 시간을 구합니다. 빌드 구성과 모델 해시가 같은 결과끼리 비교하세요. GPU 제출과 화면 표시 시간은 포함하지 않습니다.
+
+### Windows 앱의 시작 시간과 배포 크기
+
+Windows x64에서 Minvex 2.0.0과 2.1.x 네이티브 Release SDK를 각각 압축 해제합니다. 두 SDK의 MSVC 도구 집합과 동봉 모델이 같아야 합니다. D3D11을 사용할 수 있는 대화형 데스크톱에서 CMake, Ninja, Python 3.10 이상, PowerShell 7을 준비하고 Visual Studio x64 개발자 PowerShell을 엽니다. 아래 명령은 2.1 SDK 설치 폴더에서 실행합니다.
+
+```powershell
+python share/minvex/benchmarks/Minvex/Startup.py --baseline C:/sdk/2.0 --candidate . --output C:/measure/startup
+python share/minvex/benchmarks/Minvex/Startup.py --verify --output C:/measure/startup
+```
+
+첫 명령은 새 출력 폴더에 같은 소스로 두 앱을 빌드합니다. `MaintenanceGearbox.glb`와 `MorphRibbon.gltf`를 버전별로 각각 6회 실행하고 회차마다 실행 순서를 바꿉니다. `--rounds`에는 2~100 범위의 짝수를 지정할 수 있습니다. 측정 중에는 창을 가리거나 포커스를 옮기지 마세요. 두 번째 명령은 저장한 원본과 `comparison.json`을 대조합니다.
+
+- `importMs`는 새 프로세스에서 빈 `lv::AssetRegistry`의 첫 `LoadModel` 호출 시간입니다. 운영체제 파일 캐시는 유지합니다.
+- `firstVisibleMs`는 프로세스 실행 요청부터 Low 1280×720 전경 창에서 모델을 처음 확인한 시점까지의 상한입니다. 데스크톱 합성 대기와 픽셀 읽기 시간이 포함됩니다. 창 내부의 축소 이미지와 렌더링 정보를 함께 저장합니다. 첫 그리기 전 콜백까지의 시간은 `firstCallbackMs`로 따로 기록합니다.
+- `totalBytes`는 실행 파일과 두 모델, 라이선스 및 외부 고지를 담은 `player` 폴더의 비압축 크기입니다. Windows, D3D11 드라이버, Microsoft Visual C++ x64 재배포 패키지는 설치 전제 조건입니다. 보고서의 차이는 2.0.0을 기준으로 계산하며 시간과 크기의 합격 기준은 지정하지 않습니다.
 
 ## macOS Metal 실행 조건
 

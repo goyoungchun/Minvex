@@ -409,11 +409,14 @@ public:
     void PhysicsLab() {
         current_="physics";
         lv::Scene scene;
+        const auto options=physics_lab::Options();
+        // With simulation disabled this follows the motorcycle directly.
+        // Release that session's GPU buffers before uploading the lab meshes.
+        Require(renderer_.Shutdown());
+        Require(renderer_.Initialize(target_.Context(),{options.Quality}));
+        frame_.ClearColor=options.ClearColor;
         physics_lab::Lab lab;
         lab.Build(scene);
-        const auto options=physics_lab::Options();
-        Require(renderer_.SetQuality(options.Quality,scene));
-        frame_.ClearColor=options.ClearColor;
         const auto first=Capture(scene,"studio-physics");
         lab.Advance(scene,2.);
         const auto normal=lab.Read();

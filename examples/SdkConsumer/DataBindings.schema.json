@@ -1,6 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Minvex data bindings v1",
+  "description": "Check UTF-8 byte limits in addition to character counts. The loader also checks for conflicting destinations.",
+  "x-minvex-maxFileBytes": 4194304,
   "type": "object",
   "additionalProperties": false,
   "required": ["format", "version", "bindings"],
@@ -28,6 +30,6 @@
     }
   },
   "$defs": {
-    "name": {"type":"string", "minLength":1, "maxLength":128, "pattern":"^[^\\u0000]+$"}
+    "name": {"type":"string", "minLength":1, "maxLength":128, "x-minvex-maxUtf8Bytes":128, "pattern":"^[^\\u0000]+$"}
   }
 }

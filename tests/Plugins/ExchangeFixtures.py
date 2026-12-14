@@ -1,4 +1,6 @@
 """Generate independent IFC4, STEP assembly and imperial IGES integration fixtures."""
+import argparse
+from importlib import metadata, util
 from pathlib import Path
 import json
 import math
@@ -44,10 +46,17 @@ def building(path):
     f.write(str(path))
 
 
-def parts(step, iges):
+def part(path):
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+    cylinder = BRepPrimAPI_MakeCylinder(25.4, 50.8).Shape()
+    if path.suffix == ".iges":
+        from OCP.IGESControl import IGESControl_Writer
+        writer = IGESControl_Writer("IN", 1)
+        if not writer.AddShape(cylinder) or not writer.Write(str(path)):
+            raise RuntimeError("Cannot write IGES fixture")
+        return
+
     from OCP.gp import gp_Trsf, gp_Vec
-    from OCP.IGESControl import IGESControl_Writer
     from OCP.STEPCAFControl import STEPCAFControl_Writer
     from OCP.STEPControl import STEPControl_AsIs
     from OCP.IFSelect import IFSelect_RetDone
@@ -61,7 +70,6 @@ def parts(step, iges):
     tool = XCAFDoc_DocumentTool.ShapeTool_s(doc.Main())
     assembly = tool.NewShape()
     TDataStd_Name.Set_s(assembly, TCollection_ExtendedString("Fixture"))
-    cylinder = BRepPrimAPI_MakeCylinder(25.4, 50.8).Shape()
     for name, shape, offset in (("Drum", cylinder, 100), ("Base", BRepPrimAPI_MakeBox(40,30,10).Shape(), 0)):
         label = tool.AddShape(shape, False)
         TDataStd_Name.Set_s(label, TCollection_ExtendedString(name))
@@ -70,23 +78,46 @@ def parts(step, iges):
         tool.AddComponent(assembly, label, TopLoc_Location(tr))
     tool.UpdateAssemblies()
     writer = STEPCAFControl_Writer()
-    assert writer.Transfer(doc, STEPControl_AsIs)
-    assert writer.Write(str(step)) == IFSelect_RetDone
-    writer = IGESControl_Writer("IN", 1)
-    assert writer.AddShape(cylinder)
-    assert writer.Write(str(iges))
+    if not writer.Transfer(doc, STEPControl_AsIs) or writer.Write(str(path)) != IFSelect_RetDone:
+        raise RuntimeError("Cannot write STEP fixture")
 
 
 def main():
-    converter, directory, consumer = map(Path,sys.argv[1:])
+    formats = ("ifc", "step", "iges")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("converter", type=Path)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("consumer", type=Path)
+    parser.add_argument("--format", choices=formats)
+    args = parser.parse_args()
+    directory = args.directory
     directory.mkdir(exist_ok=True, parents=True)
-    sources = [directory/("fixture."+ext) for ext in ("ifc","step","iges")]
-    building(sources[0])
-    parts(*sources[1:])
-    for path in sources:
+    ran = False
+    for ext in ([args.format] if args.format else formats):
+        package, module = ("ifcopenshell", "ifcopenshell") if ext == "ifc" else ("cadquery-ocp-novtk", "OCP")
+        if util.find_spec(module) is None:
+            print(f"Skipped {ext} because {module} is missing. Install {package}.")
+            continue
+        try:
+            version = metadata.version(package)
+        except metadata.PackageNotFoundError:
+            version = getattr(__import__(module), "__version__", "unknown")
+        path = directory / ("fixture." + ext)
         output = path.with_suffix(path.suffix+".json")
-        subprocess.run([sys.executable, converter, path, output, "--deflection-mm", ".05"], check=True)
+        command = [sys.executable, args.converter, path, output, "--deflection-mm", ".05"]
+        # A rejected file must leave the previous output intact. Retry the
+        # same paths with a real model and load the result in the C++ SDK.
+        path.write_bytes(b"not an exchange model\n")
+        previous = b'{"previous":true}'
+        output.write_bytes(previous)
+        rejected = subprocess.run(command, capture_output=True, timeout=30)
+        if rejected.returncode != 1 or not rejected.stderr or output.read_bytes() != previous:
+            raise RuntimeError(f"{ext}: malformed input not safely rejected ({rejected.returncode})")
+        (building if ext == "ifc" else part)(path)
+        subprocess.run(command, check=True, timeout=60)
         data = json.loads(output.read_text(encoding="utf-8"))
+        if data["source"] != ext.upper():
+            raise RuntimeError(f"Unexpected model source: {data['source']}")
         print(data["source"], data["unit"], data["metersPerUnit"],
               [(n["name"],n["parent"],n.get("bounds")) for n in data["nodes"]])
         if path.suffix == ".step":
@@ -100,8 +131,14 @@ def main():
                     r = math.hypot((p[0]+q[0])*.5-.1,(p[2]+q[2])*.5)
                     errors.append(abs(r-.0254))
             print("Cylinder maximum edge midpoint error (m)", max(errors))
-            assert max(errors) <= .00005
-        subprocess.run([consumer, output, "--check-fixture"], check=True)
+            if max(errors) > .00005:
+                raise RuntimeError("Cylinder tessellation exceeds 0.05 mm")
+        subprocess.run([args.consumer, output, "--check-fixture"], check=True, timeout=20)
+        print(json.dumps({"format": ext, "module": module, "version": version, "nodes": len(data["nodes"]),
+                          "unit": data["unit"], "recovered": True, "cppLoad": True}))
+        ran = True
+    if not ran:
+        sys.exit(77)
 
 
 if __name__=="__main__":

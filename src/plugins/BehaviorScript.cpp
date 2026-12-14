@@ -214,13 +214,36 @@ struct Scheduler {
     }
 };
 
+const char* UnsupportedAction(Kind kind, const BehaviorHost& host) {
+    switch (kind) {
+    case Kind::Move:   return host.Move   ? nullptr : "move requires object translation";
+    case Kind::Show:   return host.Show   ? nullptr : "show requires visibility control";
+    case Kind::Camera: return host.Camera ? nullptr : "camera requires camera control";
+    case Kind::Play:   return host.Play   ? nullptr : "play requires animation playback";
+    case Kind::Text:   return host.Ui     ? nullptr : "text requires UiCanvas";
+    }
+    return "unknown action";
+}
+
 constexpr std::size_t ScriptBytes = 1024 * 1024;
-Result<Plugin> BuildBehavior(std::string id, const Json& document, const std::filesystem::path& path, UiCanvas* ui) {
+Result<Plugin> BuildBehavior(std::string id, const Json& document, const std::filesystem::path& path, BehaviorHost host) {
     auto script = std::make_shared<const Script>(ReadScript(document));
+    // Validate the complete document first. Report the first incompatible
+    // action in file order, independent of scheduler or map ordering.
+    for (const auto& node : document.at("steps")) {
+        const auto& step = script->at(node.at("id").get_ref<const std::string&>());
+        for (const auto& action : step.Actions) {
+            if (const auto* reason = UnsupportedAction(action.Type, host)) {
+                return Result<Plugin>::Failure({ErrorCode::UnsupportedFeature,
+                    "behavior '" + id + "', step '" + step.Id + "': " + reason + ".",
+                    "Use a host that supports this action or change the script.", path});
+            }
+        }
+    }
     Plugin plugin;
     plugin.Module = "behavior";
     plugin.Id = std::move(id);
-    plugin.OnTick = [script, ui, path, scheduler = Scheduler{}](Scene& scene, const PluginFrame& frame) mutable {
+    plugin.OnTick = [script, ui = host.Ui, path, scheduler = Scheduler{}](Scene& scene, const PluginFrame& frame) mutable {
         try {
             auto result = scheduler.Tick(*script, scene, ui, frame);
             if (result) return result;
@@ -236,15 +259,23 @@ Result<Plugin> BuildBehavior(std::string id, const Json& document, const std::fi
 }
 
 Result<Plugin> LoadBehaviorScript(std::string id, const std::filesystem::path& path, UiCanvas* ui) {
-    return detail::document::File<Plugin>(path, [&] {
-        return BuildBehavior(std::move(id), detail::ReadJsonFile(path, ScriptBytes), path, ui);
-    });
+    return LoadBehaviorScript(std::move(id), path, BehaviorHost{ui});
 }
 
 Result<Plugin> ParseBehaviorScript(std::string id, std::string_view json, UiCanvas* ui) {
+    return ParseBehaviorScript(std::move(id), json, BehaviorHost{ui});
+}
+
+Result<Plugin> LoadBehaviorScript(std::string id, const std::filesystem::path& path, BehaviorHost host) {
+    return detail::document::File<Plugin>(path, [&] {
+        return BuildBehavior(std::move(id), detail::ReadJsonFile(path, ScriptBytes), path, host);
+    });
+}
+
+Result<Plugin> ParseBehaviorScript(std::string id, std::string_view json, BehaviorHost host) {
     return detail::document::File<Plugin>({}, [&] {
         if (json.size() > ScriptBytes) throw std::invalid_argument("Behavior JSON exceeds its byte limit.");
-        return BuildBehavior(std::move(id), detail::ParseJson(json), {}, ui);
+        return BuildBehavior(std::move(id), detail::ParseJson(json), {}, host);
     });
 }
 } // namespace lv

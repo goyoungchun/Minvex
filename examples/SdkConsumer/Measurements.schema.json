@@ -1,6 +1,8 @@
 {
   "$schema":"https://json-schema.org/draft/2020-12/schema",
   "title":"Minvex measurements v1",
+  "description":"Labels are limited to 1024 UTF-8 bytes. The loader also checks the geometry of each measurement.",
+  "x-minvex-maxFileBytes":4194304,
   "type":"object", "additionalProperties":false,
   "required":["format","version","items"],
   "properties":{
@@ -12,7 +14,7 @@
         "type":"object","additionalProperties":false,"required":["kind","label","points"],
         "properties":{
           "kind":{"enum":["distance","angle","area"]},
-          "label":{"type":"string","maxLength":1024,"pattern":"^[^\\u0000]*$"},
+          "label":{"type":"string","maxLength":1024,"x-minvex-maxUtf8Bytes":1024,"pattern":"^[^\\u0000]*$"},
           "points":{"type":"array","maxItems":256,
             "items":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"}}}
         },
