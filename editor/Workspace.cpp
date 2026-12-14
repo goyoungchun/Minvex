@@ -82,6 +82,9 @@ const EditorUI::PanelInfo& EditorUI::Info(Panel panel) noexcept {
         {"Performance",&EditorUI::performance_,Panel::Inspector,Icon::Chart,Aqua},
         {"Render Debugger",&EditorUI::renderDebugger_,Panel::Inspector,Icon::Sun,Amber},
         {"Animation Debugger",&EditorUI::animationDebugger_,Panel::Inspector,Icon::Animation,Iris},
+#if MINVEX_EDITOR_PLUGINS
+        {"Plugins",&EditorUI::pluginPanel_,Panel::Inspector,Icon::Layers,Aqua},
+#endif
 #if MINVEX_EDITOR_PHYSICS
         {"Box Physics",&EditorUI::boxPhysics_,Panel::Inspector,Icon::Cube,Aqua},
 #endif
@@ -222,6 +225,9 @@ void EditorUI::Menu() {
         for (auto panel:{Panel::Terrain,Panel::Particles,Panel::Designer,Panel::Animation,Panel::Bones,Panel::Measure}) {PanelMenuItem(panel);}
 #if MINVEX_EDITOR_PHYSICS
         PanelMenuItem(Panel::Physics);
+#endif
+#if MINVEX_EDITOR_PLUGINS
+        PanelMenuItem(Panel::Plugins);
 #endif
         ImGui::Separator();
         PanelMenuItem(Panel::Quality);

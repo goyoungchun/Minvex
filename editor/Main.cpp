@@ -221,6 +221,9 @@ void Init(void* user) noexcept {
             using lv::editor::Panel;
             app.UI->ShowPanel(Panel::Console);
             app.UI->ShowPanel(Panel::AssetInspector);
+#if MINVEX_EDITOR_PLUGINS
+            app.UI->ShowPanel(Panel::Plugins);
+#endif
             if (app.AnimationSmoke) {
                 app.UI->ShowPanel(Panel::Bones);
                 app.UI->ShowPanel(Panel::Animation);
@@ -264,6 +267,10 @@ void SmokeAfterDraw(Application& app) {
             const auto* window = ImGui::FindWindowByName(name);
             Require(window && window->Active && window->DockId,"Editor panel is missing from the docking layout.");
         }
+#if MINVEX_EDITOR_PLUGINS
+        const auto* plugins=ImGui::FindWindowByName("Plugins");
+        Require(plugins && plugins->Active && plugins->DockId,"Plugins panel is missing from the docking layout.");
+#endif
         Require(ui.Viewport.Width() > 0 && sg_query_view_state(ui.Viewport.Texture()) == SG_RESOURCESTATE_VALID,"Editor viewport texture is unavailable.");
         const auto& stats = ui.Viewport.Stats();
         const auto& quality = ui.Viewport.Quality();

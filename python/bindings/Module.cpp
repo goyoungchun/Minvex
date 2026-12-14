@@ -1,6 +1,10 @@
 #include "Bindings.h"
 #include <minvex/SceneIO.h>
 #include <minvex/Version.h>
+#if MINVEX_PYTHON_PLUGINS
+#include <minvex/Behavior.h>
+#include <minvex/DataBinding.h>
+#endif
 #include <thread>
 
 namespace mvxpy {
@@ -21,6 +25,9 @@ py::object Cause(py::error_already_set& e) {auto value=e.value();value.attr("__t
 struct State {
     explicit State(const lv::ViewerOptions& options) : Native(std::make_unique<lv::Viewer>(options)) {Check(Native->GetQuality());}
     std::unique_ptr<lv::Viewer> Native;
+#if MINVEX_PYTHON_PLUGINS
+    std::unique_ptr<lv::PluginRegistry> Plugins = std::make_unique<lv::PluginRegistry>(Native->GetScene());
+#endif
     const std::thread::id Owner=std::this_thread::get_id();
     unsigned Busy=0; // Prevent close() from destroying a C++ dispatch/run stack.
     lv::Viewer& Get() const {
@@ -76,6 +83,9 @@ public:
     void Close() {
         if (std::this_thread::get_id()!=S->Owner) {Fail(lv::ErrorCode::WrongThread,"Close the Viewer on its owner thread.");}
         if (S->Busy) {Fail(lv::ErrorCode::InvalidState,"Cannot close during run/dispatch; call request_close(), then close after run returns.");}
+#if MINVEX_PYTHON_PLUGINS
+        S->Plugins.reset();
+#endif
         S->Native.reset();
     }
     void Run(std::uint64_t frameLimit,py::object onFrame,py::object onEvent,bool advance) {
@@ -110,6 +120,7 @@ public:
 PYBIND11_MODULE(_native,m) {
     m.doc()="Minvex native SDK bindings";m.attr("__version__")=std::string(lv::Version);
     m.attr("graphics_available")=lv::GetBuildInfo().GraphicsAvailable;
+    m.attr("plugins_available")=bool(MINVEX_PYTHON_PLUGINS);
     BindValues(m);
     auto error=py::reinterpret_steal<py::object>(PyErr_NewException("minvex.Error",PyExc_RuntimeError,nullptr));m.attr("Error")=error;
     py::register_exception_translator([](std::exception_ptr p) {
@@ -125,6 +136,8 @@ PYBIND11_MODULE(_native,m) {
         .def("weights",[](const Tree& t,float x,float y){return lv::EvaluateBlendWeights(*t.Native,x,y);},py::arg("x"),py::arg("y")=0);
     py::class_<Object>(m,"Object")
         .def_property_readonly("id",[](const Object& o){return o.Id;})
+        .def_property("user_key",[](const Object& o){auto s=o.Get();return s->Get().GetScene().GetObject(o.Id).UserKey;},
+            [](const Object& o,std::string key){auto s=o.Get();s->Get().GetScene().SetUserKey(o.Id,std::move(key));})
         .def_property("name",[](const Object& o){auto s=o.Get();return std::string(s->Get().GetScene().GetObject(o.Id).Name);},[](const Object& o,std::string name){auto s=o.Get();s->Get().GetScene().SetName(o.Id,std::move(name));})
         .def_property("transform",[](const Object& o){auto s=o.Get();return lv::Transform(s->Get().GetScene().GetObject(o.Id).LocalTransform);},[](const Object& o,const lv::Transform& t){auto s=o.Get();Check(s->Get().SetTransform(o.Id,t));})
         .def_property("visible",[](const Object& o){auto s=o.Get();return s->Get().GetScene().GetObject(o.Id).Visible;},[](const Object& o,bool v){auto s=o.Get();Check(s->Get().SetVisible(o.Id,v));})
@@ -168,6 +181,43 @@ PYBIND11_MODULE(_native,m) {
         .def("set_animation_events",[](const Object& o,py::object clip,const std::vector<lv::AnimationEvent>& events){auto s=o.Get();Check(s->Get().SetAnimationEvents(o.Id,o.Clip(s,clip),events));})
         .def("reset_animation_events",[](const Object& o,py::object clip){auto s=o.Get();Check(s->Get().ResetAnimationEvents(o.Id,o.Clip(s,clip)));});
     py::class_<Scene>(m,"Scene")
+#if MINVEX_PYTHON_PLUGINS
+        .def_property_readonly("plugins",[](const Scene& scene) {
+            auto s=Lock(scene.Owner);
+            py::list entries;
+            for (const auto& p : Check(s->Plugins->Inspect())) {
+                py::dict row;
+                row["id"]=p.Id; row["module"]=p.Module; row["api_version"]=p.ApiVersion;
+                row["dependencies"]=p.Dependencies; row["active"]=p.Active;
+                entries.append(row);
+            }
+            return entries;
+        })
+        .def("register_replay",[](const Scene& scene,std::string id,const std::string& bindings,const std::string& samples) {
+            auto s=Lock(scene.Owner);
+            Check(s->Plugins->Register(Check(lv::ParseDataReplay(std::move(id),bindings,samples))));
+        },py::arg("id"),py::arg("bindings_json"),py::arg("samples_json"))
+        .def("register_behavior",[](const Scene& scene,std::string id,const std::string& script) {
+            auto s=Lock(scene.Owner);
+            Check(s->Plugins->Register(Check(lv::ParseBehaviorScript(std::move(id),script))));
+        },py::arg("id"),py::arg("script_json"))
+        .def("start_plugins",[](const Scene& scene) {
+            auto s=Lock(scene.Owner);
+            Check(s->Get().RequestRedraw());
+            Check(s->Plugins->Start());
+        })
+        .def("post_plugin_event",[](const Scene& scene,std::string name,std::string key,double value) {
+            auto s=Lock(scene.Owner);
+            Check(s->Plugins->Post({std::move(name),std::move(key),value}));
+        },py::arg("name"),py::arg("object_key")="",py::arg("value")=0.)
+        .def("tick_plugins",[](const Scene& scene,double seconds) {
+            auto s=Lock(scene.Owner);
+            Check(s->Get().RequestRedraw());
+            Check(s->Plugins->Tick(seconds));
+        },py::arg("seconds"))
+        .def("stop_plugins",[](const Scene& scene){auto s=Lock(scene.Owner);Check(s->Plugins->Stop());})
+        .def("clear_plugins",[](const Scene& scene){auto s=Lock(scene.Owner);Check(s->Plugins->Clear());})
+#endif
         .def_property_readonly("size",[](const Scene& scene){auto s=Lock(scene.Owner);return s->Get().GetScene().Size();})
         .def_property_readonly("objects",[](const Scene& scene){auto s=Lock(scene.Owner);std::vector<Object> result;for (auto id:s->Get().GetScene().ObjectIds()) {result.push_back({s,id});}return result;})
         .def("create_object",[](const Scene& scene,std::string name,lv::ObjectId parent){auto s=Lock(scene.Owner);return Object{s,s->Get().GetScene().CreateObject(std::move(name),parent)};},py::arg("name")="",py::arg("parent")=lv::NoObject)
@@ -185,6 +235,10 @@ PYBIND11_MODULE(_native,m) {
             auto s=Lock(scene.Owner);auto& native=s->Get();
             if (s->Busy) {Fail(lv::ErrorCode::InvalidState,"Load a Scene outside run/dispatch.");}
             lv::AssetRegistry assets;py::gil_scoped_release release;auto archive=Check(lv::LoadScene(path,assets));
+#if MINVEX_PYTHON_PLUGINS
+            Check(s->Plugins->Stop());
+            Check(s->Plugins->Clear());
+#endif
             native.GetScene()=std::move(archive.World);Check(native.SetCamera(native.GetScene().MainCamera));
         });
     py::class_<Viewer>(m,"Viewer")

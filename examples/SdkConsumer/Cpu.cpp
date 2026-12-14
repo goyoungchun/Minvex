@@ -1,3 +1,4 @@
+#include "../ExampleQuality.h"
 #include <minvex/Version.h>
 #include <minvex/EditorDocument.h>
 #include <minvex/Viewer.h>
@@ -20,7 +21,7 @@ int main(int argc, char** argv) {
         const auto file=output/"Example.mvxscene.json";
         if (!doc.Save(file) || !doc.ClearUndoHistory() || doc.IsDirty()) {return 1;}
         lv::EditorDocument reopened;if (!reopened.Open(file) || reopened.GetScene().Size() != 1 || reopened.GetScene().PointLights.size() != 1 || reopened.GetScene().MainCamera.Projection != lv::CameraProjection::Orthographic) {return 1;}
-        auto low=lv::MakeQualityProfile(lv::QualityPreset::Low);
+        auto low=minvex_examples::Quality(lv::QualityPreset::Low);
         if (!lv::SaveQuality(low,output/"Low.mvxquality.json") || !lv::LoadQuality(output/"Low.mvxquality.json")) {return 1;}
         lv::QualityCapabilities caps;caps.GraphicsAvailable=true;
         const auto estimate=lv::EstimateQualityResources(low,caps,reopened.GetScene(),1280,720);

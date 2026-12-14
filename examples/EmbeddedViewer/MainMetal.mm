@@ -43,6 +43,7 @@ void Smoke(id<MTLDevice> device,id<MTLCommandQueue> queue,lv::EmbeddedRenderer& 
     bool wrong=false;std::thread thread([&]{auto result=renderer.Shutdown();wrong=!result && result.Error().Code == lv::ErrorCode::WrongThread;});thread.join();Require(wrong,"Owner thread was not enforced.");
     auto mismatch=target.Target();++mismatch.Height;Require(!renderer.Render(scene,mismatch),"Mismatched Metal extent was accepted.");
     const auto quality=renderer.GetQuality().Value();auto bad=quality.Requested;bad.Overrides.Shadow=static_cast<lv::ShadowMode>(99);
+    Require(quality.Effective && quality.Effective->TargetFps==60,"Expected a 60 FPS host preview.");
     const auto rejected=renderer.SetQuality(bad,scene);Require(!rejected && rejected.Error().Code == lv::ErrorCode::InvalidArgument && renderer.GetQuality().Value().Requested == quality.Requested,"Rejected Metal quality changed the active profile.");
     auto pcss=lv::MakeQualityProfile(lv::QualityPreset::Low);pcss.Overrides.Shadow=lv::ShadowMode::Pcss;pcss.Overrides.TargetFps=0;
     const auto capabilities=renderer.GetQualityCapabilities();Require(capabilities);
@@ -72,7 +73,7 @@ int main(int argc,char** argv) {
             id<MTLDevice> device=MTLCreateSystemDefaultDevice();Require(device != nil,"No native Metal device.");
             CAMetalLayer* layer=[CAMetalLayer layer];layer.device=device;layer.pixelFormat=MTLPixelFormatBGRA8Unorm_sRGB;layer.framebufferOnly=YES;window.contentView.wantsLayer=YES;window.contentView.layer=layer;[window makeKeyAndOrderFront:nil];
             lv::AssetRegistry assets;lv::Scene scene;const auto object=scene.AddModel(assets.LoadModel(!smoke && argc > 1 ? argv[1]:MINVEX_EMBEDDED_SAMPLE));scene.MainCamera.Position={0,1,5};scene.MainCamera.Target={0,1,0};if (!scene.GetObject(object).Model->Animations.empty()) {scene.GetAnimation(object).Play(0);}
-            lv::EmbeddedRenderer renderer;lv::HostGraphicsContext host{lv::GraphicsBackend::Metal,(__bridge const void*)device,nullptr,lv::EmbeddedColorFormat::Bgra8Srgb,lv::EmbeddedDepthFormat::Depth32Float};lv::EmbeddedOptions options;options.Quality.Overrides.TargetFps=0;Require(renderer.Initialize(host,options));
+            lv::EmbeddedRenderer renderer;lv::HostGraphicsContext host{lv::GraphicsBackend::Metal,(__bridge const void*)device,nullptr,lv::EmbeddedColorFormat::Bgra8Srgb,lv::EmbeddedDepthFormat::Depth32Float};lv::EmbeddedOptions options;Require(renderer.Initialize(host,options));
             auto borrowed=renderer.GetMetalCommandQueue();Require(borrowed);id<MTLCommandQueue> queue=(__bridge id<MTLCommandQueue>)borrowed.Value();if (smoke) {Smoke(device,queue,renderer,scene,object,host);borrowed=renderer.GetMetalCommandQueue();Require(borrowed);queue=(__bridge id<MTLCommandQueue>)borrowed.Value();}
             auto previous=std::chrono::steady_clock::now();std::uint64_t frames=0;
             while (window.visible && (!smoke || frames < 3)) {@autoreleasepool {

@@ -1,3 +1,4 @@
+#include "../ExampleQuality.h"
 #include "PhysicsGeometry.h"
 #include <minvex/RobotSimulation.h>
 #include <minvex/Viewer.h>
@@ -220,7 +221,7 @@ int Run(std::span<const std::filesystem::path> args) {
     if (model.empty()) { throw std::invalid_argument("Provide the RobotWorkcell.xml model. Use --help for usage."); }
     lv::ViewerOptions options;
     options.Title="Minvex | Robot Workcell";
-    options.Quality=lv::MakeQualityProfile(lv::QualityPreset::Low);
+    options.Quality=minvex_examples::Quality(lv::QualityPreset::Low);
     lv::Viewer viewer(options);
     Workcell workcell(viewer,Require(lv::RobotSimulation::Load(model)));
     run.OnFrame=[&](lv::Viewer&,const lv::ViewerFrameInfo& info) { workcell.Frame(info.DeltaTimeSeconds); };

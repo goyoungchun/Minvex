@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Minvex data bindings v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "version", "bindings"],
+  "properties": {
+    "format": {"const": "MinvexDataBindings"},
+    "version": {"const": 1},
+    "bindings": {
+      "type": "array", "minItems": 1, "maxItems": 4096,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["channel", "object", "property"],
+        "properties": {
+          "channel": {"$ref": "#/$defs/name", "not": {"const":"time"}},
+          "object": {"$ref": "#/$defs/name"},
+          "property": {"enum": ["position.x","position.y","position.z","scale.x","scale.y","scale.z",
+            "rotation.x","rotation.y","rotation.z","visible","red","green","blue"]},
+          "material": {"type":"integer", "minimum":0},
+          "scale": {"type":"number", "default":1},
+          "offset": {"type":"number", "default":0},
+          "threshold": {"type":"number"}
+        },
+        "if": {"properties": {"property": {"enum":["red","green","blue"]}}},
+        "else": {"properties": {"material":{"const":0}}}
+      }
+    }
+  },
+  "$defs": {
+    "name": {"type":"string", "minLength":1, "maxLength":128, "pattern":"^[^\\u0000]+$"}
+  }
+}

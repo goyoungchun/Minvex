@@ -267,6 +267,139 @@
         "extraTravel": {"unit": "m", "min": 0.85, "max": 0.93},
         "changedPixels": {"unit": "px", "min": 25000, "max": 921600}
       }
+    },
+    {
+      "id": "rack",
+      "intent": "Select the rack, snap a 1.47 m drag to 1.5 m, undo and redo.",
+      "target": "minvex_rack",
+      "component": "interaction",
+      "source": "RackScene.h",
+      "entry": "rack::Build",
+      "controls": {
+        "Click": "Select the rack and drag an axis",
+        "W/E/R": "Move, rotate or scale",
+        "Shift": "Snap while dragging",
+        "Z/Y": "Undo or redo",
+        "Escape": "Cancel a drag",
+        "Home": "Reset placement"
+      },
+      "states": ["rack-ready", "rack-placed"],
+      "measurements": {
+        "rackTravel": {"unit":"m", "min":1.49999, "max":1.50001},
+        "returnError": {"unit":"m", "min":0, "max":0.00001},
+        "placementError": {"unit":"m", "min":0, "max":0.00001},
+        "changedPixels": {"unit":"px", "min":20000, "max":921600}
+      }
+    },
+    {
+      "id": "geometry",
+      "intent": "Inspect a shared fin array and lift the removable cooling loop.",
+      "target": "minvex_geometry_viewer",
+      "component": "geometry",
+      "source": "GeometryScene.h",
+      "entry": "cooling::Build",
+      "controls": {
+        "E": "Lift or seat the upper loop",
+        "R": "Return to the assembled state"
+      },
+      "states": ["geometry-ready", "geometry-open"],
+      "measurements": {
+        "finCount": {"unit":"count", "min":12, "max":12},
+        "finModels": {"unit":"count", "min":1, "max":1},
+        "finPitchError": {"unit":"m", "min":0, "max":0.00001},
+        "loopLift": {"unit":"m", "min":0.74999, "max":0.75001},
+        "reseatError": {"unit":"m", "min":0, "max":0.00001},
+        "changedPixels": {"unit":"px", "min":10000, "max":921600}
+      }
+    },
+    {
+      "id": "datacenter",
+      "intent": "Inspect rack B at 0, 4 and 8 s and seek back to peak load.",
+      "target": "minvex_datacenter",
+      "component": "visualization",
+      "source": "DataCenterScene.h",
+      "entry": "datacenter::Room",
+      "controls": {
+        "Click": "Inspect a rack",
+        "Space": "Play or pause",
+        "Left/Right": "Seek one second",
+        "Home/End": "First or last sample",
+        "R": "Clear selections and reset playback",
+        "Up/Down": "Double or halve playback speed"
+      },
+      "states": ["dc-idle", "dc-peak", "dc-recovery", "dc-rewind"],
+      "measurements": {
+        "rackCount": {"unit":"count", "min":6, "max":6},
+        "idleTemp": {"unit":"C", "min":22, "max":22},
+        "peakTemp": {"unit":"C", "min":42, "max":42},
+        "peakPower": {"unit":"W", "min":4800, "max":4800},
+        "peakAlarm": {"unit":"bool", "min":1, "max":1},
+        "peakBar": {"unit":"m", "min":1.19999, "max":1.20001},
+        "recoveryTemp": {"unit":"C", "min":26, "max":26},
+        "alarmCleared": {"unit":"bool", "min":1, "max":1},
+        "cameraError": {"unit":"m", "min":0, "max":0.00001},
+        "simulationError": {"unit":"rad", "min":0, "max":0.00001},
+        "seekEvents": {"unit":"count", "min":0, "max":0},
+        "changedPixels": {"unit":"px", "min":20000, "max":921600},
+        "rewindPixels": {"unit":"px", "min":0, "max":50}
+      }
+    },
+    {
+      "id": "site",
+      "intent": "Check the GeoJSON footprint and expose the ground floor by lifting the upper storey.",
+      "target": "minvex_site",
+      "component": "architecture",
+      "source": "SiteScene.h",
+      "entry": "site::Build",
+      "controls": {"E":"Separate or assemble floors", "R":"Reset"},
+      "states": ["site-assembled","site-separated"],
+      "measurements": {
+        "siteWidth":{"unit":"m","min":8.7999,"max":8.8001},
+        "siteDepth":{"unit":"m","min":5.1999,"max":5.2001},
+        "windows":{"unit":"count","min":16,"max":16},
+        "doors":{"unit":"count","min":2,"max":2},
+        "treeCount":{"unit":"count","min":6,"max":6},
+        "tileCredit":{"unit":"bool","min":1,"max":1},
+        "storeyLift":{"unit":"m","min":2.49999,"max":2.50001},
+        "siteReset":{"unit":"m","min":0,"max":0.00001},
+        "frameMargin":{"unit":"px","min":24,"max":360},
+        "changedPixels":{"unit":"px","min":24000,"max":921600}
+      }
+    },
+    {
+      "id":"junction",
+      "intent":"Two pairs board different shuttles. Two pairs cross at separate lights. All eight reach their destinations.",
+      "target":"minvex_lab","component":"crowd","source":"LabScene.h","entry":"lab::Junction",
+      "controls":{"Space":"Pause","R":"Restart","N":"Next stop","V":"Switch experiment","A":"Toggle audio"},
+      "states":["junction-start","junction-board","junction-crossing","junction-transfer","junction-arrival","junction-reset"],
+      "measurements":{
+        "population":{"unit":"count","min":8,"max":8},
+        "travelGroups":{"unit":"count","min":4,"max":4},
+        "peakPassengers":{"unit":"count","min":4,"max":4},
+        "rideDistance":{"unit":"m","min":17.999,"max":18.001},
+        "pedestrianCrossings":{"unit":"count","min":4,"max":4},
+        "completedTrips":{"unit":"count","min":8,"max":8},
+        "walkingFramesInFirstSecond":{"unit":"count","min":60,"max":60},
+        "roadConflicts":{"unit":"count","min":0,"max":0},
+        "crossings":{"unit":"count","min":4,"max":4},
+        "frameMargin":{"unit":"px","min":30,"max":360},
+        "changedPixels":{"unit":"px","min":8000,"max":921600},
+        "rewindPixels":{"unit":"px","min":0,"max":0}
+      }
+    },
+    {
+      "id":"thermal",
+      "intent":"Inspect a temperature volume and its central Z slice after one stable diffusion step.",
+      "target":"minvex_lab","component":"field","source":"LabScene.h","entry":"lab::Thermal",
+      "controls":{"V":"Switch experiment","E":"Toggle section"},
+      "states":["thermal-volume","thermal-slice"],
+      "measurements":{
+        "temperature":{"unit":"K","min":390,"max":400},
+        "boundaryError":{"unit":"K","min":0,"max":0.0001},
+        "volumeSamples":{"unit":"count","min":274625,"max":274625},
+        "slicePixels":{"unit":"px","min":4225,"max":4225},
+        "changedPixels":{"unit":"px","min":12000,"max":921600}
+      }
     }
   ]
 }

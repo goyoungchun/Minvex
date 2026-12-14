@@ -1,4 +1,5 @@
 #pragma once
+#include "../ExampleQuality.h"
 #include <minvex/Viewer.h>
 #include <algorithm>
 #include <array>
@@ -23,13 +24,12 @@ inline lv::ViewerOptions Options() {
     // Leave slots for the UI and shadow passes alongside the per-finish meshes.
     options.GpuPools.Buffers = 256;
     options.ClearColor = Background;
-    options.Quality = lv::MakeQualityProfile(lv::QualityPreset::High);
+    options.Quality = minvex_examples::Quality(lv::QualityPreset::High);
     options.Quality.AllowFallback = true;
     options.Quality.Overrides.Shadow = lv::ShadowMode::Pcss;
     options.Quality.Overrides.ShadowSourceAngle = 3.5f;
     options.Quality.Overrides.ShadowDepthBias = .00035f;
     options.Quality.Overrides.ShadowSlopeBias = .0015f;
-    options.Quality.Overrides.TargetFps = 0;
     return options;
 }
 inline void Lighting(lv::Scene& scene) {
@@ -78,6 +78,23 @@ public:
         model_.Format = lv::AssetFormat::Custom;
         model_.Meshes.emplace_back();
         model_.Parts.push_back({0});
+    }
+
+    // For solid-color parts, keep one primitive per surface finish.
+    void BatchColors() {
+        Parts combined;
+        for (std::size_t i=0;i<model_.Materials.size();++i) {
+            const auto& m=model_.Materials[i];
+            auto& dst=combined.Batch({1,1,1,1},m.MetallicFactor,m.RoughnessFactor);
+            const auto& src=model_.Meshes.front().Primitives[i].Geometry;
+            const auto base=static_cast<std::uint32_t>(dst.Vertices.size());
+            for (auto vertex:src.Vertices) {
+                for (int k=0;k<4;++k) vertex.Color[k]*=m.BaseColor[k];
+                dst.Vertices.push_back(vertex);
+            }
+            for (auto index:src.Indices) dst.Indices.push_back(base+index);
+        }
+        model_=std::move(combined.model_);
     }
 
     // Project the face grid onto a rounded rectangular solid. Vertices along

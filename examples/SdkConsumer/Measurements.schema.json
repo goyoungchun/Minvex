@@ -1,0 +1,27 @@
+{
+  "$schema":"https://json-schema.org/draft/2020-12/schema",
+  "title":"Minvex measurements v1",
+  "type":"object", "additionalProperties":false,
+  "required":["format","version","items"],
+  "properties":{
+    "format":{"const":"MinvexMeasurements"},
+    "version":{"const":1},
+    "items":{
+      "type":"array","maxItems":1024,
+      "items":{
+        "type":"object","additionalProperties":false,"required":["kind","label","points"],
+        "properties":{
+          "kind":{"enum":["distance","angle","area"]},
+          "label":{"type":"string","maxLength":1024,"pattern":"^[^\\u0000]*$"},
+          "points":{"type":"array","maxItems":256,
+            "items":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"}}}
+        },
+        "oneOf":[
+          {"properties":{"kind":{"const":"distance"},"points":{"minItems":2,"maxItems":2}}},
+          {"properties":{"kind":{"const":"angle"},"points":{"minItems":3,"maxItems":3}}},
+          {"properties":{"kind":{"const":"area"},"points":{"minItems":3}}}
+        ]
+      }
+    }
+  }
+}

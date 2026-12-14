@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MinvexExchange v1",
+  "description": "Metres, right handed, Y up. Absolute coordinates. Parent references an earlier node. Up to 999999 triangle corners and 64 MiB.",
+  "type": "object", "additionalProperties": false,
+  "required": ["format","version","source","unit","metersPerUnit","nodes"],
+  "properties": {
+    "format": {"const":"MinvexExchange"}, "version":{"const":1},
+    "source":{"enum":["IFC","STEP","IGES"]}, "unit":{"type":"string","minLength":1,"maxLength":128},
+    "metersPerUnit":{"type":"number","exclusiveMinimum":0},
+    "nodes":{"type":"array","minItems":1,"maxItems":4096,"items":{"$ref":"#/$defs/node"}}
+  },
+  "$defs": {
+    "point":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"}},
+    "node":{
+      "type":"object","additionalProperties":false,
+      "required":["name","kind","parent"],
+      "dependentRequired":{"indices":["vertices","bounds"],"vertices":["indices","bounds"]},
+      "properties":{
+        "name":{"type":"string","minLength":1,"maxLength":1024},
+        "kind":{"type":"string","minLength":1,"maxLength":128},
+        "parent":{"type":["null","integer"],"minimum":0,"maximum":4094},
+        "bounds":{"type":"array","minItems":2,"maxItems":2,"items":{"$ref":"#/$defs/point"}},
+        "radii":{"type":"array","maxItems":65536,"items":{"type":"number","exclusiveMinimum":0}},
+        "vertices":{"type":"array","minItems":3,"maxItems":1000000,"items":{"$ref":"#/$defs/point"}},
+        "indices":{"type":"array","minItems":3,"maxItems":999999,"items":{"type":"integer","minimum":0}}
+      }
+    }
+  }
+}

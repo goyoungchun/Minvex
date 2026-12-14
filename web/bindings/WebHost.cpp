@@ -3,6 +3,10 @@
 #include <GLES3/gl3.h>
 #include <minvex/Version.h>
 #include <minvex/WebScene.h>
+#if MINVEX_WEB_PLUGINS
+#include <minvex/Behavior.h>
+#include <minvex/DataBinding.h>
+#endif
 #include "renderer/RenderSurface.h"
 #include "platform/GraphicsSession.h"
 #include "platform/GpuPoolTracking.h"
@@ -80,6 +84,9 @@ lv::QualityProfile Profile(const Json& value) {
 }
 class WebHost {
     lv::Scene world_;lv::AssetRegistry assets_;
+#if MINVEX_WEB_PLUGINS
+    lv::PluginRegistry plugins_{world_};
+#endif
     lv::WebSceneCallbacks sceneCallbacks_;
     std::uint64_t frameNumber_=0;
     std::unique_ptr<lv::detail::RenderSurface> surface_;
@@ -121,7 +128,7 @@ class WebHost {
             for (const auto& c:o.Model->Animations) {clips.push_back({{"name",c.Name},{"duration",c.Duration}});}
             for (std::size_t i=0;i<o.Model->Nodes.size();++i) {const auto& n=o.Model->Nodes[i];if (n.MeshIndex && !o.Model->Meshes[*n.MeshIndex].MorphWeights.empty()) {nodes.push_back({{"node",i},{"name",n.Name},{"weights",o.Animation.EvaluateMorphWeights(static_cast<lv::JointId>(i))}});}}
         }
-        const auto& t=o.LocalTransform;return {{"id",o.Id},{"name",o.Name},{"position",Vector(t.Position)},{"scale",Vector(t.Scale)},{"rotation",{t.Rotation.X,t.Rotation.Y,t.Rotation.Z,t.Rotation.W}},{"clips",clips},{"morphNodes",nodes},{"time",o.Animation.Time()},{"blendWeights",o.Animation.Tree() ? Json(o.Animation.BlendWeights()):Json::array()}};
+        const auto& t=o.LocalTransform;return {{"id",o.Id},{"name",o.Name},{"userKey",o.UserKey},{"visible",o.Visible},{"position",Vector(t.Position)},{"scale",Vector(t.Scale)},{"rotation",{t.Rotation.X,t.Rotation.Y,t.Rotation.Z,t.Rotation.W}},{"clips",clips},{"morphNodes",nodes},{"time",o.Animation.Time()},{"blendWeights",o.Animation.Tree() ? Json(o.Animation.BlendWeights()):Json::array()}};
     }
     Json Quality() {
         const auto& q=surface_->Quality();const auto& e=*q.Effective;Json changes=Json::array();for (const auto& a:q.Adjustments) {changes.push_back({{"field",a.Field},{"reason",a.Reason}});}
@@ -150,6 +157,38 @@ class WebHost {
         if (!context_) {Fail(lv::ErrorCode::InvalidState,"Initialize the Web Host first.");}
         if (op=="suspend") {Suspend();return nullptr;}
         if (op=="restore") {if (!lost_) {return Quality();}Setup();return Quality();}
+        if (op=="pluginsAvailable") return bool(MINVEX_WEB_PLUGINS);
+        if (op=="plugins") {
+#if MINVEX_WEB_PLUGINS
+            const auto action=r.at("action").get<std::string>();
+            if (action=="inspect") {
+                Json rows=Json::array();
+                for (const auto& p : Check(plugins_.Inspect()))
+                    rows.push_back({{"id",p.Id},{"module",p.Module},{"apiVersion",p.ApiVersion},
+                                    {"dependencies",p.Dependencies},{"active",p.Active}});
+                return rows;
+            }
+            if (action=="replay") {
+                Check(plugins_.Register(Check(lv::ParseDataReplay(r.at("id").get<std::string>(),
+                    r.at("bindings").get_ref<const std::string&>(),r.at("samples").get_ref<const std::string&>()))));
+            } else if (action=="behavior") {
+                Check(plugins_.Register(Check(lv::ParseBehaviorScript(r.at("id").get<std::string>(),
+                    r.at("script").get_ref<const std::string&>()))));
+            } else if (action=="post") {
+                if (!r.at("value").is_number()) throw std::invalid_argument("Expected numeric event value.");
+                Check(plugins_.Post({r.at("name").get<std::string>(),r.at("key").get<std::string>(),r.at("value").get<double>()}));
+            } else if (action=="start" || action=="tick") {
+                if (action=="tick" && !r.at("seconds").is_number()) throw std::invalid_argument("Expected numeric time.");
+                if (surface_) surface_->Invalidate();
+                Check(action=="start" ? plugins_.Start() : plugins_.Tick(r.at("seconds").get<double>()));
+            } else if (action=="stop") Check(plugins_.Stop());
+            else if (action=="clear") Check(plugins_.Clear());
+            else throw std::invalid_argument("Unknown plugin operation.");
+            return nullptr;
+#else
+            Fail(lv::ErrorCode::UnsupportedFeature,"This Web build excludes scene plugins.");
+#endif
+        }
         if (op=="sceneCommand") {
             if (!sceneCallbacks_.OnCommand) {Fail(lv::ErrorCode::UnsupportedFeature,"No C++ Web scene command handler is registered.");}
             const auto& name=r.at("name").get_ref<const std::string&>();
@@ -207,6 +246,7 @@ class WebHost {
         }
         const auto& object=Object(r);const auto id=object.Id;
         if (op=="info") {return Info(object);}
+        if (op=="userKey") {world_.SetUserKey(id,r.at("key").get<std::string>());return nullptr;}
         if (op=="clone") {if (!object.Model) {throw std::invalid_argument("Object has no model.");}if (world_.Size()>=256) {Fail(lv::ErrorCode::InsufficientResource,"Web Scene object limit reached.");}const auto added=world_.AddModel(object.Model,object.LocalTransform);return Info(world_.GetObject(added));}
         if (op=="remove") {world_.RemoveObject(id);trees_.erase(id);return nullptr;}
         if (op=="transform") {
@@ -260,7 +300,12 @@ class WebHost {
 public:
     WebHost()=default;
     ~WebHost() {Dispose();}
-    void Dispose() noexcept {if (!disposed_) {try {if (context_) {Current();surface_.reset();if (sg_isvalid()) {sg_shutdown();}emscripten_webgl_destroy_context(context_);}}catch (...) {}context_=0;lease_.Release();sceneCallbacks_={};world_=lv::Scene{};disposed_=true;}}
+    void Dispose() noexcept {if (!disposed_) {
+#if MINVEX_WEB_PLUGINS
+        (void)plugins_.Stop();
+        (void)plugins_.Clear();
+#endif
+        try {if (context_) {Current();surface_.reset();if (sg_isvalid()) {sg_shutdown();}emscripten_webgl_destroy_context(context_);}}catch (...) {}context_=0;lease_.Release();sceneCallbacks_={};world_=lv::Scene{};disposed_=true;}}
     std::string Command(const std::string& input) {
         std::string fallback="InvalidArgument";
         try {const auto request=Json::parse(input);if (request.value("op",std::string{})=="tick") {fallback="Rendering";}return Json{{"value",Execute(request)}}.dump();}

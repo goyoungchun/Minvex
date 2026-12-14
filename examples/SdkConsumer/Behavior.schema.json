@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Minvex behavior v1",
+  "type": "object",
+  "required": ["format","version","steps"],
+  "additionalProperties": false,
+  "properties": {
+    "format": {"const":"MinvexBehavior"},
+    "version": {"const":1},
+    "steps": {
+      "type":"array", "minItems":1, "maxItems":256,
+      "items": {
+        "type":"object", "additionalProperties":false, "required":["id","actions"],
+        "properties":{
+          "id":{"$ref":"#/$defs/name"},
+          "event":{"$ref":"#/$defs/name"},
+          "object":{"$ref":"#/$defs/name"},
+          "min":{"type":"number"}, "max":{"type":"number"},
+          "at":{"type":"number","minimum":0},
+          "after":{"type":"number","minimum":0},
+          "next":{"$ref":"#/$defs/name"},
+          "actions":{"type":"array","minItems":1,"maxItems":64,"items":{"$ref":"#/$defs/action"}}
+        },
+        "not":{"required":["event","at"]},
+        "dependentRequired":{"object":["event"],"min":["event"],"max":["event"]}
+      }
+    }
+  },
+  "$defs": {
+    "name":{"type":"string","minLength":1,"maxLength":128,"pattern":"^[^\\u0000]+$"},
+    "point":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"}},
+    "action":{
+      "type":"object","required":["kind"],"unevaluatedProperties":false,
+      "oneOf":[
+        {"properties":{"kind":{"const":"move"},"object":{"$ref":"#/$defs/name"},"position":{"$ref":"#/$defs/point"}},"required":["object","position"]},
+        {"properties":{"kind":{"const":"show"},"object":{"$ref":"#/$defs/name"},"visible":{"type":"boolean"}},"required":["object","visible"]},
+        {"properties":{"kind":{"const":"camera"},"position":{"$ref":"#/$defs/point"},"target":{"$ref":"#/$defs/point"}},"required":["position","target"]},
+        {"properties":{"kind":{"const":"text"},"key":{"$ref":"#/$defs/name"},"text":{"type":"string","maxLength":16384,"pattern":"^[^\\u0000]*$"}},"required":["key","text"]},
+        {"properties":{"kind":{"const":"play"},"object":{"$ref":"#/$defs/name"},"clip":{"type":"integer","minimum":0}},"required":["object","clip"]}
+      ]
+    }
+  }
+}

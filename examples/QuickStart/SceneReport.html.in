@@ -77,8 +77,20 @@ footer{justify-content:space-between;font-size:13px;color:#50667b;margin:22px 0}
 const el = selector => document.querySelector(selector);
 const report = JSON.parse(el('#data').textContent);
 const names = {camera:'카메라',robot:'로봇 작업대',skin:'커넥터',survey:'고산 측량',fitting:'피팅룸',
+  rack:'서버 랙 배치',
+  geometry:'냉각 모듈',
+  datacenter:'데이터센터',
+  site:'건축·지도',
+  junction:'교차로와 보행자',thermal:'온도장',
   vehicle:'차량',car:'쿠페 · 프리뷰',bike:'모터사이클 · 프리뷰',route:'경로 탐색',physics:'물리 실험'};
 const poses = {
+  'rack-ready':'중앙 위치','rack-placed':'오른쪽으로 1.5 m',
+  'geometry-ready':'조립','geometry-open':'상부 배관 분리',
+  'dc-idle':'정상 · 0초','dc-peak':'과열 · 4초','dc-recovery':'회복 · 8초','dc-rewind':'역탐색 · 4초',
+  'site-assembled':'건물 전경','site-separated':'위층 분리',
+  'junction-start':'정류장 접근','junction-board':'승차 · 2.5초','junction-crossing':'셔틀과 횡단 · 5.5초',
+  'junction-transfer':'하차와 횡단 · 9.5초','junction-arrival':'목적지 도착','junction-reset':'초기화',
+  'thermal-volume':'부피 전체 투영','thermal-slice':'가운데 단면',
   'studio-camera':'조립','camera-open':'분해','camera-amber':'색상 변경',
   'robot-ready':'대기','studio-robot':'이송 2초','robot-placed':'도착',
   'skin-straight':'0°','studio-skin':'45°','skin-bent':'90°','alpine-survey':'원근','survey-map':'정사영',
@@ -89,6 +101,17 @@ const poses = {
   'studio-car':'정차','studio-bike':'정차','car-chase':'주행 1초','bike-chase':'주행 1초'
 };
 const labels = {
+  rackTravel:'격자에 맞춘 이동 거리',
+  crossings:'정지선 통과',population:'총인원',travelGroups:'동행 그룹',peakPassengers:'최대 탑승 인원',
+  rideDistance:'최소 승차 거리',pedestrianCrossings:'횡단 완료',completedTrips:'목적지 도착',roadConflicts:'통행 충돌',
+  temperature:'중심 온도',boundaryError:'경계 온도 오차',volumeSamples:'복셀 수',slicePixels:'단면 픽셀 수',
+  siteWidth:'건물 폭',siteDepth:'건물 깊이',windows:'창 수',doors:'문 수',treeCount:'수목 수',
+  tileCredit:'지도 출처 제공',storeyLift:'위층 이동 거리',siteReset:'복귀 오차',
+  finCount:'방열판 수',finModels:'방열판 모델 수',finPitchError:'방열판 간격 최대 오차',
+  loopLift:'상부 배관 상승량',reseatError:'재조립 위치 오차',
+  rackCount:'서버 랙 수',idleTemp:'시작 온도',peakTemp:'최고 온도',peakPower:'최대 전력',peakAlarm:'과열 경고',
+  peakBar:'최대 전력 막대 높이',recoveryTemp:'회복 온도',alarmCleared:'경고 해제',cameraError:'카메라 위치 오차',
+  simulationError:'냉각팬 각도 오차',seekEvents:'역탐색 중 발생한 이벤트',rewindPixels:'동일 시점 픽셀 차이',
   spinAfter1s:'1초 회전각',frontPick:'렌즈 선택',apertureTravel:'조리개 이동',focusTravel:'초점 링 이동',
   finishPixels:'색상 변화',resetError:'초기화 오차',changedPixels:'전후 변화',frameMargin:'화면 여백',
   liftAt2s:'상승량',yawAt2s:'회전각',gapAt2s:'집게 간격',bufferSlots:'사용 버퍼',attachedAt2s:'화물 고정',

@@ -118,6 +118,42 @@ try {
         const base = pixels();
         const box = await viewer.loadModel('/assets/SharedBox.glb');
         const image = pixels();check(changed(base,image)>100,'GLB did not produce Canvas pixels');
+        box.setUserKey('box');
+        check(box.info.userKey==='box','Missing scene key');
+        if (viewer.pluginsAvailable) {
+          const bindings = JSON.stringify({format:'MinvexDataBindings',version:1,bindings:[
+            {object:'box',channel:'level',property:'scale.y',scale:0.5}]});
+          const samples = '[{"time":0,"level":2},{"time":1,"level":4}]';
+          const script = JSON.stringify({format:'MinvexBehavior',version:1,steps:[
+            {id:'hide',event:'hide',object:'box',actions:[{kind:'show',object:'box',visible:false}]},
+            {id:'show',event:'show',object:'box',actions:[{kind:'show',object:'box',visible:true}]}]});
+          await expect('InvalidData',()=>viewer.registerReplay('r',bindings,'[]'));
+          await expect('InvalidData',()=>viewer.registerBehavior('b','{"version":1,"version":2}'));
+          check(viewer.plugins.length===0,'Invalid plugins were retained');
+          viewer.registerReplay('r',bindings,samples);
+          viewer.registerBehavior('b',script);
+          await expect('InvalidArgument',()=>viewer.registerBehavior('r',script));
+          const stopped=viewer.plugins;
+          viewer.startPlugins();
+          check(stopped.map(p=>p.module).join(',')==='data_binding,behavior' && !stopped[0].active &&
+            viewer.plugins.every(p=>p.active && p.apiVersion===1),'Incorrect registry snapshot');
+          await expect('InvalidState',()=>viewer.clearPlugins());
+          viewer.tickPlugins(1);
+          check(box.info.scale[1]===2 && changed(image,pixels())>50,'Replay did not change WebGL output');
+          viewer.postPluginEvent('hide','box');
+          viewer.tickPlugins(0);
+          check(!box.info.visible && changed(image,pixels())>100,'Behavior did not hide the model');
+          viewer.postPluginEvent('show','box');
+          viewer.postPluginEvent('seek','r',0);
+          viewer.tickPlugins(0);
+          check(box.info.visible && changed(image,pixels())===0,'Plugin reset did not restore the image');
+          viewer.stopPlugins();
+          viewer.clearPlugins();
+          check(viewer.plugins.length===0,'Registry not cleared');
+        } else {
+          await expect('UnsupportedFeature',()=>viewer.startPlugins());
+        }
+        box.setUserKey('');
         const quality = viewer.quality;check(quality.backend==='WebGL2' && quality.pbr && quality.maxSkinJoints===48,'Web capability contract');
         box.setMaterial({metallic:.2,roughness:.3,baseColor:[.9,.2,.1,1]});check(changed(image,pixels())>50,'PBR override did not affect pixels');
         const beforeEmission=pixels();
@@ -161,8 +197,9 @@ try {
         await expect('InvalidData',()=>viewer.loadBuffer(new Uint8Array([0,1,2]),{name:'bad.glb'}));
         await expect('InsufficientResource',()=>viewer.loadBuffer(new ArrayBuffer(64*1024*1024+1)));
         const gltfDocument=await (await fetch('/fixtures/nested/model.gltf')).json();await expect('AssetLoad',()=>viewer.loadBuffer(new TextEncoder().encode(JSON.stringify(gltfDocument)),{name:'missing.gltf'}));
-        return {pixelChecks:true,events:events.length};
+        return {pixelChecks:true,plugins:viewer.pluginsAvailable,events:events.length};
       });
+      assert.equal(core.plugins,process.env.MINVEX_EXPECT_PLUGINS!=='off','Unexpected Web plugin configuration');
       const lifecycle = await page.evaluate(async () => {
         const json=await (await fetch('/fixtures/morph.gltf')).arrayBuffer();const file=new File([json],'사용자.gltf');const input=document.createElement('input');input.type='file';input.multiple=true;const transfer=new DataTransfer();transfer.items.add(file);input.files=transfer.files;
         const fromFile=await viewer.loadFiles(input.files);check(fromFile.info.clips.length>0,'Browser File Input');fromFile.remove();

@@ -1,4 +1,8 @@
 add_executable(minvex_web bindings/WebHost.cpp)
+target_compile_definitions(minvex_web PRIVATE MINVEX_WEB_PLUGINS=$<BOOL:${MINVEX_BUILD_PLUGINS}>)
+if(MINVEX_BUILD_PLUGINS)
+    target_link_libraries(minvex_web PRIVATE minvex::data_binding minvex::behavior)
+endif()
 set(MINVEX_WEB_SCENE_SOURCES "" CACHE STRING "C++ sources defining lv::CreateWebSceneCallbacks for the Web Host")
 option(MINVEX_WEB_WARDROBE_FITTING "Build the wardrobe fitting WebGL2 example with its garment assets" OFF)
 set(MINVEX_WEB_WARDROBE_MOTIONS "" CACHE PATH "Optional directory of Walking, Slow Run and Stand To Sit FBX clips")

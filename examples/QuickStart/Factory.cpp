@@ -1,3 +1,4 @@
+#include "../ExampleQuality.h"
 #include <minvex/Simulation.h>
 #include <minvex/Viewer.h>
 
@@ -400,7 +401,7 @@ int main(int argc, char** argv) {
         options.Title = "Minvex | Smart Factory";
         options.AutoFrame = false;
         options.HighDpi = false;
-        options.Quality = lv::MakeQualityProfile(lv::QualityPreset::Low);
+        options.Quality = minvex_examples::Quality(lv::QualityPreset::Low);
         lv::Viewer viewer(options);
         Factory factory(viewer);
         lv::ViewerRunOptions run;

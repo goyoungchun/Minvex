@@ -833,7 +833,17 @@ Result<void> RenderSurface::SetDebugOptions(const DebugOptions& options) {
 }
 Result<void> RenderSurface::SetDebugDraw(const DebugDraw& commands) {
     if (!sg_isvalid() || sg_query_pass_state() != SG_PASSSTATE_NONE) {return Result<void>::Failure({ErrorCode::InvalidState,"Change debug commands outside passes.","Submit before rendering.",{}});}
-    try {debugDraw_=commands;frameMonitor_.Reset();if (telemetry_) {telemetry_->ResetGpu();}Invalidate();return Result<void>::Success();}catch (const std::bad_alloc& e) {return Result<void>::Failure({ErrorCode::InsufficientResource,e.what(),"Reduce debug line count.",{}});}
+    // A moving gizmo resubmits its lines every frame. Keep that workload in
+    // one window, but separate different line counts and normal scene timing.
+    const bool changed = debugDraw_.Lines().size() != commands.Lines().size();
+    try {debugDraw_=commands;}
+    catch (const std::bad_alloc& e) {return Result<void>::Failure({ErrorCode::InsufficientResource,e.what(),"Reduce debug line count.",{}});}
+    if (changed) {
+        frameMonitor_.Reset();
+        if (telemetry_) telemetry_->ResetGpu();
+    }
+    Invalidate();
+    return Result<void>::Success();
 }
 sg_view RenderSurface::InspectionTexture(int target) const noexcept {return target == 2 ? (shadow_ ? shadow_->Texture:sg_view{}):target == 1 ? (targets_ ? targets_->Texture:sg_view{}):Texture();}
 sg_sampler RenderSurface::InspectionSampler(int target) const noexcept {return target == 2 ? (shadow_ ? shadow_->Sampler:sg_sampler{}):(presenter_ ? presenter_->Sampler:sg_sampler{});}

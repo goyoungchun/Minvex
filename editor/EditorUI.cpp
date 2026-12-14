@@ -1176,6 +1176,9 @@ void EditorUI::Draw() {
 #if MINVEX_EDITOR_PHYSICS
     BoxPhysicsPanel();
 #endif
+#if MINVEX_EDITOR_PLUGINS
+    PluginPanel();
+#endif
     ViewportPanel(); PerformancePanel(); RenderDebugger(); AnimationDebugger(); Console(); StatusBar(); ImportPreview(); Dialogs();
     FocusRequestedPanel();
 }

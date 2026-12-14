@@ -1,3 +1,4 @@
+#include "../ExampleQuality.h"
 #include <minvex/Viewer.h>
 #include "Diagnostics.h"
 #include "EquipmentScene.h"
@@ -36,12 +37,10 @@ int main(int argc, char** argv) {
             else { std::puts("Usage: minvex_equipment [--frames N] [--exercise] [--profile file.json] [--quality low|medium|high] [--target-fps 0..240] [--no-vsync]\nSpace: cycle gear; Shift+Space: detach/attach weapon"); return argument == "--help" ? 0 : 2; }
         }
         lv::ViewerOptions options; options.AutoFrame = false; options.Title = "Minvex Equipment | Space: gear | Shift+Space: detach weapon";
-        options.Quality = lv::MakeQualityProfile(preset); options.Quality.AllowFallback = true;
+        options.Quality = minvex_examples::Quality(preset); options.Quality.AllowFallback = true;
         if(!profilePath.empty()) {options.Width=1280;options.Height=720;options.HighDpi=false;}
         options.VSync = vsync;
-        // VSync already paces this animation preview to the display. An explicit
-        // --target-fps remains available for testing the software limiter.
-        const int fps = targetFps.value_or(vsync ? 0 : 60);
+        const int fps = targetFps.value_or(minvex_examples::TargetFps);
         options.Quality.Overrides.TargetFps = fps;
         lv::Viewer viewer(options); auto& scene = viewer.GetScene();
         const auto bodyModel = Character(false), clothingModel = Character(true);

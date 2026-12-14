@@ -1,3 +1,4 @@
+#include "../../examples/ExampleQuality.h"
 #include <minvex/Quality.h>
 #include <minvex/EmbeddedRenderer.h>
 #include <minvex/Viewer.h>
@@ -12,6 +13,13 @@ lv::QualityCapabilities Caps() {lv::QualityCapabilities c;c.GraphicsAvailable=tr
 void Policy() {
     lv::RenderSettings invalidShadow;invalidShadow.Shadow=lv::ShadowMode::Pcf;invalidShadow.ShadowResolution=513;Rejects([&]{(void)lv::RenderTargetBytes(invalidShadow,16,16);},"public target byte helper rejects unsupported shadow resolutions");
     auto low=lv::MakeQualityProfile(lv::QualityPreset::Low),medium=lv::MakeQualityProfile(lv::QualityPreset::Medium),high=lv::MakeQualityProfile(lv::QualityPreset::High);
+    Check(lv::ExpandQuality(lv::MakeDefaultQualityProfile()).Value().TargetFps == 60,"Default viewer targets 60 FPS");
+    for (auto preset : {lv::QualityPreset::Low,lv::QualityPreset::Medium,lv::QualityPreset::High}) {
+        auto example=minvex_examples::Quality(preset);
+        Check(example.Base==preset && lv::ExpandQuality(example).Value().TargetFps==60,"Example presets target 60 FPS");
+        example.Overrides.TargetFps=0;
+        Check(lv::ExpandQuality(example).Value().TargetFps==0,"Examples allow an explicit uncapped rate");
+    }
     auto l=lv::ExpandQuality(low),m=lv::ExpandQuality(medium),h=lv::ExpandQuality(high);
     Check(l && l.Value().MaxRenderHeight == 720 && l.Value().TargetFps == 30 && l.Value().MaxTextureSize == 512 && l.Value().MsaaSamples == 1,"Low profile reduces render/texture load without disabling skinning");
     Check(m && m.Value().MaxRenderHeight == 1080 && m.Value().MaxTextureSize == 2048 && m.Value().TargetFps == 60 && m.Value().Lighting == lv::LightingMode::Advanced && m.Value().Shadow == lv::ShadowMode::Basic && !m.Value().PostProcessing,"Medium enables standard material lighting and Basic shadow without HDR");

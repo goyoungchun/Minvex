@@ -1,3 +1,4 @@
+#include "../ExampleQuality.h"
 #include <minvex/Viewer.h>
 
 #include <array>
@@ -111,7 +112,7 @@ int main(int argc, char** argv) {
         lv::ViewerOptions options;
         options.Title = "Minvex Cloth";
         options.AutoFrame = false;
-        options.Quality = lv::MakeQualityProfile(lv::QualityPreset::Low);
+        options.Quality = minvex_examples::Quality(lv::QualityPreset::Low);
         lv::Viewer viewer(options);
         auto& scene = viewer.GetScene();
         scene.MainCamera.Position = {2.25f,1.45f,-3.0f};

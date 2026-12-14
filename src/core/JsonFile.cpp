@@ -24,6 +24,10 @@ Json ReadJsonFile(const std::filesystem::path& path,std::size_t limit) {
     if (size <= 0 || size > static_cast<std::streamoff>(limit)) {throw std::invalid_argument("Archive JSON is empty or exceeds its byte limit.");}
     std::string bytes(static_cast<std::size_t>(size),'\0');stream.seekg(0);
     if (!stream.read(bytes.data(),size)) {throw std::runtime_error("Cannot read complete archive file.");}
+    return ParseJson(bytes);
+}
+Json ParseJson(std::string_view bytes) {
+    if (bytes.find('\0') != bytes.npos) throw std::invalid_argument("Embedded NUL in JSON input.");
     std::unordered_map<int,std::unordered_set<std::string>> keys;
     return Json::parse(bytes,[&](int depth,Json::parse_event_t event,Json& value) {
         if (depth > 32) {throw std::invalid_argument("Archive JSON nesting limit exceeded.");}

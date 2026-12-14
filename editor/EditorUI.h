@@ -3,6 +3,9 @@
 #include "CameraController.h"
 #include "NativeFiles.h"
 #include "EditorPreferences.h"
+#if MINVEX_EDITOR_PLUGINS
+#include "PluginWorkspace.h"
+#endif
 #include <minvex/EditorDocument.h>
 #include <minvex/FitReview.h>
 #include <minvex/AssetLoading.h>
@@ -19,6 +22,9 @@ enum class UnsavedChoice { Save, Discard, Cancel };
 enum class Panel {
     Viewport, Hierarchy, Inspector, Assets, Console, AssetInspector, Animation, Bones, Terrain,
     Particles, Designer, Measure, Quality, Performance, RenderDebug, AnimationDebug,
+#if MINVEX_EDITOR_PLUGINS
+    Plugins,
+#endif
 #if MINVEX_EDITOR_PHYSICS
     Physics,
 #endif
@@ -78,6 +84,15 @@ public:
     // Queue from UI actions after Image commands exist; commit at the next Draw entry.
     void RequestQualityProfile(QualityProfile profile) {pendingQuality_=std::move(profile);}
 private:
+#if MINVEX_EDITOR_PLUGINS
+    void PluginPanel();
+    bool pluginPanel_ = false, pluginDirty_ = true;
+    PluginWorkspace plugins_{Document};
+    PluginSettings pluginDraft_;
+    std::string pluginKey_ = "target";
+    PluginEvent pluginEvent_{"","target",1};
+    double pluginSeconds_ = 1;
+#endif
     bool particlePanel_ = false, particlePlaying_ = true, particleEdit_ = false;
     float particleSpeed_ = 1;
     ObjectId particleObject_ = NoObject;

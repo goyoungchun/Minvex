@@ -1,3 +1,4 @@
+#include "../ExampleQuality.h"
 #include "WardrobeScene.h"
 
 #include <minvex/Terrain.h>
@@ -217,7 +218,7 @@ int main(int argc, char* argv[]) {
         options.HighDpi = false;
         options.AutoFrame = false;
         options.ClearColor = {.048f,.075f,.10f,1};
-        options.Quality = lv::MakeQualityProfile(lv::QualityPreset::Medium);
+        options.Quality = minvex_examples::Quality(lv::QualityPreset::Medium);
         options.Quality.AllowFallback = true;
         lv::Viewer viewer(options);
         MotionScene scene(viewer,garments);

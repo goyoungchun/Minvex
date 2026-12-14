@@ -1,54 +1,58 @@
 # Minvex
 
-**[AI 스킬](docs/API.md#ai-스킬) · [C++ API](docs/API.md) · [예시 프로젝트 8개](#예시-프로젝트) · [장면별 검증 양식](examples/QuickStart/scenes.json)**
+**Minvex는 기존 애플리케이션에 3D 시각화와 시뮬레이션을 더하는 경량 C++20 SDK입니다.** 앱의 창과 실행 루프를 그대로 유지하면서 필요한 모듈만 연결하세요. 같은 장면을 독립 뷰어에서 열고 Editor에서 편집할 수 있습니다.
 
-Minvex는 AI와 개발자가 예시 씬을 바탕으로 3D 뷰어를 만들 수 있는 경량 C++20 SDK입니다. 모델을 불러오고 조작을 연결한 뒤, 같은 장면에서 화면과 동작을 수치로 확인할 수 있습니다.
+[SDK 다운로드](https://github.com/goyoungchun/Minvex/releases/tag/v2.0.0) · [첫 실행](#설치-sdk로-첫-장면-실행) · [소스 빌드](#소스에서-빌드-및-실행) · [C++ API](docs/API.md) · [예제 찾기](docs/API.md#작업별-예제-찾기)
 
-*Build an interactive 3D viewer with the Minvex C++20 SDK. Start from a scene, adapt the controls and verify the result with rendered images and measurements.*
-
-[Minvex 2.0.0 다운로드](https://github.com/goyoungchun/Minvex/releases/tag/v2.0.0) · [설치 SDK로 실행](#설치-sdk로-첫-장면-실행) · [소스에서 실행](#소스에서-빌드-및-실행) · [기존 앱에 연결](docs/API.md#sdk-연결)
-
-## 예시 프로젝트
-
-**편집하려면** `minvex_editor`를 열고 시작 화면 또는 **File → New Project...**에서 템플릿을 선택하세요. 차량은 쿠페와 모터사이클 중 하나를 고릅니다. 저장할 상위 폴더를 선택하면 [독립된 프로젝트](docs/API.md#예시-프로젝트로-시작하기)가 생성됩니다.
-
-| [카메라](examples/QuickStart/CameraScene.h) | [로봇 작업대](examples/QuickStart/ProceduralScene.h) | [커넥터](examples/QuickStart/SkinningScene.h) | [고산 측량](docs/API.md#지형-격자와-측량) |
+| [제품 분해](examples/QuickStart/CameraScene.h) | [로봇 작업대](examples/QuickStart/ProceduralScene.h) | [의상 피팅](docs/API.md#의상-피팅-검수) | [지형 측량](docs/API.md#지형-격자와-측량) |
 |---|---|---|---|
-| ![카메라](examples/QuickStart/reference/studio-camera.png) | ![부품 이송](examples/QuickStart/reference/studio-robot.png) | ![커넥터 변형](examples/QuickStart/reference/studio-skin.png) | ![고산 지형](examples/QuickStart/reference/alpine-survey.png) |
-| **[피팅룸](docs/API.md#의상-피팅-검수)** | **[차량](docs/API.md#차량-주행-시뮬레이션)** | **[경로 탐색](docs/API.md#항만-경로-탐색)** | **[물리 실험](docs/API.md#물리-실험)** |
-| ![서 있는 기준 착장과 앉은 자세](examples/QuickStart/reference/fit-sit.png) | ![쿠페](examples/QuickStart/reference/studio-car.png) | ![항만 경로 탐색](examples/QuickStart/reference/studio-route.png) | ![낙하·충돌·마찰](examples/QuickStart/reference/studio-physics.png) |
+| ![카메라와 렌즈](examples/QuickStart/reference/studio-camera.png) | ![로봇의 부품 이송](examples/QuickStart/reference/studio-robot.png) | ![앉은 자세의 의상 검수](examples/QuickStart/reference/fit-sit.png) | ![고산 지형](examples/QuickStart/reference/alpine-survey.png) |
 
-**직접 조작하려면** [장면별 C++ 뷰어](docs/API.md#제품과-동작)를 실행하세요. 카메라에서는 `Space`로 회전을 멈추고 `E`로 렌즈를 분해하며 `C`로 색을 바꿉니다. GLB·glTF·OBJ·FBX 파일은 실행 파일 뒤에 경로를 붙여 엽니다.
+## 제공 기능
 
-**피팅룸**은 `minvex_fitting`에서 의상·신발·액세서리 23종을 조합합니다. `0`부터 `3`까지 서기·걷기·달리기·앉기를 선택하고 `P`로 일시정지하거나 다시 재생하세요. [로컬 FBX 팩](docs/API.md#인체-애니메이션-팩)이 있으면 같은 이름의 원본 동작을 우선 재생합니다.
+| 작업 | 주요 기능 |
+|---|---|
+| [장면 구성과 편집](docs/API.md#editor-문서-통합) | 모델 배치, 부품 선택·이동, 재질·조명 편집, 장면 저장과 복원 |
+| [렌더링과 애니메이션](docs/API.md#모듈별-주요-api) | PBR 재질, 그림자, 환경광, 스켈레탈 애니메이션, 포즈 제어, 천·파티클 시뮬레이션 |
+| [데이터 시각화](docs/API.md#데이터-시각화) | 센서 값으로 객체 상태 변경, 시간대별 기록 재생, 점군·히트맵·복셀 단면 표시 |
+| [형상 생성](docs/API.md#절차적-형상)과 [공간 데이터](docs/API.md#건축과-지도) | 치수·단면·경로로 부품 생성, GeoJSON 기반 건물·지형지물 배치 |
+| [시뮬레이션](docs/API.md#교차로와-온도장) | 군중 경로 탐색, 보행 신호와 셔틀 승하차, MuJoCo 기반 [로봇·차량 동역학](docs/API.md#로봇차량의상-어댑터) |
+| [장면 검증](docs/API.md#장면-설계와-검증) | 동작 전후 PNG 비교, 측정값과 허용 범위 대조, 프레임 시간·메모리 사용량 기록 |
+
+## 제품 사양
+
+| 항목 | 사양 |
+|---|---|
+| [C++ 통합](docs/API.md#sdk-연결) | Minvex 2.0.0 · C++20 · CMake 패키지 `Minvex` · 네임스페이스 `lv` |
+| 실행 방식 | 독립 창 `minvex::viewer` · 앱 내부 렌더링 `minvex::embedded` · GPU 없이 모델을 검사하고 장면을 저장하는 CPU 전용 SDK |
+| 모델 입력 | [glTF·GLB·OBJ·FBX](docs/API.md#asset-로딩과-scene-구성) · IFC·STEP·IGES는 [오프라인 변환](docs/API.md#ifc와-cad-변환) 필요 |
+| [플러그인](docs/API.md#정적-플러그인과-데이터-연결) | C++ 정적 링크와 콜백 등록 · [Editor·Python·Web](docs/API.md#editor와-python-및-web에서-플러그인-사용)에서 JSON 데이터 재생과 이벤트 동작 지원 |
+| [품질과 프레임](docs/API.md#프레임-제어) | Low · Medium · High. C++ 뷰어 예제의 기본 목표는 **60 FPS**이며 실제 속도는 장면과 장치에 따라 달라집니다. |
+
+## 실행 요구사항
+
+네이티브 SDK는 Windows x64와 macOS Apple Silicon arm64의 동시 공식 지원을 목표로 합니다.
+
+| 환경 | 요구사항과 지원 범위 |
+|---|---|
+| Windows x64 | Direct3D 11 Feature Level 11_0 이상. 네이티브 뷰어와 Editor 실행 확인 |
+| macOS 14 이상 | Apple Silicon arm64 · Metal. 실기기 성능 미검증. Intel Mac은 현재 지원 범위에서 제외 |
+| [Python](docs/API.md#python-binding) | CPython 3.12 · 그래픽 포함 또는 CPU 전용 모듈 |
+| [Web](docs/API.md#webassembly-binding) | WebAssembly·WebGL2 브라우저. [웹 뷰어](docs/API.md#지원-범위)는 LDR 출력을 지원하며 HDR과 그림자는 제외 |
+
+대표 장면의 성능 검증 목표는 **Low 품질에서 1280×720, 30 FPS**입니다. Windows 최소 버전과 최소 CPU·GPU·메모리 사양은 미확정입니다.
 
 ## 설치 SDK로 첫 장면 실행
 
-네이티브 Release SDK를 풀고 **`bin/minvex_quickstart`**(Windows는 `.exe`)가 있으면 바로 실행하세요. 직접 빌드할 때는 CMake 3.24 이상과 Ninja를 준비하고 `README.md`가 있는 SDK 루트에서 시작합니다.
+네이티브 Release SDK의 압축을 풀고 `bin/minvex_quickstart`(Windows는 `.exe`)를 실행하세요. 카메라 장면에서 `E`로 렌즈를 분해·조립하고 `Space`로 회전을 멈추거나 다시 시작합니다. 다른 모델을 열려면 실행 파일 뒤에 파일 경로를 붙이세요.
 
-**Windows x64**에서 SDK 파일명의 `MSVC-19.xx`와 같은 버전 계열의 Developer PowerShell x64를 엽니다.
-
-```powershell
-cmake -S share/minvex/examples/QuickStart --preset windows-release
-cmake --build build/windows-release --target minvex_quickstart
-./build/windows-release/minvex_quickstart.exe
-```
-
-**macOS Apple Silicon**에서 Xcode Command Line Tools를 사용합니다.
-
-```sh
-cmake -S share/minvex/examples/QuickStart -B build/macos-release -G Ninja \
-  -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 \
-  -DCMAKE_PREFIX_PATH="$PWD" -DMINVEX_QUICKSTART_BUILD_EXTRAS=OFF
-cmake --build build/macos-release --target minvex_quickstart
-./build/macos-release/minvex_quickstart
-```
-
-[다른 예제 빌드](docs/API.md#설치-sdk의-추가-예제) · [한글 경로와 컴파일러 설정](docs/API.md#windows-빌드-문제-해결)
+실행 파일이 없으면 [설치 SDK에서 직접 빌드](docs/API.md#설치-sdk로-첫-장면-빌드)하세요. 배포본에 포함된 모듈은 `share/minvex/sdk-manifest.json`에서 확인할 수 있습니다.
 
 ## 소스에서 빌드 및 실행
 
-저장소 루트에서 운영체제에 맞는 명령을 실행하세요. 처음 구성할 때 외부 의존성을 내려받습니다.
+저장소 루트에서 CMake 3.24 이상과 Ninja를 사용합니다. 첫 구성 시 외부 의존성을 내려받습니다.
+
+**Windows · Visual Studio의 x64 Developer PowerShell**
 
 ```powershell
 cmake --preset windows-release
@@ -56,25 +60,17 @@ cmake --build --preset windows-release --target minvex_quickstart
 ./out/build/windows-release/bin/minvex_quickstart.exe
 ```
 
+**macOS Apple Silicon · Xcode Command Line Tools**
+
 ```sh
 cmake --preset macos-release
 cmake --build --preset macos-release --target minvex_quickstart
 ./out/build/macos-release/bin/minvex_quickstart
 ```
 
-장면을 직접 편집하려면 빌드 타깃과 실행 파일 이름을 `minvex_editor`로 바꾸세요. 자동 실행 시 `minvex_quickstart --frames 3`은 세 프레임을 그린 뒤 종료합니다.
+장면을 편집하려면 빌드 타깃과 실행 파일을 `minvex_editor`로 바꾸세요. `File → New Project...`에서 [예시 프로젝트](docs/API.md#예시-프로젝트로-시작하기)를 만들고 `Window → Plugins`에서 데이터와 이벤트 설정을 편집합니다.
 
-## AI에게 뷰어 요청하기
-
-> `minvex-quickstart-validation` 스킬과 `docs/API.md`를 참고해 로봇 작업대에서 화물을 A에서 B로 옮기는 장면을 보여 줘. 이송 시작 2초 뒤 화물이 0.42 m 올라갔는지 확인하고, 전후 PNG와 JSON 결과를 남겨 줘.
-
-[장면 검사기](docs/API.md#검사-실행과-확장)가 만든 `index.html`에서 전후 이미지를 겹쳐 보고 측정값을 확인하세요. [기능 조합 예제](docs/API.md#기능을-조합하는-방법) · [예제별 동작 기준](docs/API.md#예제별-동작-기준)
-
-## 실행 요구사항
-
-네이티브 뷰어는 **Windows x64**의 Direct3D 11 Feature Level 11_0 이상과 **macOS 14 이상 Apple Silicon arm64**의 Metal을 대상으로 합니다. Intel Mac은 지원 대상에서 제외됩니다. CPU 전용 SDK에서는 창 없이 모델을 검사하고 [장면을 저장](docs/API.md#모델에서-장면을-만들고-다시-열기)할 수 있습니다.
-
-장면 복잡도와 장치에 따라 메모리와 표시 성능이 달라집니다. [프레임 제어](docs/API.md#프레임-제어) · [지원 범위](docs/API.md#지원-범위) · [로컬 SDK 설치와 테스트](docs/API.md#소스에서-sdk-설치와-테스트)
+[SDK 설치](docs/API.md#소스에서-sdk-설치와-테스트) · [장면 검사기](docs/API.md#검사-실행과-확장) · [AI 스킬](docs/API.md#ai-스킬)
 
 ## 라이선스
 

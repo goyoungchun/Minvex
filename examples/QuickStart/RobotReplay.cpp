@@ -1,3 +1,4 @@
+#include "../ExampleQuality.h"
 #include <minvex/RobotReplay.h>
 #include <minvex/Viewer.h>
 #include "SkinningScene.h"
@@ -211,7 +212,7 @@ int Run(std::span<const std::filesystem::path> args) {
     auto recording=Require(lv::LoadRobotRecording(file));
     lv::ViewerOptions options;
     options.Title="Minvex Equipment Replay";
-    options.Quality=lv::MakeQualityProfile(lv::QualityPreset::Low);
+    options.Quality=minvex_examples::Quality(lv::QualityPreset::Low);
     lv::Viewer viewer(options);
     auto& scene=viewer.GetScene();
     const auto arm=model.empty() ? AddEquipment(scene) : Require(viewer.AddModel(model));

@@ -1,3 +1,4 @@
+#include "../ExampleQuality.h"
 #include "WardrobeScene.h"
 
 #include <minvex/Viewer.h>
@@ -765,13 +766,12 @@ int main(int argc, char** argv) {
         options.AutoFrame = false;
         options.ClearColor = wardrobe::Backdrop;
         if (benchmark || exercise) {
-            options.Quality = lv::MakeQualityProfile(lv::QualityPreset::Low);
+            options.Quality = minvex_examples::Quality(lv::QualityPreset::Low);
         } else {
             options.Quality.Overrides.Pbr=true;
             options.Quality.Overrides.Shadow=lv::ShadowMode::Off;
             options.Quality.AllowFallback=true;
         }
-        options.Quality.Overrides.TargetFps = 60;
         lv::Viewer viewer(options);
         if (preview || (!precise && (argc==1 || command=="--showcase"))) { UsePreviewContacts(viewer.GetScene()); }
         const auto sources=exercise ? std::filesystem::path{} : SourceDirectory(argv[0]);

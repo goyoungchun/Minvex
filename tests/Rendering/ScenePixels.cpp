@@ -447,6 +447,18 @@ void RunDebug() {
     options={};options.View=lv::DebugView::Skeleton;options.DepthTest=false;options.ShowReferencePose=true;Require(bool(surface.SetDebugOptions(options)),"Cannot select skeleton/reference overlay.");(void)render();const auto bones=surface.Inspect();Check(bones.LineCount>6 && scene.GetAnimation(object).Time() == .5 && surface.Telemetry(lv::detail::RenderClockSeconds()).Frames.DebugRendering,"animated/reference skeleton drawing preserves playback and marks diagnostic timing");
     set(lv::DebugView::BoneWeight);auto weights=render();std::size_t weighted=0;for (const auto& p:weights) {weighted+=p[0]>20 && (p[1]>20 || p[0]>240);}Check(weighted>20,"Bone Weight heatmap uses actual skinned vertex influences");
     set(lv::DebugView::Lit);const auto normalFrames=render();(void)normalFrames;Check(!surface.Telemetry(lv::detail::RenderClockSeconds()).Frames.DebugRendering,"returning to Lit starts normal performance evidence again");
+    for (int i=0;i<3;++i) {
+        lv::DebugDraw axis;
+        axis.DrawLine({0,0,0},{1,float(i),0});
+        Require(bool(surface.SetDebugDraw(axis)),"Cannot move the debug handle.");
+        (void)render();
+    }
+    const auto moving=surface.Telemetry(lv::detail::RenderClockSeconds()).Frames;
+    Check(moving.DebugRendering && moving.SampleCount==3,"moving debug handles share one telemetry window");
+    Require(bool(surface.SetDebugDraw({})),"Cannot clear the debug handle.");
+    (void)render();
+    const auto clean=surface.Telemetry(lv::detail::RenderClockSeconds()).Frames;
+    Check(!clean.DebugRendering && clean.SampleCount==1,"normal timing excludes previous debug samples");
 }
 void RunOptimization() {
     lv::AssetRegistry assets;auto model=std::make_shared<lv::ModelAsset>(*assets.LoadModel(Fixture("Sparse.gltf")));auto& primitive=model->Meshes[0].Primitives[0];primitive.Geometry=OptimizationGrid();primitive.Lods=lv::GenerateMeshLods(primitive.Geometry);model->ModelBounds={{-1,-1,0},{1,1,0}};model->Materials={lv::MaterialAsset{}};primitive.MaterialIndex=0;

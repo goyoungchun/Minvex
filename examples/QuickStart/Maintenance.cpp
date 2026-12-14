@@ -1,3 +1,4 @@
+#include "../ExampleQuality.h"
 #include "MaintenanceModel.h"
 #include <minvex/Viewer.h>
 
@@ -483,7 +484,7 @@ int Run(std::span<const std::filesystem::path> args) {
     options.Width = InitialWidth;
     options.Height = InitialHeight;
     options.AutoFrame = false;
-    options.Quality = lv::MakeQualityProfile(lv::QualityPreset::Low);
+    options.Quality = minvex_examples::Quality(lv::QualityPreset::Low);
     lv::Viewer viewer(options);
     Manual manual(viewer, model, replacement);
     std::uint64_t frames = 0;

@@ -51,6 +51,9 @@ def plan(output, baseline=None, system="Darwin", suite="all", trace=False):
         else:
             configure += ["-DMINVEX_ENABLE_RENDER_SMOKE_TEST=ON", "-DMINVEX_ENABLE_EXTENDED_TESTS=ON",
                           "-DMINVEX_BUILD_BENCHMARKS=ON", "-DMINVEX_ENABLE_FRAME_PROFILING=" + ("ON" if config == "profile" else "OFF")]
+            if config == "release":
+                configure += ["-DMINVEX_BUILD_RENDERER=ON", "-DMINVEX_BUILD_PLUGINS=ON",
+                              "-DMINVEX_BUILD_SIMULATION=ON", "-DMINVEX_BUILD_EXAMPLES=ON"]
         gate = "DIAGNOSTIC" if config == "profile" else "G2" if config == "core" else "G1"
         add(config + "-configure", gate, configure)
         build = ["cmake", "--build", builds[config], "--parallel", "4"]
@@ -64,7 +67,11 @@ def plan(output, baseline=None, system="Darwin", suite="all", trace=False):
             if mac: add(config + "-deployment", "G0", ["otool", "-l"] + binaries, [config + "-build"])
             add(config + "-metal", "G3", ["ctest", "--test-dir", builds[config], "-L", "desktop", "--parallel", "1", "--no-tests=error", "--verbose", "--output-junit", output / (config + "-desktop.xml")], [config + "-build"], validation=mac)
             add(config + "-variants", "G3", [builds[config] / ("minvex_lighting_pixels" + suffix), "--shader-variants", output / (config + "-variants.json")], [config + "-build"], validation=mac)
-            add(config + "-sdk", "G9", ["cmake", "-DBUILD_DIR=" + str(builds[config]), "-DCONFIG=" + config.title(), "-DPACKAGE=ON", "-DRUN_DESKTOP=ON", "-DRUN_BENCHMARK=ON", "-P", "cmake/VerifySdk.cmake"], [config + "-build"])
+            sdk = ["cmake", "-DBUILD_DIR=" + str(builds[config]), "-DCONFIG=" + config.title(),
+                   "-DPACKAGE=ON", "-DRUN_DESKTOP=ON", "-DRUN_BENCHMARK=ON"]
+            if config == "release":
+                sdk += ["-DRUN_PLUGIN_BENCHMARKS=ON", "-DPython3_EXECUTABLE=" + sys.executable]
+            add(config + "-sdk", "G9", sdk + ["-P", "cmake/VerifySdk.cmake"], [config + "-build"])
     release = builds["release"]
     baseline_requires = []
     if baseline is None:

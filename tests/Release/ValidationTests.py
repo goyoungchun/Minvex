@@ -33,6 +33,10 @@ class EvidenceTests(unittest.TestCase):
         by_name = {s.name: s for s in steps}
         self.assertIn("--no-tests=error", by_name["debug-tests"].command)
         self.assertTrue(by_name["debug-variants"].validation)
+        self.assertIn("-DRUN_PLUGIN_BENCHMARKS=ON", by_name["release-sdk"].command)
+        for option in ("RENDERER", "PLUGINS", "SIMULATION", "EXAMPLES"):
+            self.assertIn(f"-DMINVEX_BUILD_{option}=ON", by_name["release-configure"].command)
+        self.assertNotIn("-DRUN_PLUGIN_BENCHMARKS=ON", by_name["debug-sdk"].command)
         self.assertIn("18000", by_name["p01-continuous"].command)
         self.assertIn("1800", by_name["g8-lifecycle"].command)
         self.assertIn("100", by_name["g8-lifecycle"].command)

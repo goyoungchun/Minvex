@@ -64,6 +64,7 @@ class ModelObject {
   }
   #call(op, values = {}) { return this.#viewer().command({...values, op, id: this.id}); }
   get info() { return this.#call('info'); }
+  setUserKey(key) { return this.#call('userKey', {key}); }
   clone() { const viewer = this.#viewer(); return new ModelObject(viewer, this.#call('clone').id); }
   remove() { return this.#call('remove'); }
   setTransform(value) { return this.#call('transform', value); }
@@ -130,6 +131,15 @@ class Viewer {
     return {width, height};
   }
   get quality() { return this.command({op: 'getQuality'}); }
+  get pluginsAvailable() { return this.command({op: 'pluginsAvailable'}); }
+  get plugins() { return this.command({op: 'plugins', action: 'inspect'}); }
+  registerReplay(id, bindings, samples) { return this.command({op: 'plugins', action: 'replay', id, bindings, samples}); }
+  registerBehavior(id, script) { return this.command({op: 'plugins', action: 'behavior', id, script}); }
+  startPlugins() { return this.command({op: 'plugins', action: 'start'}); }
+  postPluginEvent(name, key = '', value = 0) { return this.command({op: 'plugins', action: 'post', name, key, value}); }
+  tickPlugins(seconds) { return this.command({op: 'plugins', action: 'tick', seconds}); }
+  stopPlugins() { return this.command({op: 'plugins', action: 'stop'}); }
+  clearPlugins() { return this.command({op: 'plugins', action: 'clear'}); }
   setQuality(value) { return this.command({op: 'quality', value}); }
   setCamera(value) { return this.command({...value, op: 'camera'}); }
   frameScene() { return this.command({op: 'frame'}); }

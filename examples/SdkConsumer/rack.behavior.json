@@ -1,0 +1,20 @@
+{
+  "format": "MinvexBehavior",
+  "version": 1,
+  "steps": [
+    {"id":"ready", "at":0, "actions":[
+      {"kind":"text","key":"status","text":"Select the rack to inspect it"}
+    ]},
+    {"id":"inspect", "event":"pick","object":"rack","min":1,"next":"hint","actions":[
+      {"kind":"camera","position":[3.1,2.25,6],"target":[0,-0.25,0]},
+      {"kind":"text","key":"status","text":"Rack selected"}
+    ]},
+    {"id":"hint","after":0.75,"actions":[
+      {"kind":"text","key":"status","text":"Drag a colored axis to adjust the rack"}
+    ]},
+    {"id":"reset","event":"reset","actions":[
+      {"kind":"move","object":"rack","position":[0,0,0]},
+      {"kind":"show","object":"rack","visible":true}
+    ]}
+  ]
+}

@@ -5,6 +5,11 @@ on:
     branches: ['**']
   pull_request:
   workflow_dispatch:
+    inputs:
+      plugin_benchmarks:
+        description: "Measure plugin scenes on both Release desktops (requires D3D11 and Metal)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -79,6 +84,8 @@ jobs:
           python-version: '3.12'
       - name: Verify shared platform test runner
         run: python tests/Release/ValidationTests.py
+      - name: Verify plugin measurement and platform checks
+        run: python tests/Release/PluginSceneTests.py
       - name: Build CPU-only CPython wheel to seed the shared CMake cache
         run: python -m pip wheel . --no-deps --wheel-dir out/wheels-cpu -C cmake.define.MINVEX_BUILD_RENDERER=OFF
       - name: Install CPU-only wheel and check its renderer configuration
@@ -87,7 +94,7 @@ jobs:
           $wheel = (Get-ChildItem out/wheels-cpu/minvex-*.whl).FullName
           python -m pip install --no-deps --force-reinstall $wheel
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python python/tests/test_binding.py --fixtures examples/assets --expect-graphics off
+          python python/tests/test_binding.py --fixtures examples/assets --expect-graphics off --expect-plugins on
           exit $LASTEXITCODE
       - name: Build default native CPython wheel using the CPU-only cache
         run: python -m pip wheel . --no-deps --wheel-dir out/wheels
@@ -97,7 +104,7 @@ jobs:
           $wheel = (Get-ChildItem out/wheels/minvex-*.whl).FullName
           python -m pip install --no-deps --force-reinstall $wheel
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python python/tests/test_binding.py --fixtures examples/assets --expect-graphics on
+          python python/tests/test_binding.py --fixtures examples/assets --expect-graphics on --expect-plugins on
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
         with:
@@ -153,9 +160,19 @@ jobs:
       - name: Install, relocate and verify an independent SDK consumer (Debug)
         if: matrix.configuration == 'Debug'
         run: cmake -DBUILD_DIR=out/ci -DCONFIG=${{ matrix.configuration }} -P cmake/VerifySdk.cmake
+      - uses: actions/setup-python@v7
+        if: matrix.configuration == 'Release' && inputs.plugin_benchmarks
+        with:
+          python-version: '3.12'
       - name: Package, checksum, extract and verify the actual SDK archive (Release)
         if: matrix.configuration == 'Release'
-        run: cmake -DBUILD_DIR=out/ci -DCONFIG=Release -DPACKAGE=ON -DRUN_SCENE_BENCHMARK=ON -DVERIFY_KOREAN_NINJA=${{ runner.os == 'Windows' }} -P cmake/VerifySdk.cmake
+        run: cmake -DBUILD_DIR=out/ci -DCONFIG=Release -DPACKAGE=ON -DRUN_SCENE_BENCHMARK=ON -DRUN_PLUGIN_BENCHMARKS=${{ inputs.plugin_benchmarks && 'ON' || 'OFF' }} -DVERIFY_KOREAN_NINJA=${{ runner.os == 'Windows' }} -P cmake/VerifySdk.cmake
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.configuration == 'Release' && inputs.plugin_benchmarks
+        with:
+          name: Minvex-scenes-${{ runner.os }}
+          path: out/ci/sdk-check-*/scene-results/
+          if-no-files-found: error
       - name: Retain SDK archives and checksums (Release only)
         if: matrix.configuration == 'Release'
         uses: actions/upload-artifact@v4
@@ -170,6 +187,25 @@ jobs:
         if: runner.os == 'Windows' && matrix.configuration == 'Release'
         shell: pwsh
         run: ./tests/Release/ToolChecks.ps1 -OutputRoot out/tool-checks
+  compare-plugin-scenes:
+    if: inputs.plugin_benchmarks
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: Minvex-scenes-*
+          path: evidence
+      - name: Check both reports against the shared scene rules
+        run: |
+          mapfile -t reports < <(find evidence -type f -name summary.json -printf '%h\n' | sort)
+          python3 benchmarks/Minvex/PluginScenes.py compare "${reports[@]}" comparison.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Minvex-plugin-comparison
+          path: comparison.json
+          if-no-files-found: error
   vehicle-dynamics:
     strategy:
       fail-fast: false

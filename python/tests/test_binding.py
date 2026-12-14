@@ -15,6 +15,7 @@ import unittest
 parser = argparse.ArgumentParser()
 parser.add_argument("--fixtures", type=Path, required=True)
 parser.add_argument("--module-dir", type=Path)
+parser.add_argument("--expect-plugins", choices=("on", "off"))
 parser.add_argument("--native", choices=("all", "normal", "callback", "event_callback", "thread"))
 parser.add_argument("--expect-graphics", choices=("on", "off"), help="Check the installed wheel's compiled renderer configuration.")
 args, remaining = parser.parse_known_args()
@@ -33,6 +34,55 @@ class BindingTests(unittest.TestCase):
         self.assertTrue(raised.exception.message)
         self.assertIsInstance(raised.exception.hint, str)
         return raised.exception
+
+    def test_scene_plugins(self):
+        if args.expect_plugins is not None:
+            self.assertEqual(mvx.plugins_available, args.expect_plugins == "on")
+        with mvx.Viewer() as viewer, tempfile.TemporaryDirectory() as directory:
+            scene = viewer.scene
+            box = scene.create_object("Box")
+            box.user_key = "box"
+            self.assertEqual(box.user_key, "box")
+            if not mvx.plugins_available:
+                self.assertFalse(hasattr(scene, "register_behavior"))
+                return
+            bindings = json.dumps({"format":"MinvexDataBindings", "version":1, "bindings":[
+                {"channel":"level", "object":"box", "property":"scale.y", "scale":0.5}]})
+            samples = '[{"time":0,"level":2},{"time":1,"level":4}]'
+            script = json.dumps({"format":"MinvexBehavior", "version":1, "steps":[
+                {"id":"disable", "event":"hide", "object":"box", "actions":[
+                    {"kind":"show", "object":"box", "visible":False}]}]})
+            self.error(mvx.ErrorCode.InvalidData, lambda: scene.register_replay("r", bindings, "[]"))
+            self.error(mvx.ErrorCode.InvalidData, lambda: scene.register_behavior("b", '{"version":1,"version":2}'))
+            self.assertEqual(scene.plugins, [])
+            scene.register_replay("r", bindings, samples)
+            scene.register_behavior("b", script)
+            self.error(mvx.ErrorCode.InvalidArgument, lambda: scene.register_behavior("r", script))
+            entries = scene.plugins
+            self.assertEqual([p["module"] for p in entries], ["data_binding", "behavior"])
+            scene.start_plugins()
+            self.assertTrue(all(p["active"] and p["api_version"] == 1 for p in scene.plugins))
+            self.assertFalse(entries[0]["active"])
+            self.error(mvx.ErrorCode.InvalidState, scene.clear_plugins)
+            scene.post_plugin_event("hide", "box")
+            scene.tick_plugins(1)
+            self.assertFalse(box.visible)
+            self.assertEqual(box.transform.scale.y, 2)
+            scene.post_plugin_event("seek", "r", 0)
+            scene.tick_plugins(0)
+            self.assertEqual(box.transform.scale.y, 1)
+            scene.stop_plugins()
+            self.assertFalse(any(p["active"] for p in scene.plugins))
+            scene.clear_plugins()
+            self.assertEqual(scene.plugins, [])
+            path = Path(directory) / "keys.mvxscene.json"
+            scene.save(path)
+            scene.register_behavior("b", script)
+            scene.start_plugins()
+            scene.load(path)
+            self.assertEqual(scene.objects[0].user_key, "box")
+            self.assertEqual(scene.plugins, [])
+        self.error(mvx.ErrorCode.InvalidState, lambda: scene.plugins)
 
     def test_lighting_state_and_archive(self):
         with mvx.Viewer() as viewer, tempfile.TemporaryDirectory() as directory:

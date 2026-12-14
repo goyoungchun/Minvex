@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MinvexTimelineInputs v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format","version","inputs"],
+  "properties": {
+    "format": {"const":"MinvexTimelineInputs"},
+    "version": {"const":1},
+    "inputs": {
+      "type": "array", "maxItems":4096,
+      "description":"Nondecreasing times in seconds. Strings are limited to 128 UTF-8 bytes. File limit 4 MiB.",
+      "items": {
+        "type":"object","additionalProperties":false,
+        "required":["time","name","objectKey","value"],
+        "properties": {
+          "time":{"type":"number","minimum":0},
+          "name":{"type":"string","minLength":1,"maxLength":128,"pattern":"^[^\\u0000]*$"},
+          "objectKey":{"type":"string","maxLength":128,"pattern":"^[^\\u0000]*$"},
+          "value":{"type":"number"}
+        }
+      }
+    }
+  }
+}

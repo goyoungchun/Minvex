@@ -6,6 +6,7 @@
 #include <minvex/Garment.h>
 
 namespace lv {
+namespace editor { class PluginWorkspace; }
 
 // CPU editing model used by the Editor UI; no window, ImGui or graphics dependency.
 // Single caller thread, references remain valid until New/Open/OpenModel or mutation.
@@ -54,6 +55,7 @@ public:
     Result<void> Select(ObjectId object); // NoObject clears selection, does not mark dirty.
     Result<void> RemoveObject(ObjectId object); // Entire subtree; clears removed selection.
     Result<void> RenameObject(ObjectId object, std::string name);
+    Result<void> SetUserKey(ObjectId object, std::string key);
     Result<void> SetParent(ObjectId object, ObjectId parent); // Keeps local TRS.
     Result<void> SetSharedSkeleton(ObjectId object, SharedSkeletonHandle skeleton);
     Result<void> SetLeaderPose(ObjectId follower, ObjectId leader);
@@ -110,6 +112,7 @@ public:
     Result<void> UpdateAnimations(double deltaSeconds); // Preview tick; does not mark dirty.
 
 private:
+    friend class editor::PluginWorkspace;
     AssetRegistry registry_;
     Scene world_;
     std::vector<ModelHandle> library_;

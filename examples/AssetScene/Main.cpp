@@ -1,3 +1,4 @@
+#include "../ExampleFrameClock.h"
 #include <minvex/Asset.h>
 #include <minvex/Scene.h>
 
@@ -19,6 +20,7 @@
 
 namespace {
 struct Application {
+    minvex_examples::FrameClock Clock;
     lv::AssetRegistry Assets;
     lv::Scene Scene;
     std::unique_ptr<lv::detail::SceneRenderer> Renderer;
@@ -81,9 +83,10 @@ void Initialize() {
 void Frame() {
     if (app.Failed || !app.Renderer) { sapp_request_quit(); return; }
     if (sapp_width() <= 0 || sapp_height() <= 0) { return; }
+    const double delta = app.Clock.Wait();
     bool inPass = false;
     try {
-        if (!app.Paused) { app.Elapsed += std::clamp(sapp_frame_duration(), 0.0, 0.1); }
+        if (!app.Paused) { app.Elapsed += std::clamp(delta, 0.0, 0.1); }
         lv::Transform group;
         const auto angle = static_cast<float>(app.Elapsed * 0.15);
         group.Rotation = {0, std::sin(angle), 0, std::cos(angle)};

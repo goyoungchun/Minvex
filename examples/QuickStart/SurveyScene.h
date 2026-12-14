@@ -1,4 +1,5 @@
 #pragma once
+#include "../ExampleQuality.h"
 #include <minvex/Terrain.h>
 #include <minvex/Viewer.h>
 
@@ -10,7 +11,7 @@ inline lv::ViewerOptions Options() {
     lv::ViewerOptions options;
     options.Title = "Minvex | Alpine survey";
     options.AutoFrame = false;
-    options.Quality = lv::MakeQualityProfile(lv::QualityPreset::High);
+    options.Quality = minvex_examples::Quality(lv::QualityPreset::High);
     options.Quality.AllowFallback = true;
     return options;
 }

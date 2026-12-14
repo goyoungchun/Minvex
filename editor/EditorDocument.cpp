@@ -291,6 +291,13 @@ Result<void> EditorDocument::RenameObject(ObjectId object, std::string name) {
 Result<void> EditorDocument::SetParent(ObjectId object, ObjectId parent) {
     return Change([&] { world_.SetParent(object,parent); MarkChanged(); });
 }
+Result<void> EditorDocument::SetUserKey(ObjectId object, std::string key) {
+    return Change([&] {
+        if (world_.GetObject(object).UserKey == key) return;
+        world_.SetUserKey(object, std::move(key));
+        MarkChanged();
+    });
+}
 Result<void> EditorDocument::SetTransform(ObjectId object, const Transform& transform) {
     return Change([&] { world_.SetTransform(object,transform); MarkChanged(); });
 }

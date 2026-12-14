@@ -1,3 +1,4 @@
+#include "../ExampleQuality.h"
 #include <minvex/Viewer.h>
 
 #include <charconv>
@@ -50,7 +51,7 @@ int main(int argc, char** argv) {
         options.Title = "Minvex Particles";
         options.AutoFrame = false;
         options.ClearColor = {0.012f, 0.017f, 0.028f, 1};
-        options.Quality = lv::MakeQualityProfile(lv::QualityPreset::Low);
+        options.Quality = minvex_examples::Quality(lv::QualityPreset::Low);
         lv::Viewer viewer(options);
         auto& scene = viewer.GetScene();
         scene.MainCamera.Position = {3.6f, 2.25f, 5.8f};

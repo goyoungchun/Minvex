@@ -1,3 +1,4 @@
+#include "../ExampleQuality.h"
 #include <minvex/Viewer.h>
 #include <charconv>
 #include <cmath>
@@ -14,7 +15,7 @@ int main(int argc,char** argv) {
             if (error!=std::errc{}||end!=text.data()+text.size()) {return 2;}
         }
         lv::ViewerOptions options;options.Title="Minvex UI Overlay";options.AutoFrame=false;
-        options.Quality=lv::MakeQualityProfile(lv::QualityPreset::Low);
+        options.Quality=minvex_examples::Quality(lv::QualityPreset::Low);
         lv::Viewer viewer(options);
         auto model=std::make_shared<lv::ModelAsset>();
         model->Meshes.push_back({"Cube",{{lv::MakeCube(),0,false}}});model->Parts.push_back({0});

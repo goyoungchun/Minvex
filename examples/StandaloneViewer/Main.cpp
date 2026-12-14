@@ -1,3 +1,4 @@
+#include "../ExampleQuality.h"
 #include <minvex/Viewer.h>
 
 #include <charconv>
@@ -36,7 +37,7 @@ int main(int argc, char* argv[]) {
                 "  [--preset low|medium|high] [--quality profile.mvxquality.json] [--target-fps 0..240]\n"
                 "  [--environment studio|off|panorama.hdr]\n"
                 "  [--allow-fallback] [--telemetry-json path] [--telemetry-csv path]\n"
-                "Target FPS 0 lets VSync pace rendering at the display refresh rate.\n"
+                "Presets target 60 FPS. Target FPS 0 lets VSync pace rendering at the display refresh rate.\n"
                 "Left drag: orbit | Right/middle/Shift+left drag: pan | Wheel: zoom | F: frame | Esc: close\n"
                 "1: Perspective | 2: Front | 3: Back | 4: Left | 5: Right | 6: Top | 7: Bottom");
             return 0;
@@ -67,7 +68,7 @@ int main(int argc, char* argv[]) {
             auto loaded=lv::LoadQuality(argv[++i]);if (!loaded) {PrintError(loaded.Error());return 1;}quality=std::move(loaded).Value();
         } else if (argument == "--preset" && i+1 < argc) {
             const std::string_view preset(argv[++i]);if (preset != "low" && preset != "medium" && preset != "high") {std::fputs("Unknown quality preset.\n",stderr);return 2;}
-            quality=lv::MakeQualityProfile(preset == "low" ? lv::QualityPreset::Low:preset == "high" ? lv::QualityPreset::High:lv::QualityPreset::Medium);
+            quality=minvex_examples::Quality(preset == "low" ? lv::QualityPreset::Low:preset == "high" ? lv::QualityPreset::High:lv::QualityPreset::Medium);
         } else if (argument == "--environment" && i+1 < argc) {environment=argv[++i];}
         else if (argument == "--allow-fallback") {quality.AllowFallback=true;}
         else if (argument == "--telemetry-json" && i+1 < argc) {telemetryJson=argv[++i];}

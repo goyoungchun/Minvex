@@ -1,3 +1,4 @@
+#include "../ExampleQuality.h"
 #include "FitStudio.h"
 
 #include <charconv>
@@ -677,7 +678,7 @@ int main(int argc,char** argv) try {
     options.GpuPools.Buffers=384;
     if (exercise) {
         run.FrameLimit=std::max<std::uint64_t>(3,run.FrameLimit);
-        options.Quality=lv::MakeQualityProfile(lv::QualityPreset::Low);
+        options.Quality=minvex_examples::Quality(lv::QualityPreset::Low);
         options.Quality.Overrides.Resolution=lv::ResolutionMode::Fixed;
         options.Quality.Overrides.FixedWidth=1280;
         options.Quality.Overrides.FixedHeight=720;

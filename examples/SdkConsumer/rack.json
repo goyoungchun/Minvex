@@ -1,0 +1,5 @@
+[
+  {"time":0, "powerW":1000, "tempC":20},
+  {"time":1, "powerW":2500, "tempC":30},
+  {"time":2, "powerW":1800, "tempC":25}
+]

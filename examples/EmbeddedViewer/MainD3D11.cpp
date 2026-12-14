@@ -111,7 +111,7 @@ struct Application {
         Require(Swapchain->GetBuffer(0,IID_PPV_ARGS(&Target.Color)),"Cannot acquire Host backbuffer.");Target.DepthTarget(Device.Get(),PendingWidth,PendingHeight);
         Object=Scene.AddModel(Assets.LoadModel(model));Scene.MainCamera.Position={0,1,5};Scene.MainCamera.Target={0,1,0};
         if (!Scene.GetObject(Object).Model->Animations.empty()) {Scene.GetAnimation(Object).Play(0);}
-        lv::EmbeddedOptions options;options.Quality.Overrides.TargetFps=0;Require(Renderer.Initialize(Host(),options));ShowWindow(Window,SW_SHOW);
+        lv::EmbeddedOptions options;Require(Renderer.Initialize(Host(),options));ShowWindow(Window,SW_SHOW);
     }
     void Resize(int width,int height) {
         Require(Renderer.DetachTarget());Context->OMSetRenderTargets(0,nullptr,nullptr);Target={};
@@ -138,11 +138,13 @@ struct Application {
         auto mismatch=original;++mismatch.Width;Require(!Renderer.Render(Scene,mismatch),"Mismatched Host target extent was accepted.");Targets bad;bad.Offscreen(Device.Get(),800,600,DXGI_FORMAT_R8G8B8A8_UNORM);Require(!Renderer.Render(Scene,bad.Target()),"Mismatched Host target format was accepted.");
         ComPtr<ID3D11Device> otherDevice;ComPtr<ID3D11DeviceContext> otherContext;Require(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&otherDevice,nullptr,&otherContext),"Cannot create second Host test device.");Targets foreign;foreign.Offscreen(otherDevice.Get(),800,600);Require(!Renderer.Render(Scene,foreign.Target()),"Foreign-device texture was accepted.");
         const auto quality=Renderer.GetQuality().Value();auto invalid=quality.Requested;invalid.Overrides.Shadow=static_cast<lv::ShadowMode>(99);
+        Require(quality.Effective && quality.Effective->TargetFps==60,"Expected a 60 FPS host preview.");
         Require(!Renderer.SetQuality(invalid,Scene) && Renderer.GetQuality().Value().Requested == quality.Requested,"Rejected quality changed the active Embedded profile.");
         auto paced=quality.Requested;paced.Overrides.TargetFps=1;Require(Renderer.SetQuality(paced,Scene));
         Require(Renderer.Render(Scene,original,draw).Value().SceneRendered && Renderer.Render(Scene,original,draw).Value().SceneRendered,"ForceRedraw did not bypass the FPS limiter.");
         auto normal=draw;normal.ForceRedraw=false;Require(!Renderer.Render(Scene,original,normal).Value().SceneRendered,"Normal rendering bypassed the FPS limiter.");
-        auto demand=quality.Requested;demand.Overrides.OnDemand=lv::OnDemandMode::On;Scene.GetAnimation(Object).Pause();Require(Renderer.SetQuality(demand,Scene));draw.ForceRedraw=false;
+        // Test cache invalidation independently of the deadline just tested above.
+        auto demand=quality.Requested;demand.Overrides.TargetFps=0;demand.Overrides.OnDemand=lv::OnDemandMode::On;Scene.GetAnimation(Object).Pause();Require(Renderer.SetQuality(demand,Scene));draw.ForceRedraw=false;
         auto changed=Renderer.Render(Scene,original,draw);Require(changed);Targets alternate;alternate.Offscreen(Device.Get(),800,600);auto reused=Renderer.Render(Scene,alternate.Target(),draw);Require(reused);
         Require(changed.Value().SceneRendered && !reused.Value().SceneRendered && reused.Value().Presented && Pixels(Device.Get(),Context.Get(),alternate) == Pixels(Device.Get(),Context.Get(),Target),"On-demand cached scene did not reach the replacement Host target.");
         Require(Renderer.RequestRedraw());Require(Renderer.Render(Scene,original,draw).Value().SceneRendered,"Explicit redraw did not invalidate Embedded cache.");

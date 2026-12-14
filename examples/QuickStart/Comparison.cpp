@@ -1,3 +1,4 @@
+#include "../ExampleQuality.h"
 #include <minvex/ModelComparison.h>
 #include <minvex/Viewer.h>
 
@@ -315,7 +316,7 @@ int Run(std::span<const std::filesystem::path> args) {
     options.Width=Width;
     options.Height=Height;
     options.Title="Minvex Model Comparison";
-    options.Quality=lv::MakeQualityProfile(lv::QualityPreset::Low);
+    options.Quality=minvex_examples::Quality(lv::QualityPreset::Low);
     options.AutoFrame=false;
     lv::Viewer viewer(options);
     const auto before=Require(viewer.AddModel(models[0])),after=Require(viewer.AddModel(models[1]));

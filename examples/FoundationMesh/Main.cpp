@@ -1,3 +1,4 @@
+#include "../ExampleFrameClock.h"
 #include <minvex/Math.h>
 #include <minvex/Mesh.h>
 
@@ -19,6 +20,7 @@
 namespace {
 
 struct Application {
+    minvex_examples::FrameClock Clock;
     std::unique_ptr<lv::detail::MeshRenderer> Renderer;
     double Elapsed = 0.0;
     int Frames = 0;
@@ -69,8 +71,9 @@ void Frame() {
     if (width <= 0 || height <= 0) {
         return;
     }
+    const double delta = app.Clock.Wait();
     if (!app.Paused) {
-        app.Elapsed += std::clamp(sapp_frame_duration(), 0.0, 0.1);
+        app.Elapsed += std::clamp(delta, 0.0, 0.1);
     }
     try {
         const auto projection = lv::Mat4::Perspective(std::numbers::pi_v<float> / 3.0f,

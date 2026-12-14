@@ -15,6 +15,7 @@
   "configuration": "$<CONFIG>",
   "runtime": "@MINVEX_SDK_RUNTIME@",
   "components": [@_sdk_manifest_components@],
+  "pluginCatalog": @_sdk_plugin_catalog@,
   "sceneVersion": 13,
   "terrainSceneVersion": 14,
   "particleSceneVersion": 15,

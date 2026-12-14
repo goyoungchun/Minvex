@@ -4,6 +4,22 @@
 #include "SurveyScene.h"
 #include "FitStudio.h"
 #include "VehicleScene.h"
+#ifdef MINVEX_CHECK_LAB
+#include "LabScene.h"
+#endif
+#ifdef MINVEX_CHECK_SITE
+#include "SiteScene.h"
+#endif
+#ifdef MINVEX_CHECK_DATACENTER
+#include "DataCenterScene.h"
+#endif
+#ifdef MINVEX_CHECK_GEOMETRY
+#include "GeometryScene.h"
+#include <set>
+#endif
+#ifdef MINVEX_CHECK_RACK
+#include "RackScene.h"
+#endif
 #ifdef MINVEX_CHECK_ROUTE
 #include "RouteScene.h"
 #endif
@@ -416,6 +432,177 @@ public:
     }
 #endif
 
+#ifdef MINVEX_CHECK_RACK
+    void Rack() {
+        current_="rack";
+        lv::Scene scene;
+        const auto id=rack::Build(scene);
+        const auto position=[&] { return scene.GetWorldTransform(id).TransformPoint({}); };
+        const auto start=position();
+        const auto first=Capture(scene,"rack-ready");
+        lv::TransformGizmo tool(scene);
+        tool.Begin(id,lv::GizmoMode::Translate,lv::GizmoAxis::X);
+        tool.Drag(1.47f,.1f);
+        tool.Commit();
+        Measure("rackTravel",lv::Measure({lv::MeasurementKind::Distance,{start,position()},"Travel"}));
+        if (!tool.Undo()) throw std::runtime_error("Missing rack edit.");
+        Measure("returnError",Distance(position(),start));
+        if (!tool.Redo()) throw std::runtime_error("Missing rack redo.");
+        Measure("placementError",Distance(position(),{1.5f,0,0}));
+        Measure("changedPixels",static_cast<double>(Changed(first,Capture(scene,"rack-placed"))));
+    }
+#endif
+
+#ifdef MINVEX_CHECK_GEOMETRY
+    void Geometry() {
+        current_="geometry";
+        lv::Scene scene;
+        const auto unit=cooling::Build(scene);
+        std::set<lv::ModelHandle> models;
+        float pitchError=0;
+        const auto position=[&](lv::ObjectId id) { return scene.GetWorldTransform(id).TransformPoint({}); };
+        for (std::size_t i=0;i<unit.fins.size();++i) {
+            const auto id=unit.fins[i];
+            models.insert(scene.GetObject(id).Model);
+            if (i) {
+                const auto delta=position(id).X-position(unit.fins[i-1]).X;
+                pitchError=std::max(pitchError,std::abs(delta-.2f));
+            }
+        }
+        Measure("finCount",static_cast<double>(unit.fins.size()));
+        Measure("finModels",static_cast<double>(models.size()));
+        Measure("finPitchError",pitchError);
+        const auto start=position(unit.pipe);
+        const auto first=Capture(scene,"geometry-ready");
+        unit.Lift(scene,1);
+        Measure("loopLift",position(unit.pipe).Y-start.Y);
+        Measure("changedPixels",static_cast<double>(Changed(first,Capture(scene,"geometry-open"))));
+        unit.Lift(scene,0);
+        Measure("reseatError",Distance(position(unit.pipe),start));
+    }
+#endif
+
+#ifdef MINVEX_CHECK_DATACENTER
+    void DataCenter() {
+        current_="datacenter";
+        lv::Scene scene;
+        datacenter::Room room(scene);
+        Measure("rackCount",static_cast<double>(room.racks.size()));
+        Measure("idleTemp",room.temperature);
+        const auto start=Capture(scene,"dc-idle");
+        room.clock.Seek(1);
+        room.clock.Record({"pick","D",1});
+        room.clock.Seek(2);
+        room.clock.Record({"pick","B",1});
+        auto path=directory_/"dc-inputs.json";
+        Require(lv::SaveTimelineInputs(path,room.clock.Inputs()));
+        room.clock.SetInputs(Require(lv::LoadTimelineInputs(path)));
+        room.clock.Seek(0);
+        room.clock.Play();
+        auto forward=room.clock.Advance(4);
+        if (forward.Events.size()!=2 || forward.Events[0].ObjectKey!="D" || forward.Events[1].ObjectKey!="B")
+            throw std::runtime_error("Selection replay order changed.");
+        room.Apply(forward);
+        const auto camera=scene.MainCamera.Position;
+        const auto phase=room.FanAngle();
+        const auto label=room.label;
+        Measure("peakTemp",room.temperature);
+        Measure("peakPower",room.power);
+        Measure("peakAlarm",room.Alert());
+        Measure("peakBar",scene.GetObject(room.bars[1]).LocalTransform.Scale.Y);
+        const auto peak=Capture(scene,"dc-peak");
+        Measure("changedPixels",static_cast<double>(Changed(start,peak)));
+        room.Apply(room.clock.Advance(4));
+        Measure("recoveryTemp",room.temperature);
+        Measure("alarmCleared",!room.Alert());
+        Capture(scene,"dc-recovery");
+        auto back=room.clock.Seek(4);
+        room.Apply(back);
+        if (room.label!=label || !room.Alert()) throw std::runtime_error("Timeline state diverged.");
+        Measure("seekEvents",static_cast<double>(back.Events.size()));
+        Measure("cameraError",Distance(scene.MainCamera.Position,camera));
+        Measure("simulationError",std::abs(phase-room.FanAngle()));
+        Measure("rewindPixels",static_cast<double>(Changed(peak,Capture(scene,"dc-rewind"))));
+    }
+#endif
+
+#ifdef MINVEX_CHECK_SITE
+    void Site(const Path& executable) {
+        current_="site";
+        lv::Scene scene;
+        const auto building=site::Build(scene,executable.parent_path()/"site.geojson");
+        Measure("siteWidth",building.width);
+        Measure("siteDepth",building.depth);
+        Measure("windows",double(building.upper.Windows.size()+building.lower.Windows.size()));
+        Measure("doors",double(building.upper.Doors.size()+building.lower.Doors.size()));
+        Measure("treeCount",building.trees);
+        Measure("tileCredit",!building.credit.empty());
+        const auto position=[&]{return scene.GetWorldTransform(building.upper.Windows.front()).TransformPoint({});};
+        auto start=position();
+        const auto first=Capture(scene,"site-assembled");
+        auto margin=std::min(FrameMargin(scene,building.base),FrameMargin(scene,building.upper.Root));
+        building.Separate(scene,1);
+        Measure("frameMargin",std::min(margin,FrameMargin(scene,building.upper.Root)));
+        Measure("storeyLift",position().Y-start.Y);
+        Measure("changedPixels",double(Changed(first,Capture(scene,"site-separated"))));
+        building.Separate(scene,0);
+        Measure("siteReset",Distance(start,position()));
+    }
+#endif
+
+#ifdef MINVEX_CHECK_LAB
+    void Junction() {
+        current_="junction";
+        lv::Scene scene;
+        lab::Junction city(scene);
+        Measure("frameMargin",FrameMargin(scene,city.district));
+        auto& trip=city.transit;
+        const auto first=Capture(scene,"junction-start");
+        unsigned frames=0,moving=0;
+        auto until=[&](unsigned tick) {
+            while (frames<tick*6) {
+                auto walker=[&] {return scene.GetObject(city.walkers.front()).LocalTransform.Position.X;};
+                const auto x=walker();
+                city.Advance(scene,1./60);
+                if (frames<60 && walker()>x) ++moving;
+                ++frames;
+                if (city.tick!=frames/6) throw std::runtime_error("Transit simulation clock drifted.");
+            }
+        };
+        until(25);
+        Capture(scene,"junction-board");
+        until(55);
+        Measure("changedPixels",double(Changed(first,Capture(scene,"junction-crossing"))));
+        until(95);
+        Capture(scene,"junction-transfer");
+        until(lab::Transit::EndTick);
+        Capture(scene,"junction-arrival");
+        Measure("population",double(city.walkers.size()));
+        Measure("travelGroups",double(trip.Groups.size()));
+        Measure("peakPassengers",trip.PeakPassengers);
+        Measure("rideDistance",std::min(trip.Groups[0].MetersRidden,trip.Groups[1].MetersRidden));
+        Measure("pedestrianCrossings",trip.Crossed);
+        Measure("completedTrips",trip.Count(lab::Transit::Stage::Done));
+        Measure("walkingFramesInFirstSecond",moving);
+        Measure("roadConflicts",trip.Conflicts);
+        Measure("crossings",double(std::ranges::count_if(trip.Roads.Crossings(),
+            [](auto c){return c.Node%3==1;})));
+        city.Reset(scene);
+        Measure("rewindPixels",double(Changed(first,Capture(scene,"junction-reset"))));
+    }
+    void Thermal() {
+        current_="thermal";
+        lv::Scene scene;
+        lab::Thermal heat(scene);
+        Measure("temperature",heat.center);
+        Measure("boundaryError",heat.boundaryError);
+        Measure("volumeSamples",double(heat.count));
+        Measure("slicePixels",double(heat.pixels));
+        const auto volume=Capture(scene,"thermal-volume");
+        heat.Section(scene,true);
+        Measure("changedPixels",double(Changed(volume,Capture(scene,"thermal-slice"))));
+    }
+#endif
     void Survey() {
         current_="survey";
         lv::Scene scene;
@@ -482,6 +669,22 @@ int Run(const Path& output,const Path& executable) {
         checks.Camera();
         checks.Robot();
         checks.Skin();
+#ifdef MINVEX_CHECK_RACK
+        checks.Rack();
+#endif
+#ifdef MINVEX_CHECK_GEOMETRY
+        checks.Geometry();
+#endif
+#ifdef MINVEX_CHECK_DATACENTER
+        checks.DataCenter();
+#endif
+#ifdef MINVEX_CHECK_SITE
+        checks.Site(executable);
+#endif
+#ifdef MINVEX_CHECK_LAB
+        checks.Junction();
+        checks.Thermal();
+#endif
         checks.Fitting(executable);
         checks.Vehicle(false);
         checks.Vehicle(true);

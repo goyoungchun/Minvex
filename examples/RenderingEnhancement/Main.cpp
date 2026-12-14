@@ -1,3 +1,4 @@
+#include "../ExampleQuality.h"
 #include <minvex/Viewer.h>
 #include <charconv>
 #include <cmath>
@@ -67,7 +68,7 @@ int main(int argc,char** argv) {
             else if (arg == "--morph") {morph=true;}
             else if (arg == "--pcss") {pcss=true;}
             else {std::puts("Usage: minvex_rendering_enhancement [--pbr|--pbr-on|--pbr-off|--morph|--pcss] [--preset low|medium|high] [--frames N]");return arg == "--help" ? 0:2;}}
-        lv::ViewerOptions options;options.AutoFrame=false;options.Title="Minvex Rendering Enhancement";options.Quality=lv::MakeQualityProfile(preset);options.Quality.AllowFallback=true;
+        lv::ViewerOptions options;options.AutoFrame=false;options.Title="Minvex Rendering Enhancement";options.Quality=minvex_examples::Quality(preset);options.Quality.AllowFallback=true;
         if (enablePbr) {
             options.Quality.Overrides.Pbr = *enablePbr;
             if (*enablePbr) { options.Quality.Overrides.Lighting = lv::LightingMode::Advanced; }

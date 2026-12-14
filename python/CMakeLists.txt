@@ -10,6 +10,10 @@ find_package(pybind11 3.0 CONFIG REQUIRED)
 pybind11_add_module(minvex_python MODULE NO_EXTRAS bindings/Module.cpp bindings/Values.cpp)
 set_target_properties(minvex_python PROPERTIES OUTPUT_NAME _native)
 target_link_libraries(minvex_python PRIVATE minvex::viewer minvex::scene_io)
+target_compile_definitions(minvex_python PRIVATE MINVEX_PYTHON_PLUGINS=$<BOOL:${MINVEX_BUILD_PLUGINS}>)
+if(MINVEX_BUILD_PLUGINS)
+    target_link_libraries(minvex_python PRIVATE minvex::data_binding minvex::behavior)
+endif()
 minvex_configure_target(minvex_python)
 if(MSVC)
     target_compile_options(minvex_python PRIVATE /bigobj)
@@ -28,5 +32,6 @@ endif()
 if(BUILD_TESTING)
     # One opt-in suite; the default C++ CTest registration is unchanged.
     add_test(NAME python.binding COMMAND "${Python_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_binding.py"
-        --module-dir "$<TARGET_FILE_DIR:minvex_python>" --fixtures "${PROJECT_SOURCE_DIR}/examples/assets")
+        --module-dir "$<TARGET_FILE_DIR:minvex_python>" --fixtures "${PROJECT_SOURCE_DIR}/examples/assets"
+        --expect-plugins "$<IF:$<BOOL:${MINVEX_BUILD_PLUGINS}>,on,off>")
 endif()

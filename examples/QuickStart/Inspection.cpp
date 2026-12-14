@@ -1,3 +1,4 @@
+#include "../ExampleQuality.h"
 #include <minvex/Inspection.h>
 #include <minvex/Viewer.h>
 
@@ -305,7 +306,7 @@ int Run(std::span<const std::filesystem::path> args) {
     options.Width=WindowWidth;
     options.Height=WindowHeight;
     options.Title="Minvex Assembly Inspection";
-    options.Quality=lv::MakeQualityProfile(lv::QualityPreset::Low);
+    options.Quality=minvex_examples::Quality(lv::QualityPreset::Low);
     lv::Viewer viewer(options);
     const auto object=Require(viewer.AddModel(model));
     Inspector inspector(viewer,object,std::move(viewPath));

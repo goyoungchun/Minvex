@@ -1,0 +1,178 @@
+{
+  "version": 1,
+  "apiVersion": 1,
+  "examples": {
+    "minvex_sdk_replay": {"source":"DataReplay.cpp","args":["{data}/examples/SdkConsumer"]},
+    "minvex_sdk_selection": {"source":"Selection.cpp","args":["{data}/examples/SdkConsumer/rack.behavior.json","{output}/rack.measurements.json"]},
+    "minvex_sdk_geometry": {"source":"Geometry.cpp","args":[]},
+    "minvex_sdk_timeline": {"source":"Timeline.cpp","args":["{data}/examples/SdkConsumer/rack.csv","{output}/rack.inputs.json"]},
+    "minvex_sdk_exchange": {"source":"Exchange.cpp","args":["{data}/examples/SdkConsumer/pavilion.ifc.json","--check-fixture"]},
+    "minvex_sdk_spatial": {"source":"Spatial.cpp","args":["{data}/examples/SdkConsumer/site.geojson","--check-fixture"]},
+    "minvex_sdk_lab": {"source":"Lab.cpp","args":["{data}/examples/SdkConsumer/field.json","--check-fixture"]},
+    "minvex_sdk_adapters": {"source":"Adapters.cpp","args":["{data}/examples/assets"]}
+  },
+  "modules": {
+    "plugins": {
+      "headers": ["minvex/Plugin.h","minvex/Properties.h"],
+      "settings": ["lv::Plugin","lv::PluginEvent"],
+      "schemas": [],
+      "example": "minvex_sdk_replay",
+      "capability": "Register and inspect scene callbacks, then deliver events in dependency order.",
+      "check": "After seek to 1 s the rack scale is 2.5 and the warning is visible.",
+      "limits": "Static C++ callbacks on the scene owner thread. No dynamic loading."
+    },
+    "data_binding": {
+      "headers": ["minvex/DataBinding.h"],
+      "settings": ["lv::DataBinding","lv::DataSample"],
+      "schemas": ["DataBindings.schema.json"],
+      "example": "minvex_sdk_replay",
+      "capability": "Map recorded or streamed numeric samples to scene properties.",
+      "check": "CSV and JSON both produce scale Y 1, 2.5, 1.8, then 2.5 after seek.",
+      "limits": "Live transport and reconnection belong to the host."
+    },
+    "behavior": {
+      "headers": ["minvex/Behavior.h"],
+      "settings": ["lv::BehaviorState","lv::BehaviorTransition"],
+      "schemas": ["Behavior.schema.json"],
+      "example": "minvex_sdk_selection",
+      "capability": "React to named events and run declarative scene actions.",
+      "check": "Camera Z reaches 6 after 0.75 s.",
+      "limits": "Only the actions accepted by the behavior loader are supported."
+    },
+    "interaction": {
+      "headers": ["minvex/Interaction.h","minvex/TransformGizmo.h","minvex/Measurement.h"],
+      "settings": ["lv::SceneSelection","lv::GizmoMode","lv::Measurement"],
+      "schemas": ["Measurements.schema.json"],
+      "example": "minvex_sdk_selection",
+      "capability": "Select, transform and measure scene objects.",
+      "check": "A 1.47 m drag snapped to 0.1 m reloads as 1500 mm.",
+      "limits": "The host supplies pointer input and draws controls."
+    },
+    "geometry": {
+      "headers": ["minvex/Geometry.h"],
+      "settings": ["lv::ProfilePoint","lv::SolidOperation"],
+      "schemas": [],
+      "example": "minvex_sdk_geometry",
+      "capability": "Generate meshes and combine solids.",
+      "check": "12 plates share one model. Bore volume error is at most 1e-5 cubic units.",
+      "limits": "Triangle mesh operations do not retain parametric CAD constraints."
+    },
+    "visualization": {
+      "headers": ["minvex/Visualization.h"],
+      "settings": ["lv::ColorScale","lv::ScalarGrid"],
+      "schemas": [],
+      "example": "minvex_sdk_timeline",
+      "capability": "Map samples to colors, labels, glyphs and contours.",
+      "check": "After seeking to 1 s the bar color equals ColorScale.High.",
+      "limits": "Callers supply the numeric field and its units."
+    },
+    "timeline": {
+      "headers": ["minvex/Timeline.h"],
+      "settings": ["lv::TimelineKey","lv::TimelineBindings","lv::TimedInput"],
+      "schemas": ["TimelineInputs.schema.json"],
+      "example": "minvex_sdk_timeline",
+      "capability": "Interpolate tracks and record timed inputs.",
+      "check": "One pick on playback and no repeated event on seek. Camera X returns to 1.",
+      "limits": "The timeline records application inputs, not simulation snapshots."
+    },
+    "exchange": {
+      "headers": ["minvex/Exchange.h"],
+      "settings": ["lv::EngineeringModel"],
+      "schemas": ["Exchange.schema.json"],
+      "example": "minvex_sdk_exchange",
+      "capability": "Import converted IFC, STEP or IGES assemblies in metres.",
+      "check": "7 nodes, a 2 m opening and upper wall at 3 m. The opening passes a picking ray.",
+      "limits": "Native input is MinvexExchange JSON. Source conversion uses tools/MinvexExchange.py and separate dependencies."
+    },
+    "architecture": {
+      "headers": ["minvex/Architecture.h"],
+      "settings": ["lv::FloorPlan","lv::PlanWall","lv::WallOpening"],
+      "schemas": [],
+      "example": "minvex_sdk_spatial",
+      "capability": "Build floors and walls with openings.",
+      "check": "4 walls, 1 door and 1 window.",
+      "limits": "Floor plans do not provide structural analysis."
+    },
+    "gis": {
+      "headers": ["minvex/Gis.h"],
+      "settings": ["lv::GeoPoint","lv::MapFrame","lv::TileId"],
+      "schemas": [],
+      "example": "minvex_sdk_spatial",
+      "capability": "Convert geographic coordinates to a local frame and index map tiles.",
+      "check": "The first site point maps to XYZ 21/1788276/812126.",
+      "limits": "The host supplies tile images and attribution."
+    },
+    "traffic": {
+      "headers": ["minvex/Traffic.h"],
+      "settings": ["lv::RoadLane","lv::RoadTrip","lv::TrafficOptions"],
+      "schemas": [],
+      "example": "minvex_sdk_lab",
+      "capability": "Advance directed trips through timed signals.",
+      "check": "The four arrival ticks are 58, 68, 84 and 94 at 0.1 s per tick.",
+      "limits": "Fixed lane routes and schedules do not predict transport demand."
+    },
+    "volume": {
+      "headers": ["minvex/Volume.h","minvex/Visualization.h"],
+      "settings": ["lv::ScalarGrid","lv::VolumeAxis"],
+      "schemas": [],
+      "example": "minvex_sdk_lab",
+      "capability": "Slice and project a scalar grid.",
+      "check": "The central Z slice is 3 by 3 and the projection has 36 RGBA bytes.",
+      "limits": "CPU projection of sampled grids."
+    },
+    "field": {
+      "headers": ["minvex/Field.h"],
+      "settings": ["lv::FieldFrame"],
+      "schemas": ["Field.schema.json"],
+      "example": "minvex_sdk_lab",
+      "capability": "Read sampled fields and apply an explicit diffusion step.",
+      "check": "After one 0.1 s step the peak temperature is 340 K.",
+      "limits": "The diffusion example is an educational approximation."
+    },
+    "audio": {
+      "headers": ["minvex/Audio.h"],
+      "settings": ["lv::AudioVoice","lv::AudioDevice"],
+      "schemas": [],
+      "example": "minvex_sdk_lab",
+      "capability": "Analyze spectra and play spatial audio.",
+      "check": "The peak of the 1024-sample signal at 8192 Hz is 512 Hz.",
+      "limits": "Playback needs an output device. The example checks the spectrum offline."
+    },
+    "crowd": {
+      "headers": ["minvex/Crowd.h","minvex/Simulation.h"],
+      "settings": ["lv::Walker","lv::SimulationOptions"],
+      "schemas": [],
+      "example": "minvex_sdk_lab",
+      "capability": "Advance pedestrians on a navigation grid and transfer between modes.",
+      "check": "8 arrivals, 4 crossings, 4 passengers and no sampled conflicts in 17 s.",
+      "limits": "Requires simulation. Discrete samples cannot establish continuous collision freedom."
+    },
+    "review_plugins": {
+      "headers": ["minvex/ReviewPlugins.h"],
+      "settings": ["lv::MakeRobotReplayPlugin","lv::MakeFitReviewPlugin"],
+      "schemas": [],
+      "example": "minvex_sdk_adapters",
+      "capability": "Adapt robot recordings and garment contact reports to scene events.",
+      "check": "Replay and fit outputs match direct calls after seek and repeat review.",
+      "limits": "Playback requires channels bound to the rig. Fit metrics do not estimate pressure."
+    },
+    "robotics_plugin": {
+      "headers": ["minvex/DynamicsPlugins.h"],
+      "settings": ["lv::MakeRobotSimulationPlugin"],
+      "schemas": [],
+      "example": "minvex_sdk_adapters",
+      "capability": "Advance a borrowed robot simulation with fixed time steps.",
+      "check": "Joint position, velocity and simulation time match direct stepping.",
+      "limits": "Requires MuJoCo 4.1.0. Keep the world alive until registry destruction."
+    },
+    "vehicle_plugin": {
+      "headers": ["minvex/DynamicsPlugins.h"],
+      "settings": ["lv::MakeVehicleSimulationPlugin"],
+      "schemas": [],
+      "example": "minvex_sdk_adapters",
+      "capability": "Drive a borrowed car or motorcycle simulation through events.",
+      "check": "Speed, distance and load match direct stepping for both layouts.",
+      "limits": "Requires MuJoCo 4.1.0 and the vehicle component."
+    }
+  }
+}

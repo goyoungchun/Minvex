@@ -1,4 +1,16 @@
 {
+  "ifcopenshell": {
+    "version": "0.8.5",
+    "source": "https://pypi.org/project/ifcopenshell/0.8.5/",
+    "license": "LGPL-3.0 (library), see https://github.com/IfcOpenShell/IfcOpenShell",
+    "build": "Optional external IFC converter environment only. Not redistributed."
+  },
+  "cadquery-ocp-novtk": {
+    "version": "7.9.3.1.1",
+    "source": "https://pypi.org/project/cadquery-ocp-novtk/7.9.3.1.1/",
+    "license": "OCP bindings Apache-2.0, OCCT LGPL-2.1 with OCCT exception. See https://github.com/CadQuery/OCP",
+    "build": "Optional external STEP and IGES converter environment only. Not redistributed."
+  },
   "mujoco": {
     "source": "https://github.com/google-deepmind/mujoco/releases/tag/4.1.0",
     "version": "4.1.0",

@@ -1,3 +1,4 @@
+#include "../ExampleQuality.h"
 #include <minvex/Inspection.h>
 #include <minvex/ProductConfigurator.h>
 #include <minvex/Viewer.h>
@@ -450,7 +451,7 @@ int Run(std::span<const std::filesystem::path> args) {
     options.Width=Width;
     options.Height=Height;
     options.Title="Minvex Product Configurator";
-    if (inspect) { options.Quality=lv::MakeQualityProfile(lv::QualityPreset::Low); }
+    if (inspect) { options.Quality=minvex_examples::Quality(lv::QualityPreset::Low); }
     lv::Viewer viewer(options);
     const auto object=Require(viewer.AddModel(catalog.Model));
     lv::AssetRegistry accessories;
