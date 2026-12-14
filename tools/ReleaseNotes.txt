@@ -1,0 +1,25 @@
+Minvex is a lightweight C++20 graphics SDK for Windows x64 / D3D11 and macOS 14+ / Apple Silicon arm64 / Metal.
+
+Includes model import, scenes, skeletal and morph animation, particles, PBR materials, lighting and shadows, screen UI, Standalone Viewer, Embedded rendering and Editor document APIs.
+
+Native SDK archives contain static libraries, public headers, CMake package configuration, consumer examples, API documentation and dependency notices. Use a matching architecture, compiler, build configuration and C++ runtime. SHA-256 files accompany each archive. Python and Web bindings can be built from source and are not included in these native archives.
+
+The Windows archive filename includes the required MSVC compiler major.minor (for example, MSVC-19.51). Check your compiler with cl /Bv. If the versions differ, select the matching MSVC toolset or build the SDK from this release tag with your compiler.
+
+Static C++ plugins
+
+- Bind CSV or JSON recordings to scene objects and run event-driven actions. The application controls registration, time and shutdown.
+- Explore the rack, data center, geometry, site and traffic examples in `bin`. Use Window → Plugins in the Editor to configure replay and behavior.
+- Check `pluginCatalog` in `share/minvex/sdk-manifest.json` for installed components, example targets and settings. The plugin callback API and catalog format are both version 1.
+
+For data replay, request `find_package(Minvex 2.1.0 CONFIG REQUIRED COMPONENTS plugins data_binding)` and link `minvex::data_binding`. Use headers and static libraries from the same SDK and rebuild your application.
+
+The native archives include the optional robotics and vehicle C++ components. To use them, point MINVEX_MUJOCO_ROOT at the separately downloaded MuJoCo 4.1.0 SDK for your platform. See the API guide for build settings and sample controls.
+
+The SDK reads Scene v1 through v31 and UI v1 through v4. The scene writer selects the minimum version required by the features in use. Keep referenced models and resources with the scene and rebuild C++ consumers with matching headers and libraries.
+
+Building from source requires a C++20 standard library with std::jthread and std::stop_token. Each binary SDK records its compiler and runtime in share/minvex/sdk-manifest.json.
+
+The macOS binary targets Apple Silicon. Frame cadence depends on the device, scene, window visibility, OS scheduling and display callbacks. Low quality at 720p and 30 FPS is a performance target on minimum hardware.
+
+Minvex code is licensed under Apache-2.0. See LICENSE, NOTICE, and share/minvex/licenses for bundled dependency and asset notices.

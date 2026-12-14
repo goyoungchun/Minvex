@@ -1,21 +1,59 @@
 #include "PluginWorkspace.h"
+#include "core/JsonFile.h"
 #include <minvex/Behavior.h>
 #include <minvex/DataBinding.h>
 #include <cmath>
 
 namespace lv::editor {
+Result<void> PluginFile::Open(const std::filesystem::path& path) {
+    try {
+        auto json = detail::ReadJsonFile(path, limit_);
+        auto text = json.dump(2);
+        if (text.size() > limit_) text = json.dump();
+        if (text.size() > limit_) throw std::invalid_argument("Plugin JSON exceeds its byte limit.");
+        auto saved = text;
+        path_ = path;
+        Text.swap(text);
+        saved_.swap(saved);
+        return Result<void>::Success();
+    } catch (const std::exception& e) {
+        return Result<void>::Failure({ErrorCode::InvalidData,e.what(),"Choose a readable JSON file.",path});
+    }
+}
+
+Result<void> PluginFile::Save(const std::filesystem::path& path) {
+    // Saving a JSON draft does not register it or require the other inputs to be complete.
+    try {
+        if (Text.size() > limit_) throw std::invalid_argument("Plugin JSON exceeds its byte limit.");
+        (void)detail::ParseJson(Text);
+    } catch (const std::exception& e) {
+        return Result<void>::Failure({ErrorCode::InvalidData,e.what(),"Correct the JSON before saving.",path});
+    }
+    try {
+        auto saved = Text;
+        auto destination = path;
+        detail::WriteTextFile(Text, destination, limit_);
+        path_.swap(destination);
+        saved_.swap(saved);
+        return Result<void>::Success();
+    } catch (const std::exception& e) {
+        return Result<void>::Failure({ErrorCode::SceneIo,e.what(),"Choose a writable JSON file.",path});
+    }
+}
+
 PluginWorkspace::PluginWorkspace(EditorDocument& document)
     : document_(document), registry_(std::make_unique<PluginRegistry>(document.world_)) {}
 
 Result<void> PluginWorkspace::Configure(const PluginSettings& settings) {
     auto next = std::make_unique<PluginRegistry>(document_.world_);
     if (settings.Replay) {
-        auto replay = ParseDataReplay(settings.ReplayId, settings.Bindings, settings.Samples);
+        auto replay = ParseDataReplay(settings.ReplayId, settings.File(PluginInput::Bindings).Text,
+                                      settings.File(PluginInput::Samples).Text);
         if (!replay) return Result<void>::Failure(replay.Error());
         if (auto r = next->Register(std::move(replay).Value()); !r) return r;
     }
     if (settings.Behavior) {
-        auto behavior = ParseBehaviorScript(settings.BehaviorId, settings.Script);
+        auto behavior = ParseBehaviorScript(settings.BehaviorId, settings.File(PluginInput::Script).Text);
         if (!behavior) return Result<void>::Failure(behavior.Error());
         if (auto r = next->Register(std::move(behavior).Value()); !r) return r;
     }

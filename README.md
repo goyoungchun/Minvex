@@ -2,7 +2,7 @@
 
 **Minvex는 기존 애플리케이션에 3D 시각화와 시뮬레이션을 더하는 경량 C++20 SDK입니다.** 앱의 창과 실행 루프를 그대로 유지하면서 필요한 모듈만 연결하세요. 같은 장면을 독립 뷰어에서 열고 Editor에서 편집할 수 있습니다.
 
-[SDK 다운로드](https://github.com/goyoungchun/Minvex/releases/tag/v2.0.0) · [첫 실행](#설치-sdk로-첫-장면-실행) · [소스 빌드](#소스에서-빌드-및-실행) · [C++ API](docs/API.md) · [예제 찾기](docs/API.md#작업별-예제-찾기)
+[SDK 배포 목록](https://github.com/goyoungchun/Minvex/releases) · [첫 실행](#설치-sdk로-첫-장면-실행) · [소스 빌드](#소스에서-빌드-및-실행) · [C++ API](docs/API.md) · [예제 찾기](docs/API.md#작업별-예제-찾기)
 
 | [제품 분해](examples/QuickStart/CameraScene.h) | [로봇 작업대](examples/QuickStart/ProceduralScene.h) | [의상 피팅](docs/API.md#의상-피팅-검수) | [지형 측량](docs/API.md#지형-격자와-측량) |
 |---|---|---|---|
@@ -23,7 +23,7 @@
 
 | 항목 | 사양 |
 |---|---|
-| [C++ 통합](docs/API.md#sdk-연결) | Minvex 2.0.0 · C++20 · CMake 패키지 `Minvex` · 네임스페이스 `lv` |
+| [C++ 통합](docs/API.md#sdk-연결) | Minvex 2.1.0 · C++20 · CMake 패키지 `Minvex` · 네임스페이스 `lv` |
 | 실행 방식 | 독립 창 `minvex::viewer` · 앱 내부 렌더링 `minvex::embedded` · GPU 없이 모델을 검사하고 장면을 저장하는 CPU 전용 SDK |
 | 모델 입력 | [glTF·GLB·OBJ·FBX](docs/API.md#asset-로딩과-scene-구성) · IFC·STEP·IGES는 [오프라인 변환](docs/API.md#ifc와-cad-변환) 필요 |
 | [플러그인](docs/API.md#정적-플러그인과-데이터-연결) | C++ 정적 링크와 콜백 등록 · [Editor·Python·Web](docs/API.md#editor와-python-및-web에서-플러그인-사용)에서 JSON 데이터 재생과 이벤트 동작 지원 |
@@ -43,6 +43,8 @@
 대표 장면의 성능 검증 목표는 **Low 품질에서 1280×720, 30 FPS**입니다. Windows 최소 버전과 최소 CPU·GPU·메모리 사양은 미확정입니다.
 
 ## 설치 SDK로 첫 장면 실행
+
+플러그인 예제에는 **Minvex 2.1.0 이상**과 `MINVEX_BUILD_PLUGINS=ON`이 필요합니다. 2.0 SDK에는 플러그인이 없습니다. 배포 목록에 사용 환경에 맞는 버전이 없으면 [소스에서 빌드](#소스에서-빌드-및-실행)하세요.
 
 네이티브 Release SDK의 압축을 풀고 `bin/minvex_quickstart`(Windows는 `.exe`)를 실행하세요. 카메라 장면에서 `E`로 렌즈를 분해·조립하고 `Space`로 회전을 멈추거나 다시 시작합니다. 다른 모델을 열려면 실행 파일 뒤에 파일 경로를 붙이세요.
 

@@ -5,12 +5,20 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing release tag to build and publish
+        description: Release version to rehearse, verify or publish
         type: string
         required: true
-        default: v2.0.0
+        default: v2.1.0
+      dry_run:
+        description: Rehearse without a tag or release writes. Disable only to publish an existing tag.
+        type: boolean
+        default: true
+      candidate_sha:
+        description: Optional full commit SHA for rehearsal (defaults to the selected revision)
+        type: string
+        required: false
       verify_existing:
-        description: Verify archives from this revision for an existing release
+        description: Check this revision against an existing public release without publishing
         type: boolean
         default: false
 permissions:
@@ -20,10 +28,51 @@ concurrency:
   cancel-in-progress: false
 env:
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
-  RELEASE_SOURCE: ${{ inputs.verify_existing && github.sha || format('refs/tags/{0}', inputs.tag || github.ref_name) }}
-  VERIFY_EXISTING: ${{ inputs.verify_existing }}
 jobs:
+  source:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+      mode: ${{ steps.resolve.outputs.mode }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Pin a single revision for both platforms
+        id: resolve
+        shell: bash
+        env:
+          CANDIDATE: ${{ inputs.candidate_sha }}
+          MODE: ${{ inputs.verify_existing && 'verify' || inputs.dry_run && 'rehearse' || 'publish' }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]
+          sha=$(git rev-parse HEAD)
+          if [[ "$MODE" == rehearse ]]; then
+            if [[ -n "$CANDIDATE" ]]; then
+              [[ "$CANDIDATE" =~ ^[a-f0-9]{40}$ ]]
+              sha=$(git rev-parse --verify "$CANDIDATE^{commit}")
+              [[ "$sha" == "$CANDIDATE" ]]
+            fi
+          else
+            [[ -z "$CANDIDATE" ]]
+            tagged=$(git rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}")
+            if [[ "$MODE" == verify ]]; then
+              git merge-base --is-ancestor "$tagged" "$sha"
+            else
+              if [[ "$GITHUB_EVENT_NAME" == push ]]; then [[ "$sha" == "$tagged" ]]; fi
+              sha=$tagged
+            fi
+          fi
+          printf 'sha=%s\nmode=%s\n' "$sha" "$MODE" >> "$GITHUB_OUTPUT"
   sdk:
+    needs: source
+    outputs:
+      windows_sha256: ${{ steps.digest.outputs.windows }}
+      macos_sha256: ${{ steps.digest.outputs.macos }}
+    env:
+      RELEASE_SHA: ${{ needs.source.outputs.sha }}
     strategy:
       fail-fast: false
       matrix:
@@ -32,25 +81,23 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ env.RELEASE_SOURCE }}
-          fetch-depth: ${{ inputs.verify_existing && '0' || '1' }}
+          ref: ${{ env.RELEASE_SHA }}
+          persist-credentials: false
       - name: Check release tag and package versions
         shell: pwsh
         run: |
+          if ((git rev-parse HEAD) -cne $env:RELEASE_SHA) { throw 'Checkout does not match the release commit.' }
           cmake "-DRELEASE_TAG=$env:RELEASE_TAG" -P cmake/VerifyReleaseVersion.cmake
           exit $LASTEXITCODE
       - name: Prepare verified MuJoCo SDK
         shell: pwsh
         run: ./tools/PrepareMuJoCoSdk.ps1 -Destination (Join-Path $env:RUNNER_TEMP 'minvex-mujoco')
-      - name: Verify tagged source and native architecture
+      - name: Configure native SDK for the selected commit
         shell: pwsh
         run: |
           if ($IsMacOS -and (uname -m) -ne 'arm64') { throw 'macOS release requires native arm64.' }
-          if ($env:VERIFY_EXISTING -eq 'true') {
-            git merge-base --is-ancestor "refs/tags/$env:RELEASE_TAG" HEAD
-            if ($LASTEXITCODE -ne 0) { throw 'The verification revision must descend from the release tag.' }
-          }
           $options = @('-S', '.', '-B', 'out/release', '-DCMAKE_BUILD_TYPE=Release', '-DBUILD_TESTING=ON', '-DMINVEX_INSTALL_DOCS=ON',
+            "-DMINVEX_RELEASE_SHA=$env:RELEASE_SHA", "-DMINVEX_RELEASE_TAG=$env:RELEASE_TAG", '-DMINVEX_BUILD_PLUGINS=ON',
             '-DMINVEX_BUILD_EDITOR=ON', '-DMINVEX_BUILD_EXAMPLES=ON', '-DMINVEX_INSTALL_VIEWERS=ON', '-DMINVEX_INSTALL_SKILL=ON',
             '-DMINVEX_BUILD_ROBOTICS=ON', '-DMINVEX_BUILD_VEHICLES=ON')
           if ($IsMacOS) { $options += @('-DCMAKE_OSX_ARCHITECTURES=arm64', '-DCMAKE_OSX_DEPLOYMENT_TARGET=14.0') }
@@ -63,6 +110,15 @@ jobs:
         run: ctest --test-dir out/release -C Release --parallel 4 --no-tests=error --output-on-failure
       - name: Verify package checksum, relocation and independent consumers
         run: cmake -DBUILD_DIR=out/release -DCONFIG=Release -DPACKAGE=ON -DVERIFY_KOREAN_NINJA=${{ runner.os == 'Windows' }} -P cmake/VerifySdk.cmake
+      - name: Record the verified digest independently from the uploaded files
+        id: digest
+        shell: pwsh
+        run: |
+          $archives = @(Get-ChildItem -Path 'out/release/sdk-check-*/packages/*' -File |
+            Where-Object { $_.Name -match '\.(zip|tar\.gz)$' })
+          if ($archives.Count -ne 1) { throw 'Expected exactly one native SDK archive.' }
+          $hash = (Get-FileHash -LiteralPath $archives[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$($env:RUNNER_OS.ToLowerInvariant())=$hash" >> $env:GITHUB_OUTPUT
       - name: Retain SDK archives
         uses: actions/upload-artifact@v7
         with:
@@ -72,77 +128,60 @@ jobs:
             out/release/sdk-check-*/packages/*.tar.gz
             out/release/sdk-check-*/packages/*.sha256
           if-no-files-found: error
+  review:
+    needs: [source, sdk]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.source.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Test release checks without GitHub writes
+        run: python tests/Release/ReleaseTests.py
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: Minvex-*
+          path: release-assets
+          merge-multiple: false
+      - name: Check both archives and preview the exact release notes
+        env:
+          RELEASE_SHA: ${{ needs.source.outputs.sha }}
+          MODE: ${{ needs.source.outputs.mode == 'verify' && 'verify' || 'rehearse' }}
+          GH_TOKEN: ${{ needs.source.outputs.mode == 'verify' && github.token || '' }}
+          WINDOWS_SHA256: ${{ needs.sdk.outputs.windows_sha256 }}
+          MACOS_SHA256: ${{ needs.sdk.outputs.macos_sha256 }}
+        run: >-
+          python tools/Release.py --assets release-assets --tag "$RELEASE_TAG" --sha "$RELEASE_SHA" --mode "$MODE"
+          --windows-sha256 "$WINDOWS_SHA256" --macos-sha256 "$MACOS_SHA256"
   publish:
-    needs: sdk
+    needs: [source, sdk, review]
+    if: needs.source.outputs.mode == 'publish'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: refs/tags/${{ env.RELEASE_TAG }}
+          ref: ${{ needs.source.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
       - uses: actions/download-artifact@v8
         with:
           pattern: Minvex-*
           path: release-assets
-          merge-multiple: true
-      - name: Verify archives and publish new releases
+          merge-multiple: false
+      - name: Recheck the downloaded bytes and publish the existing tag
         env:
+          RELEASE_SHA: ${{ needs.source.outputs.sha }}
           GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          mapfile -d '' -t release_assets < <(find release-assets -type f \( -name '*.zip' -o -name '*.tar.gz' -o -name '*.sha256' \) -print0)
-          test "${#release_assets[@]}" -eq 4
-          while IFS= read -r -d '' checksum; do
-            (cd "$(dirname "$checksum")" && sha256sum --check "$(basename "$checksum")")
-          done < <(find release-assets -type f -name '*.sha256' -print0)
-          if [[ "$VERIFY_EXISTING" == true ]]; then
-            gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft' | grep -x false
-            exit 0
-          fi
-          cat > release-notes.txt <<'NOTES'
-          Minvex is a lightweight C++20 graphics SDK for Windows x64 / D3D11 and macOS 14+ / Apple Silicon arm64 / Metal.
-
-          Includes model import, scenes, skeletal and morph animation, particles, PBR materials, lighting and shadows, screen UI, Standalone Viewer, Embedded rendering and Editor document APIs.
-
-          Native SDK archives contain static libraries, public headers, CMake package configuration, consumer examples, API documentation and dependency notices. Use a matching architecture, compiler, build configuration and C++ runtime. SHA-256 files accompany each archive. Python and Web bindings can be built from source and are not included in these native archives.
-
-          The Windows archive filename includes the required MSVC compiler major.minor (for example, MSVC-19.51). Check your compiler with cl /Bv. If the versions differ, select the matching MSVC toolset or build the SDK from this release tag with your compiler.
-
-          New in 2.0.0
-
-          - Open a ready-to-run viewer from `bin` or use the Editor to create a self-contained project. Choose from eight examples covering a camera, a robot workcell, a flexible connector, alpine surveying, a fitting room, vehicles, port navigation and rigid-body physics.
-          - Use the included AI skill, C++ API guide and `scenes.json` to adapt an example. Run `minvex_scene_check` to inspect before-and-after PNGs, JSON measurements and an interactive HTML report at 1280 × 720.
-          - Compare two outfits with a catalog of 23 garments, shoes and accessories. Adjust body dimensions, size and fabric color, then export 150 measurement rows for 15 garments across five sizes and two body presets.
-          - Review each fit in motion. Use the on-screen controls or press `0` to stand, `1` to walk, `2` to run and `3` to sit. Press `P` to pause or resume.
-          - Drive a sports coupe or motorcycle with the included preview. Explore road grip, steering, braking, wheel contact and traction assistance in the optional MuJoCo vehicle demo.
-
-          Migrating from 1.x? Request `find_package(Minvex 2.0 CONFIG REQUIRED COMPONENTS viewer graphics)` and rebuild your application against the new headers and libraries.
-
-          The native archives include the optional robotics and vehicle C++ components. To use them, point MINVEX_MUJOCO_ROOT at the separately downloaded MuJoCo 4.1.0 SDK for your platform. See the API guide for build settings and sample controls.
-
-          The SDK reads Scene v1 through v31 and UI v1 through v4. The scene writer selects the minimum version required by the features in use. Keep referenced models and resources with the scene and rebuild C++ consumers with matching headers and libraries.
-
-          Building from source requires a C++20 standard library with std::jthread and std::stop_token. Each binary SDK records its compiler and runtime in share/minvex/sdk-manifest.json.
-
-          The macOS binary targets Apple Silicon. Frame cadence depends on the device, scene, window visibility, OS scheduling and display callbacks. Low quality at 720p and 30 FPS is a performance target on minimum hardware.
-
-          Minvex code is licensed under Apache-2.0. See LICENSE, NOTICE, and share/minvex/licenses for bundled dependency and asset notices.
-          NOTES
-          release_flags=()
-          if [[ "$RELEASE_TAG" == *-rc.* ]]; then release_flags+=(--prerelease); fi
-          git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"
-          draft_author=$(git for-each-ref --format='%(contents:trailers:key=Release-Draft-Author,valueonly)' "refs/tags/$RELEASE_TAG")
-          if release_state=$(gh release view "$RELEASE_TAG" --json author,isDraft); then
-            jq -e --arg login "$draft_author" '.isDraft and ($login == "" or .author.login == $login)' <<< "$release_state"
-            gh release upload "$RELEASE_TAG" "${release_assets[@]}" --clobber
-            gh release edit "$RELEASE_TAG" --draft=false
-            exit 0
-          fi
-          if [[ -n "$draft_author" ]]; then
-            echo "Create the draft release for $RELEASE_TAG as $draft_author before publishing." >&2
-            exit 1
-          fi
-          gh release create "$RELEASE_TAG" "${release_assets[@]}" --verify-tag \
-            --title "Minvex $RELEASE_TAG" --notes-file release-notes.txt "${release_flags[@]}"
+          WINDOWS_SHA256: ${{ needs.sdk.outputs.windows_sha256 }}
+          MACOS_SHA256: ${{ needs.sdk.outputs.macos_sha256 }}
+        run: >-
+          python tools/Release.py --assets release-assets --tag "$RELEASE_TAG" --sha "$RELEASE_SHA" --mode publish
+          --windows-sha256 "$WINDOWS_SHA256" --macos-sha256 "$MACOS_SHA256"

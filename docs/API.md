@@ -1,6 +1,6 @@
 # Minvex API
 
-**Minvex 2.0.0 · C++20 · 네임스페이스 `lv`**
+**Minvex 2.1.0 · C++20 · 네임스페이스 `lv`**
 
 **[첫 실행](../README.md) · [AI 스킬](#ai-스킬) · [에디터 템플릿](#예시-프로젝트로-시작하기) · [장면 설계와 검증](#장면-설계와-검증) · [작업별 예제](#작업별-예제-찾기) · [공개 헤더 색인](#모듈별-주요-api)**
 
@@ -110,14 +110,16 @@ cmake --build --preset windows-release --target minvex_scene_check
 ```cmake
 cmake_minimum_required(VERSION 3.24)
 project(MyViewer LANGUAGES CXX)
-find_package(Minvex 2.0.0 CONFIG REQUIRED COMPONENTS viewer graphics)
+find_package(Minvex 2.1.0 CONFIG REQUIRED COMPONENTS viewer graphics)
 include("${Minvex_DIR}/MinvexMSVCDependencies.cmake" OPTIONAL)
 add_executable(my_viewer main.cpp)
 target_compile_features(my_viewer PRIVATE cxx_std_20)
 target_link_libraries(my_viewer PRIVATE minvex::viewer)
 ```
 
-**기존 프로젝트를 2.0으로 전환할 때**는 `find_package`의 요청 버전을 `2.0.0`으로 바꾸고 `CMAKE_PREFIX_PATH`에 새 SDK 루트를 지정하세요. Minvex의 CMake 패키지는 요청 버전 이상이면서 주 버전이 같은 경우에 호환됩니다. 정확히 이 릴리스만 허용하려면 `2.0.0 EXACT`를 사용하세요. 같은 빌드의 헤더와 정적 라이브러리를 함께 교체하고, 새 빌드 폴더에서 앱과 관련 모듈을 다시 빌드합니다. [파일 형식 호환성](#저장-형식과-호환성)
+`CMAKE_PREFIX_PATH`에 SDK 루트를 지정하세요. CMake는 주 버전이 같고 요청한 버전 이상인 패키지를 선택합니다. 2.1.0만 허용하려면 `2.1.0 EXACT`를 사용하세요. SDK를 교체할 때는 같은 빌드의 헤더와 정적 라이브러리를 함께 사용하고, 새 빌드 폴더에서 앱과 관련 모듈을 다시 빌드하세요. [파일 형식 호환성](#저장-형식과-호환성)
+
+**2.0 앱을 2.1로 옮길 때** 기존 컴포넌트만 사용하는 앱은 `find_package(Minvex 2.0 CONFIG REQUIRED ...)`의 버전 조건을 유지할 수 있습니다. `2.0.0 EXACT`로 고정한 경우에는 버전 조건을 변경하세요. 2.0과 2.1의 바이너리 혼용은 지원하지 않습니다. 장면과 UI를 옮길 때는 외부 모델과 글꼴 폴더의 상대 위치를 유지하세요.
 
 | 통합 목적 | 요청할 컴포넌트 | 관련 예제 |
 |---|---|---|
@@ -145,7 +147,7 @@ target_link_libraries(my_viewer PRIVATE minvex::viewer)
 
 ### 설치된 플러그인과 실행 예제
 
-`Minvex_PLUGIN_COMPONENTS`에는 이 SDK에 넣은 플러그인 컴포넌트 이름이 들어 있습니다. 현재 환경에서 사용할 수 있는지는 `find_package(Minvex CONFIG REQUIRED COMPONENTS ...)`로 확인하세요. 동역학 어댑터는 MuJoCo가 설치되어 있어야 합니다.
+플러그인 예제에는 **Minvex 2.1.0 이상**이 필요합니다. 2.0 SDK에는 플러그인 컴포넌트가 없습니다. `Minvex_PLUGIN_COMPONENTS`가 비어 있으면 `MINVEX_BUILD_PLUGINS=ON`으로 빌드한 SDK를 선택하세요. 사용할 모듈은 `find_package(Minvex 2.1.0 CONFIG REQUIRED COMPONENTS ...)`로 요청합니다. 동역학 어댑터는 MuJoCo가 설치되어 있어야 합니다.
 
 `sdk-manifest.json`의 `pluginCatalog`는 플러그인을 제외한 빌드에서는 `null`입니다. 카탈로그 형식 `version`과 C++ 콜백 `apiVersion`은 각각 1입니다. `modules`의 키 앞에 `minvex::`를 붙이면 링크할 타깃 이름이 됩니다. 각 항목의 `headers`는 include 경로이고 `settings`는 C++ 설정 타입 또는 생성 함수입니다. `schemas`는 `examples/SdkConsumer` 기준의 JSON Schema 목록입니다. 빈 배열이면 C++ 설정이나 해당 모듈의 입력 형식을 사용하세요. `capability`, `limits`, `check`에서 지원 기능, 제약, 예제의 판정 기준을 확인할 수 있습니다.
 
@@ -185,7 +187,7 @@ python share/minvex/benchmarks/Minvex/PluginScenes.py compare windows-results ma
 `MINVEX_BUILD_PLUGINS`의 기본값은 ON입니다. 설치 SDK의 `components`에 해당 모듈이 있어야 합니다. 앱에서 직접 등록하며 DLL 검색이나 런타임 코드 로드는 지원하지 않습니다. CPU 전용 SDK에서도 동작합니다.
 
 ```cmake
-find_package(Minvex CONFIG REQUIRED COMPONENTS plugins data_binding)
+find_package(Minvex 2.1.0 CONFIG REQUIRED COMPONENTS plugins data_binding)
 include("${Minvex_DIR}/MinvexMSVCDependencies.cmake" OPTIONAL)
 target_link_libraries(my_viewer PRIVATE minvex::data_binding)
 ```
@@ -199,7 +201,13 @@ target_link_libraries(my_viewer PRIVATE minvex::data_binding)
 1. Hierarchy에서 객체를 선택하고 패널의 `User key`를 `target`으로 지정한 뒤 `Assign to selection`을 누릅니다. `EditorDocument::SetUserKey(object, key)`의 키는 장면 안에서 고유하며 128바이트 이내입니다. 빈 문자열로 해제할 수 있습니다.
 2. `Data binding`과 `Behavior script`를 펼쳐 인스턴스 ID와 JSON을 편집합니다. `Open...`으로 바인딩, 표본 배열, 동작 문서를 각각 불러올 수 있습니다. `Register enabled modules`는 선택한 모듈을 함께 검증합니다. 실패하면 기존 등록은 유지됩니다. 두 항목을 모두 해제하고 등록하면 목록을 비웁니다.
 3. 기본 설정에서 `Seconds`를 1로 두고 `Event`를 비운 채 `Apply once`를 누르면 대상의 Y축 배율이 2가 됩니다. `Event`에 `hide` 또는 `show`를 넣고 `Object key`를 `target`으로 두면 표시 상태도 바뀝니다. 적용할 때마다 시각 0에서 시작해 한 번 갱신한 뒤 정지합니다. 한 번의 실행 취소로 적용 전 장면을 복원합니다. 실행에 실패해도 변경을 되돌립니다.
-4. 장면에는 키와 적용 결과가 저장됩니다. 등록된 설정은 각 입력의 `Save as...`로 별도 저장하세요. 새 장면을 만들거나 열면 등록은 해제되고 편집 중인 입력은 남습니다.
+4. 장면에는 키와 적용 결과가 저장됩니다. 바인딩·표본·동작 JSON은 각각 `Save as...`로 저장하고, 경로가 정해진 파일은 `Save`로 갱신합니다. 등록 전에도 JSON 문법과 크기 제한을 만족하면 저장할 수 있습니다. 변경한 설정을 적용하려면 다시 등록하세요. 등록해도 미저장 파일에는 `Unsaved`가 표시됩니다. ID와 활성화 여부는 현재 세션에서만 유지됩니다.
+
+`Open...`은 교체할 JSON의 변경만 확인합니다. 장면이나 프로젝트를 바꾸거나 Editor를 종료할 때는 비활성 모듈을 포함한 모든 미저장 JSON을 확인합니다.
+
+- `Save`는 나열된 파일을 순서대로 저장합니다. 도중에 실패하거나 취소하면 전환과 종료를 중단하고 이미 저장한 파일과 남은 초안을 유지합니다.
+- `Discard`를 선택해도 새 파일을 열지 못하면 초안과 기존 등록을 유지합니다. 장면을 교체하면 등록을 해제하고 각 입력을 마지막으로 열거나 저장한 값으로 복원합니다. 둘 다 없으면 기본값을 사용합니다.
+- `Cancel`은 초안을 그대로 두고 요청한 작업을 중단합니다.
 
 **Python과 Web**에서는 아래 API를 소유 스레드에서 호출합니다. 설정과 표본은 UTF-8 JSON 문자열로 전달합니다. `MINVEX_BUILD_PLUGINS=OFF`로 빌드하면 Editor 패널과 Python의 등록·실행 API가 제외되고 Web 등록·실행 요청은 `UnsupportedFeature`를 반환합니다.
 
@@ -259,7 +267,7 @@ viewer.clearPlugins();
 [ReviewPlugins.h](../include/minvex/ReviewPlugins.h)는 로봇 기록 재생과 의상 검사를 [PluginRegistry](../include/minvex/Plugin.h)에 연결합니다. `MINVEX_BUILD_PLUGINS=ON`인 CPU와 네이티브 SDK에서 사용할 수 있습니다. 기존 C++20 타깃에 다음과 같이 연결하세요.
 
 ```cmake
-find_package(Minvex CONFIG REQUIRED COMPONENTS review_plugins)
+find_package(Minvex 2.1.0 CONFIG REQUIRED COMPONENTS review_plugins)
 include("${Minvex_DIR}/MinvexMSVCDependencies.cmake" OPTIONAL)
 target_link_libraries(my_app PRIVATE minvex::review_plugins)
 ```
@@ -381,7 +389,7 @@ tool.Redo();
 [Geometry.h](../include/minvex/Geometry.h)는 치수, 단면, 경로를 삼각형 메시로 바꿉니다. `MINVEX_BUILD_PLUGINS=ON`으로 빌드한 C++ SDK에서 사용합니다. CPU만으로 생성할 수 있고 플러그인 등록은 필요 없습니다.
 
 ```cmake
-find_package(Minvex CONFIG REQUIRED COMPONENTS geometry)
+find_package(Minvex 2.1.0 CONFIG REQUIRED COMPONENTS geometry)
 include("${Minvex_DIR}/MinvexMSVCDependencies.cmake" OPTIONAL)
 target_link_libraries(my_app PRIVATE minvex::geometry)
 ```
@@ -429,7 +437,7 @@ void AddCoolingParts(lv::Scene& scene) {
 [Visualization.h](../include/minvex/Visualization.h)의 `minvex::visualization`은 `minvex::geometry`를 포함합니다. 시간 제어가 필요하면 `minvex::timeline`도 연결하세요. 두 컴포넌트는 `MINVEX_BUILD_PLUGINS=ON`인 CPU 및 네이티브 C++ SDK에서 사용할 수 있습니다.
 
 ```cmake
-find_package(Minvex CONFIG REQUIRED COMPONENTS visualization timeline)
+find_package(Minvex 2.1.0 CONFIG REQUIRED COMPONENTS visualization timeline)
 include("${Minvex_DIR}/MinvexMSVCDependencies.cmake" OPTIONAL)
 target_link_libraries(my_app PRIVATE minvex::visualization minvex::timeline)
 ```
@@ -498,7 +506,7 @@ void AddSamples(lv::Scene& scene) {
 `MINVEX_BUILD_PLUGINS=ON`인 CPU 및 네이티브 SDK에서 세 컴포넌트를 각각 선택할 수 있습니다. 다음 예제는 기존 C++20 타깃 `my_app`에 연결합니다.
 
 ```cmake
-find_package(Minvex CONFIG REQUIRED COMPONENTS architecture gis exchange)
+find_package(Minvex 2.1.0 CONFIG REQUIRED COMPONENTS architecture gis exchange)
 include("${Minvex_DIR}/MinvexMSVCDependencies.cmake" OPTIONAL)
 target_link_libraries(my_app PRIVATE minvex::architecture minvex::gis minvex::exchange)
 ```
@@ -567,7 +575,7 @@ minvex_site --model part.json
 C++20 타깃 `my_app`에서 필요한 컴포넌트만 선택할 수 있습니다. `crowd`는 Simulation이 필요합니다. 나머지 네 컴포넌트는 Simulation 없이도 사용할 수 있습니다.
 
 ```cmake
-find_package(Minvex CONFIG REQUIRED COMPONENTS traffic crowd volume field audio)
+find_package(Minvex 2.1.0 CONFIG REQUIRED COMPONENTS traffic crowd volume field audio)
 include("${Minvex_DIR}/MinvexMSVCDependencies.cmake" OPTIONAL)
 target_link_libraries(my_app PRIVATE minvex::traffic minvex::crowd minvex::volume minvex::field minvex::audio)
 ```
@@ -2239,7 +2247,7 @@ CPython 3.12에서 `import minvex as mvx`로 C++ 엔진을 사용합니다. 아�
 
 ```sh
 python -m pip wheel . --wheel-dir out/wheels
-python -m pip install --no-index --find-links out/wheels --force-reinstall minvex==2.0.0
+python -m pip install --no-index --find-links out/wheels --force-reinstall minvex==2.1.0
 python python/examples/viewer.py examples/assets/MorphRibbon.gltf --frames 60
 ```
 
@@ -2526,7 +2534,7 @@ macOS Metal 경로는 macOS 14.0 이상·Apple Silicon arm64를 대상으로 함
 
 ## 저장 형식과 호환성
 
-SDK 버전과 파일 형식 버전은 독립적입니다. **Minvex 2.0.0은 Scene v1–v31을 읽습니다.** 저장할 때는 사용하는 기능에 필요한 버전 중 가장 높은 버전을 기록합니다. 다른 앱과 장면을 교환할 때는 해당 앱이 파일에 기록된 버전을 읽을 수 있는지 확인하세요.
+SDK 버전과 파일 형식 버전은 독립적입니다. **Minvex 2.1.0은 Scene v1–v31을 읽습니다.** 저장할 때는 사용하는 기능에 필요한 버전 중 가장 높은 버전을 기록합니다. 다른 앱과 장면을 교환할 때는 해당 앱이 파일에 기록된 버전을 읽을 수 있는지 확인하세요.
 
 | 형식 | 읽기 | 저장 기준 |
 |---|---|---|

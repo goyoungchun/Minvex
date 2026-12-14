@@ -1,10 +1,81 @@
 #include "EditorUI.h"
-#include "core/JsonFile.h"
-#include <minvex/DataBinding.h>
 #include <imgui.h>
 #include <misc/cpp/imgui_stdlib.h>
 
 namespace lv::editor {
+namespace {
+std::string PluginPath(const std::filesystem::path& path) {
+    const auto text = path.generic_u8string();
+    return {text.begin(), text.end()};
+}
+}
+
+bool EditorUI::RegisterPlugins() {
+    if (!Report(plugins_.Configure(pluginDraft_))) return false;
+    pluginNeedsRegistration_ = false;
+    status_ = "Plugin registration updated.";
+    return true;
+}
+
+std::optional<std::filesystem::path> EditorUI::PickPluginFile(const PluginFile& file, FilePickerMode mode) {
+    const auto& path = file.Path();
+    FilePickerRequest request{mode, FilePickerFilter::Json, path.empty() ? directory_ : path.parent_path(),
+        path.empty() ? file.DefaultName : PluginPath(path.filename()), file.Label};
+    const auto result = picker_ ? picker_(request) : nativeFiles_.Choose(request);
+    controls_.Reset();
+    if (!Report(result) || !result.Value() || result.Value()->empty()) return std::nullopt;
+    return result.Value()->front();
+}
+
+void EditorUI::RequestOpenPlugin(PluginInput input, const std::filesystem::path& path) {
+    if (pending_ != Action::None) return;
+    pluginInput_ = input;
+    Ask(Action::OpenPlugin, path);
+}
+
+bool EditorUI::SavePluginFile(PluginFile& file, bool saveAs) {
+    auto path = file.Path();
+    if (saveAs || path.empty()) {
+        auto chosen = PickPluginFile(file, FilePickerMode::Save);
+        if (!chosen) return false;
+        path = *chosen;
+    }
+    // Save may run for several files in succession, including ones with no path yet.
+    auto sameFile = [&](const std::filesystem::path& other) {
+        std::error_code ec;
+        return !other.empty() && (path.lexically_normal() == other.lexically_normal()
+            || std::filesystem::equivalent(path, other, ec));
+    };
+    bool inUse = sameFile(Document.Path()) || sameFile(UiDocumentPath());
+    for (const auto& other : pluginDraft_.Files) {
+        if (&other != &file && sameFile(other.Path())) inUse = true;
+    }
+    if (inUse) {
+        ShowError({ErrorCode::SceneIo,"Another open document is using this file.",
+                   "Choose a different JSON file with Save as.",path});
+        return false;
+    }
+    if (!Report(file.Save(path))) return false;
+    directory_ = path.parent_path();
+    status_ = "Saved " + PluginPath(path.filename());
+    return true;
+}
+
+std::span<PluginFile> EditorUI::PendingPluginFiles() {
+    if (pending_ == Action::OpenPlugin) return {&pluginDraft_.File(pluginInput_), 1};
+    return pluginDraft_.Files;
+}
+
+void EditorUI::ListUnsavedPlugins() {
+    ImGui::TextUnformatted("Save these JSON files before continuing?");
+    ImGui::PushTextWrapPos(ImGui::GetFontSize() * 40);
+    for (const auto& file : PendingPluginFiles()) {
+        if (file.Dirty()) ImGui::BulletText("%s  /  %s", file.Label,
+            file.Path().empty() ? "Choose a location" : PluginPath(file.Path()).c_str());
+    }
+    ImGui::PopTextWrapPos();
+}
+
 void EditorUI::PluginPanel() {
     if (!pluginPanel_) return;
     if (!ImGui::Begin("Plugins", &pluginPanel_)) { ImGui::End(); return; }
@@ -18,7 +89,7 @@ void EditorUI::PluginPanel() {
             for (const auto& dep : row.Dependencies) ImGui::BulletText("Requires %s", dep.c_str());
         }
     } else ImGui::TextDisabled("No modules registered");
-    ImGui::TextWrapped("Register the enabled modules, then apply once. Save each JSON separately to reuse it.");
+    ImGui::TextWrapped("Register the enabled modules to apply them. Save each JSON separately. IDs and enabled modules are session settings.");
 
     ImGui::SeparatorText("Scene object");
     const auto selected = Document.Selection();
@@ -29,58 +100,49 @@ void EditorUI::PluginPanel() {
         if (ImGui::Button("Assign to selection")) Report(Document.SetUserKey(selected,pluginKey_),selected);
     } else ImGui::TextWrapped("Select an object to assign the key used in the JSON.");
 
-    auto field = [&](const char* title, const char* name, std::string& text, std::size_t limit) {
-        ImGui::PushID(title);
-        ImGui::TextUnformatted(title);
-        if (ImGui::InputTextMultiline("##source",&text,{-1,ImGui::GetTextLineHeight()*7},
-                                      ImGuiInputTextFlags_AllowTabInput)) pluginDirty_ = true;
-        const bool open = ImGui::Button("Open...");
-        ImGui::SameLine();
-        ImGui::BeginDisabled(pluginDirty_);
-        const bool save = ImGui::Button("Save as...");
-        ImGui::EndDisabled();
-        if (open || save) {
-            FilePickerRequest request{open ? FilePickerMode::Open : FilePickerMode::Save,
-                FilePickerFilter::Json, directory_, name, title};
-            const auto result = picker_ ? picker_(request) : nativeFiles_.Choose(request);
-            controls_.Reset();
-            if (Report(result) && result.Value() && !result.Value()->empty()) {
-                const auto& path = result.Value()->front();
-                try {
-                    if (open) {
-                        text = detail::ReadJsonFile(path,limit).dump(2);
-                        pluginDirty_ = true;
-                    } else detail::WriteTextFile(text,path,limit);
-                    directory_ = path.parent_path();
-                    status_ = open ? "Loaded plugin draft." : "Saved plugin settings.";
-                } catch (const std::exception& e) {
-                    ShowError({open ? ErrorCode::InvalidData : ErrorCode::SceneIo,e.what(),{},path});
-                }
-            }
+    auto& draft = pluginDraft_;
+    auto field = [&](PluginInput input) {
+        auto& file = draft.File(input);
+        ImGui::PushID(file.Label);
+        ImGui::TextUnformatted(file.Label);
+        if (ImGui::InputTextMultiline("##source",&file.Text,{-1,ImGui::GetTextLineHeight()*7},
+                                      ImGuiInputTextFlags_AllowTabInput)) pluginNeedsRegistration_ = true;
+        if (ImGui::Button("Open...")) {
+            if (auto path = PickPluginFile(file, FilePickerMode::Open)) RequestOpenPlugin(input, *path);
         }
+        ImGui::SameLine();
+        if (ImGui::Button("Save as...")) SavePluginFile(file, true);
+        if (!file.Path().empty()) {
+            ImGui::SameLine();
+            if (ImGui::Button("Save")) SavePluginFile(file, false);
+        }
+        if (file.Dirty()) {
+            ImGui::SameLine();
+            ImGui::TextUnformatted("Unsaved");
+        }
+        if (!file.Path().empty()) ImGui::TextDisabled("%s", PluginPath(file.Path()).c_str());
         ImGui::PopID();
     };
 
     ImGui::SeparatorText("Settings");
-    auto& draft = pluginDraft_;
-    if (ImGui::Checkbox("Data replay",&draft.Replay)) pluginDirty_ = true;
+    if (ImGui::Checkbox("Data replay",&draft.Replay)) pluginNeedsRegistration_ = true;
     if (draft.Replay && ImGui::TreeNode("Data binding")) {
-        if (ImGui::InputText("Replay ID",&draft.ReplayId)) pluginDirty_ = true;
-        field("Bindings","bindings.json",draft.Bindings,MaxDataFileBytes);
-        field("Samples","samples.json",draft.Samples,MaxDataFileBytes);
+        if (ImGui::InputText("Replay ID",&draft.ReplayId)) pluginNeedsRegistration_ = true;
+        field(PluginInput::Bindings);
+        field(PluginInput::Samples);
         ImGui::TreePop();
     }
-    if (ImGui::Checkbox("Event behavior",&draft.Behavior)) pluginDirty_ = true;
+    if (ImGui::Checkbox("Event behavior",&draft.Behavior)) pluginNeedsRegistration_ = true;
     if (draft.Behavior && ImGui::TreeNode("Behavior script")) {
-        if (ImGui::InputText("Behavior ID",&draft.BehaviorId)) pluginDirty_ = true;
-        field("Script","behavior.json",draft.Script,1024*1024);
+        if (ImGui::InputText("Behavior ID",&draft.BehaviorId)) pluginNeedsRegistration_ = true;
+        field(PluginInput::Script);
         ImGui::TreePop();
     }
-    if (ImGui::Button("Register enabled modules") && Report(plugins_.Configure(draft))) {
-        pluginDirty_ = false;
-        status_ = "Plugin registration updated.";
+    if (ImGui::Button("Register enabled modules")) RegisterPlugins();
+    if (pluginNeedsRegistration_) ImGui::TextWrapped("Register changes to enable Apply.");
+    for (const auto& file : draft.Files) {
+        if (file.Dirty()) ImGui::BulletText("Unsaved: %s",file.Label);
     }
-    if (pluginDirty_) ImGui::TextWrapped("Register changes to enable Apply and Save as.");
 
     ImGui::SeparatorText("Run from time zero");
     ImGui::InputDouble("Seconds",&pluginSeconds_,0,0,"%.3f");
@@ -88,7 +150,7 @@ void EditorUI::PluginPanel() {
     ImGui::InputText("Object key",&pluginEvent_.ObjectKey);
     ImGui::InputDouble("Value",&pluginEvent_.Value);
     ImGui::TextWrapped("Leave Event blank for time only. Undo restores the scene.");
-    ImGui::BeginDisabled(pluginDirty_ || (!draft.Replay && !draft.Behavior) || Document.IsEditing());
+    ImGui::BeginDisabled(pluginNeedsRegistration_ || (!draft.Replay && !draft.Behavior) || Document.IsEditing());
     if (ImGui::Button("Apply once") && Report(plugins_.Apply(pluginSeconds_,pluginEvent_)))
         status_ = "Applied plugin settings to the scene.";
     ImGui::EndDisabled();

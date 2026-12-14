@@ -355,13 +355,22 @@ void EditorUI::StatusBar() {
         if (width>=310) {
             const bool uiDirty=Viewport.Ui.History().Value().Dirty;
             const bool dirty=Document.IsDirty();
+#if MINVEX_EDITOR_PLUGINS
+            const bool pluginDirty=pluginDraft_.HasUnsavedFiles();
+#else
+            constexpr bool pluginDirty=false;
+#endif
+            const bool unsaved=dirty || uiDirty || pluginDirty;
             ImGui::SameLine(width-142);
-            if (Button(dirty || uiDirty ? Icon::Save : Icon::Check,
-                dirty && uiDirty ? "Scene + UI" : dirty ? "Unsaved" : uiDirty ? "Unsaved UI" : "All saved",
-                dirty ? "Save scene" : uiDirty ? "Open UI Designer to save UI" : "No unsaved changes",
-                Tone::Quiet,dirty || uiDirty ? Amber : Aqua,132)) {
+            if (Button(unsaved ? Icon::Save : Icon::Check,
+                dirty && uiDirty ? "Scene + UI" : dirty ? "Unsaved" : uiDirty ? "Unsaved UI" : pluginDirty ? "Unsaved JSON" : "All saved",
+                dirty ? "Save scene" : uiDirty ? "Open UI Designer to save UI" : pluginDirty ? "Open Plugins to save JSON" : "No unsaved changes",
+                Tone::Quiet,unsaved ? Amber : Aqua,132)) {
                 if (dirty) {if (Document.Path().empty()) {FileDialog(Dialog::Save);}else {Save(Document.Path());}}
                 else if (uiDirty) {ShowPanel(Panel::Designer);}
+#if MINVEX_EDITOR_PLUGINS
+                else if (pluginDirty) {ShowPanel(Panel::Plugins);}
+#endif
             }
         }
     }

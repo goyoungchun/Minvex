@@ -5,6 +5,7 @@
 #include "EditorPreferences.h"
 #if MINVEX_EDITOR_PLUGINS
 #include "PluginWorkspace.h"
+#include <span>
 #endif
 #include <minvex/EditorDocument.h>
 #include <minvex/FitReview.h>
@@ -60,6 +61,14 @@ public:
     void RequestOpen(const std::filesystem::path& path);
     void RequestNew();
     void RequestQuit();
+#if MINVEX_EDITOR_PLUGINS
+    PluginSettings& EditPlugins() { pluginNeedsRegistration_ = true; return pluginDraft_; }
+    const PluginSettings& PluginDraft() const { return pluginDraft_; }
+    bool RegisterPlugins();
+    void RequestOpenPlugin(PluginInput input, const std::filesystem::path& path);
+    bool HasPendingPlugins() const noexcept { return pluginPrompt_; }
+    bool NeedsPluginRegistration() const noexcept { return pluginNeedsRegistration_; }
+#endif
     bool SaveUi(const std::filesystem::path& path);
     void RequestLoadUi(const std::filesystem::path& path);
     const std::filesystem::path& UiDocumentPath() const noexcept {return uiSavedPath_;}
@@ -86,7 +95,12 @@ public:
 private:
 #if MINVEX_EDITOR_PLUGINS
     void PluginPanel();
-    bool pluginPanel_ = false, pluginDirty_ = true;
+    std::span<PluginFile> PendingPluginFiles();
+    void ListUnsavedPlugins();
+    bool SavePluginFile(PluginFile& file, bool saveAs);
+    std::optional<std::filesystem::path> PickPluginFile(const PluginFile& file, FilePickerMode mode);
+    bool pluginPanel_ = false, pluginNeedsRegistration_ = true, pluginPrompt_ = false;
+    PluginInput pluginInput_ = PluginInput::Bindings;
     PluginWorkspace plugins_{Document};
     PluginSettings pluginDraft_;
     std::string pluginKey_ = "target";
@@ -119,7 +133,7 @@ private:
     std::filesystem::path uiPendingPath_,uiSavedPath_;
     std::string uiSavePath_="screen.mvxui.json";
     bool uiAllowQuit_=false;
-    enum class Action { None, New, Open, QuickOpen, Project, Example, Quit } pending_ = Action::None;
+    enum class Action { None, New, Open, QuickOpen, Project, Example, Quit, OpenPlugin } pending_ = Action::None;
     enum class Dialog { None, Import, Open, QuickOpen, Project, Save, PoseFull, PosePartial, PoseLoad, QualitySave, QualityLoad, TelemetryJson, TelemetryCsv } dialog_ = Dialog::None;
     std::filesystem::path directory_ = std::filesystem::current_path(), openPath_;
     std::string error_, status_ = "Ready";
@@ -280,7 +294,8 @@ private:
     JointId bone_ = NoJoint;
     detail::CameraController controls_;
     void ApplyPending();
-    void Ask(Action action);
+    void ExecutePending();
+    void Ask(Action action, const std::filesystem::path& path = {}, std::string_view key = {});
     void FileDialog(Dialog type,std::string_view key={});
     void ProjectPicker();
     void TemplateGrid(bool popup);

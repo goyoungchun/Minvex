@@ -1,6 +1,7 @@
 {
   "format": "MinvexSdk",
   "version": "@PROJECT_VERSION@",
+  "release": @_sdk_release@,
   "license": "Apache-2.0",
   "licenseScope": "Minvex project-authored code; third-party works retain their own licenses.",
   "licenseFiles": ["LICENSE", "NOTICE"],

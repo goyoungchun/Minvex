@@ -104,10 +104,116 @@ void Log(const char* tag, std::uint32_t level, std::uint32_t item, const char* m
     if (level <= 1 && !(app.UI && app.UI->Viewport.ApplyingQuality())) { app.Fail(message ? message : "Editor graphics backend failure."); }
     slog_func(tag,level,item,message,line,file,nullptr);
 }
+#if MINVEX_EDITOR_PLUGINS
+void CheckPluginFileWorkflows(const std::filesystem::path& folder) {
+    using namespace lv::editor;
+    EditorUI ui;
+    ui.InitializeSession({},MINVEX_EDITOR_SAMPLE,MINVEX_EDITOR_DOCUMENTATION,false);
+    const auto input = PluginInput::Samples;
+    const auto incoming = folder/"incoming.json", saved = folder/"saved.json";
+    Require(PluginSettings{}.File(input).Save(incoming));
+    const auto& samples = ui.PluginDraft().File(input);
+    const auto& script = ui.PluginDraft().File(PluginInput::Script);
+    const auto initialScript = script.Text;
+    ui.EditPlugins().ReplayId = "sensor";
+    Require(ui.NeedsPluginRegistration() && !ui.PluginDraft().HasUnsavedFiles(),"Session ID dirtied JSON.");
+    const std::string edited = R"([{"time":0,"level":77}])";
+    ui.EditPlugins().File(input).Text = edited;
+    Require(ui.RegisterPlugins() && !ui.NeedsPluginRegistration() && samples.Dirty() && !ui.Document.IsDirty(),
+            "Registration must not mark JSON saved or change the scene.");
+    ui.RequestQuit();
+    Require(ui.HasPendingPlugins() && !ui.QuitRequested(),"Clean scene bypassed unsaved plugin protection.");
+    ui.ResolvePending(UnsavedChoice::Cancel);
+    ui.SetFilePicker([](const FilePickerRequest&) {return FilePickerResult::Success(std::nullopt);});
+    ui.RequestQuit();
+    ui.ResolvePending(UnsavedChoice::Save);
+    Require(!ui.QuitRequested() && !ui.HasPendingPlugins() && samples.Dirty() && samples.Path().empty(),
+            "Cancelling Save As must cancel quit.");
+    auto select = [&](const std::filesystem::path& path) {
+        ui.SetFilePicker([path](const FilePickerRequest&) {
+            return FilePickerResult::Success(std::vector<std::filesystem::path>{path});
+        });
+    };
+    select(folder);
+    ui.RequestOpenPlugin(input,incoming);
+    ui.ResolvePending(UnsavedChoice::Save);
+    Require(samples.Text == edited && samples.Dirty() && !ui.NeedsPluginRegistration(),
+            "Failed save replaced the registered draft.");
+    ui.RequestOpenPlugin(input,folder/"missing.json");
+    ui.ResolvePending(UnsavedChoice::Discard);
+    Require(samples.Text == edited && samples.Dirty() && !ui.NeedsPluginRegistration(),
+            "Failed Open lost the discarded draft.");
+    ui.EditPlugins().File(PluginInput::Script).Text += "\n";
+    ui.EditPlugins().Behavior = false;
+    ui.RequestOpenPlugin(input,incoming);
+    Require(ui.HasPendingPlugins(),"Open bypassed unsaved plugin protection.");
+    ui.ResolvePending(UnsavedChoice::Cancel);
+    Require(samples.Text == edited && script.Dirty(),"Cancel changed a plugin draft.");
+    select(saved);
+    ui.RequestOpenPlugin(input,incoming);
+    ui.ResolvePending(UnsavedChoice::Save);
+    Require(lv::LoadDataRecording(saved).Value().front().Values.at("level") == 77
+            && samples.Path() == incoming && !samples.Dirty() && script.Dirty()
+            && ui.NeedsPluginRegistration(),"Open did not save only the replaced input.");
+    const auto opened = samples.Text;
+    Require(ui.RegisterPlugins(),"Cannot register replacement settings.");
+    Require(ui.Document.CreateObject("Unsaved scene"));
+    ui.RequestQuit();
+    Require(!ui.HasPendingPlugins(),"Plugin prompt bypassed dirty scene confirmation.");
+    ui.ResolvePending(UnsavedChoice::Discard);
+    Require(ui.HasPendingPlugins(),"Scene confirmation bypassed plugin confirmation.");
+    ui.ResolvePending(UnsavedChoice::Cancel);
+    Require(ui.Document.IsDirty() && script.Dirty() && !ui.QuitRequested(),"Cancel lost scene edits.");
+    select(folder/"plugins.mvxscene.json");
+    ui.RequestNew();
+    ui.ResolvePending(UnsavedChoice::Save);
+    Require(!ui.Document.IsDirty() && ui.HasPendingPlugins(),"Saving the scene bypassed hidden plugin drafts.");
+    ui.ResolvePending(UnsavedChoice::Cancel);
+    ui.RequestOpen(folder/"missing.mvxscene.json");
+    ui.ResolvePending(UnsavedChoice::Discard);
+    Require(ui.Document.GetScene().Size() == 1 && script.Dirty() && !ui.NeedsPluginRegistration(),
+            "Failed scene open lost scene or plugin state.");
+    select(incoming);
+    ui.ChooseFiles(EditorFileAction::NewProject);
+    ui.ResolvePending(UnsavedChoice::Discard);
+    Require(script.Dirty() && !ui.NeedsPluginRegistration(),"Failed project switch lost plugin state.");
+    select(folder);
+    ui.ChooseFiles(EditorFileAction::NewProject);
+    ui.ResolvePending(UnsavedChoice::Cancel);
+    Require(script.Dirty() && ui.Document.GetScene().Size() == 1,"Cancelled project switch lost data.");
+    ui.ChooseFiles(EditorFileAction::NewProject);
+    ui.ResolvePending(UnsavedChoice::Discard);
+    Require(script.Text == initialScript && samples.Text == opened && !ui.PluginDraft().HasUnsavedFiles()
+            && ui.NeedsPluginRegistration() && ui.Document.GetScene().Size() == 0,
+            "Project switch did not restore only unsaved files and reset registration.");
+
+    ui.EditPlugins().File(input).Text = edited;
+    ui.EditPlugins().File(PluginInput::Script).Text += "\n";
+    ui.SetFilePicker([](const FilePickerRequest&) {return FilePickerResult::Success(std::nullopt);});
+    ui.RequestNew();
+    ui.ResolvePending(UnsavedChoice::Save);
+    Require(!samples.Dirty() && samples.Text == edited && script.Dirty() && !ui.HasPendingPlugins(),
+            "Cancelling a later save lost drafts or rolled back a completed save.");
+    select(incoming);
+    ui.RequestQuit();
+    ui.ResolvePending(UnsavedChoice::Save);
+    Require(!ui.QuitRequested() && script.Dirty() && lv::LoadDataRecording(incoming).Value().front().Values.at("level") == 77,
+            "Saving another draft to the same path overwrote the first file.");
+    select(folder/"saved-script.json");
+    ui.RequestQuit();
+    ui.ResolvePending(UnsavedChoice::Save);
+    Require(ui.QuitRequested() && !ui.PluginDraft().HasUnsavedFiles() && ui.NeedsPluginRegistration(),
+            "Save before quit should not require or perform registration.");
+    ui.Shutdown();
+}
+#endif
 void CheckEditorFileWorkflows() {
     using namespace lv::editor;
     const auto folder=std::filesystem::path(MINVEX_EDITOR_TEST_OUTPUT)/"file-workflows";
     std::filesystem::create_directories(folder);
+#if MINVEX_EDITOR_PLUGINS
+    CheckPluginFileWorkflows(folder);
+#endif
     const auto source=folder/std::filesystem::path(L"한글 sample.glb");
     std::filesystem::copy_file(MINVEX_EDITOR_SAMPLE,source,std::filesystem::copy_options::overwrite_existing);
     EditorUI ui;ui.InitializeSession({},MINVEX_EDITOR_SAMPLE,MINVEX_EDITOR_DOCUMENTATION,false);
@@ -364,6 +470,20 @@ void SmokeAfterDraw(Application& app) {
     if (app.Frames == 16) {Require(!doc.IsEditing() && doc.GetScene().GetObject(app.GizmoObject).LocalTransform.Matrix().Elements == app.GizmoMoved.Matrix().Elements && doc.Selection() == app.GizmoObject,"Escape did not cancel the Gizmo without clearing selection.");ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape,false);ImGui::GetIO().AddMouseButtonEvent(0,false);}
     if (app.Frames == 17) {Require(ui.GizmoVisible(),"Perspective Gizmo is unavailable.");const auto point=GizmoScreenPosition(app);ImGui::GetIO().AddMousePosEvent(point.x,point.y);ImGui::GetIO().AddKeyEvent(ImGuiKey_E,true);}
     if (app.Frames == 18) {Require(ui.TransformTool() == 1,"Viewport tool shortcut was blocked by Gizmo hover.");ImGui::GetIO().AddKeyEvent(ImGuiKey_E,false);std::puts("Editor transform tools: orthographic drag, grouped undo/redo, Escape rollback, perspective overlay and hovered tool shortcut passed.");}
+#if MINVEX_EDITOR_PLUGINS
+    if (app.Frames == 18) {
+        ui.EditPlugins().File(lv::editor::PluginInput::Samples).Text += "\n";
+        Require(ui.RegisterPlugins(),"Cannot register plugin draft for the exit check.");
+        ui.RequestQuit();
+        if (!ui.HasPendingPlugins()) ui.ResolvePending(lv::editor::UnsavedChoice::Discard);
+    }
+    if (app.Frames == 19) {
+        Require(!ui.QuitRequested() && ImGui::IsPopupOpen("Unsaved plugin settings"),
+                "Editor did not display the unsaved plugin settings dialog.");
+        ui.ResolvePending(lv::editor::UnsavedChoice::Cancel);
+        ImGui::ClosePopupToLevel(0,true);
+    }
+#endif
 }
 void UiAdvancedBefore(Application& app) {
     auto& ui=app.UI->Viewport.Ui;const auto file=std::filesystem::path(MINVEX_EDITOR_TEST_OUTPUT)/"ui-advanced"/"screen.mvxui.json";
@@ -603,7 +723,7 @@ int Run(const std::vector<std::string>& args) {
             else if (!args[i].starts_with("--") && app.Initial.empty()) { app.Initial = lv::detail::PathFromUtf8(args[i]); }
             else { throw std::invalid_argument("Usage: minvex_editor [model.glb | scene.mvxscene.json] [--ui screen.mvxui.json] [--assets directory] [--preferences file.json] [--frames N] [--smoke-test]\n       minvex_editor --list-templates | --create-project KEY PARENT"); }
         }
-        if (app.Smoke) {app.Limit=std::max<std::uint64_t>(19,app.Limit);}
+        if (app.Smoke) {app.Limit=std::max<std::uint64_t>(20,app.Limit);}
         Require(lv::detail::StandaloneMainThread() && lv::detail::StandaloneApplicationAvailable(),"Editor requires a standalone main-thread application.");
         sapp_desc desc{}; desc.user_data = &app; desc.init_userdata_cb = Init; desc.frame_userdata_cb = Frame;
         desc.cleanup_userdata_cb = Cleanup; desc.event_userdata_cb = Event;

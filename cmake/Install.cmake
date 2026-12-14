@@ -149,7 +149,7 @@ if(MINVEX_INSTALL_DOCS)
         string(REGEX REPLACE "!?\\[([^]\r\n]+)\\]\\(\\.\\./examples/(QuickStart|SceneStarters)/[^)]+\\)" "\\1" _sdk_api "${_sdk_api}")
         # The CPU package ships its own consumer and has no viewer executables.
         string(REGEX REPLACE "\\]\\(\\.\\./README\\.md#[^)]+\\)" "](../README.md)" _sdk_api "${_sdk_api}")
-        set(_cpu_intro "# Minvex CPU SDK\n\n[C++ API](docs/API.md) · [CPU 예제](<${_sdk_share}/examples/SdkConsumer/Cpu.cpp>) · [장면 저장](docs/API.md#모델에서-장면을-만들고-다시-열기)\n\n모델 검사와 장면 편집을 창 없이 실행하는 C++20 SDK입니다. 3D 뷰어와 화면 검증에는 네이티브 SDK가 필요합니다.\n\n")
+        set(_cpu_intro "# Minvex ${PROJECT_VERSION} CPU SDK\n\n[C++ API](docs/API.md) · [CPU 예제](<${_sdk_share}/examples/SdkConsumer/Cpu.cpp>) · [장면 저장](docs/API.md#모델에서-장면을-만들고-다시-열기)\n\n모델 검사와 장면 편집을 창 없이 실행하는 C++20 SDK입니다. 3D 뷰어와 화면 검증에는 네이티브 SDK가 필요합니다.\n\n")
         string(FIND "${_sdk_readme}" "## 라이선스" _license_offset)
         string(SUBSTRING "${_sdk_readme}" ${_license_offset} -1 _license_section)
         set(_sdk_readme "${_cpu_intro}${_license_section}")
@@ -185,6 +185,18 @@ set(_sdk_manifest_components "\"${_sdk_manifest_components}\"")
 if(MINVEX_BUILD_RENDERER)
     set(MINVEX_PACKAGE_FLAVOR native)
     string(APPEND _sdk_manifest_components ", \"graphics\"")
+endif()
+# Bind release artifacts to the revision actually checked out by each builder.
+# A regular SDK build needs neither Git nor a release tag.
+set(_sdk_release "null")
+if(DEFINED MINVEX_RELEASE_SHA OR DEFINED MINVEX_RELEASE_TAG)
+    string(LENGTH "${MINVEX_RELEASE_SHA}" _sha_length)
+    string(REPLACE "." "\\." _tag_version "${PROJECT_VERSION}")
+    if(NOT _sha_length EQUAL 40 OR NOT MINVEX_RELEASE_SHA MATCHES "^[0-9a-f]+$" OR
+       NOT MINVEX_RELEASE_TAG MATCHES "^v${_tag_version}(-rc\\.[0-9]+)?$")
+        message(FATAL_ERROR "Pass the full release commit SHA and matching Minvex release tag together.")
+    endif()
+    set(_sdk_release "{\"commit\": \"${MINVEX_RELEASE_SHA}\", \"tag\": \"${MINVEX_RELEASE_TAG}\"}")
 endif()
 configure_file("${CMAKE_CURRENT_LIST_DIR}/sdk-manifest.json.in"
     "${CMAKE_CURRENT_BINARY_DIR}/generated/sdk-manifest.json.in" @ONLY)

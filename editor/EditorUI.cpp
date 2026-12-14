@@ -145,13 +145,50 @@ void EditorUI::ReimportAsset(AssetId asset) {
     if (!Report(Document.ReimportModel(asset))) {return;}
     for (const auto& model:Document.Assets()) {if (model->Id == asset) {status_="Reimported "+Text(model->SourcePath.filename());Record(ConsoleLevel::Info,status_,model->SourcePath);for (const auto& warning:model->Warnings) {Record(ConsoleLevel::Warning,warning,model->SourcePath);}}}
 }
-void EditorUI::Ask(Action action) {if (HasImportPreview()) {Record(ConsoleLevel::Warning,"Finish or cancel Import Preview before changing the document.");return;}if (action==Action::Quit&&!uiAllowQuit_) {FinishUiEdit();if (Viewport.Ui.History().Value().Dirty) {uiPending_=UiPending::Quit;const auto path=uiSavedPath_.empty() ? std::filesystem::path("screen.mvxui.json"):uiSavedPath_;const auto text=path.u8string();uiSavePath_={text.begin(),text.end()};return;}}pending_ = action; if (!Document.IsDirty()) { ApplyPending(); } }
-void EditorUI::RequestOpen(const std::filesystem::path& path) { openPath_ = path; Ask(Action::Open); }
-void EditorUI::RequestQuickOpen(const std::filesystem::path& path) {openPath_=path;Ask(Action::QuickOpen);}
+void EditorUI::Ask(Action action, const std::filesystem::path& path, std::string_view key) {
+    if (pending_ != Action::None || HasPendingUi()) return;
+    if (HasImportPreview()) {
+        Record(ConsoleLevel::Warning,"Finish or cancel Import Preview before changing the document.");
+        return;
+    }
+    if (action == Action::Quit && !uiAllowQuit_) {
+        FinishUiEdit();
+        if (Viewport.Ui.History().Value().Dirty) {
+            uiPending_ = UiPending::Quit;
+            const auto savePath = uiSavedPath_.empty() ? std::filesystem::path("screen.mvxui.json") : uiSavedPath_;
+            const auto text = savePath.u8string();
+            uiSavePath_ = {text.begin(),text.end()};
+            return;
+        }
+    }
+    openPath_ = path;
+    exampleKey_ = key;
+    pending_ = action;
+    if (action == Action::OpenPlugin || !Document.IsDirty()) ApplyPending();
+}
+void EditorUI::RequestOpen(const std::filesystem::path& path) { Ask(Action::Open,path); }
+void EditorUI::RequestQuickOpen(const std::filesystem::path& path) { Ask(Action::QuickOpen,path); }
 void EditorUI::RequestNew() { Ask(Action::New); }
 void EditorUI::RequestQuit() { Ask(Action::Quit); }
 void EditorUI::ApplyPending() {
+#if MINVEX_EDITOR_PLUGINS
+    // Scene confirmation is complete. Opening a single JSON only replaces that input.
+    pluginPrompt_ = std::ranges::any_of(PendingPluginFiles(), &PluginFile::Dirty);
+    if (pluginPrompt_) return;
+#endif
+    ExecutePending();
+}
+void EditorUI::ExecutePending() {
     switch (pending_) {
+#if MINVEX_EDITOR_PLUGINS
+    case Action::OpenPlugin:
+        if (Report(pluginDraft_.File(pluginInput_).Open(openPath_))) {
+            pluginNeedsRegistration_ = true;
+            directory_ = openPath_.parent_path();
+            status_ = "Loaded plugin draft.";
+        }
+        break;
+#endif
     case Action::New: Document.New(); ResetProjectState(); status_ = "New Scene"; break;
     case Action::Open: OpenProjectScene(openPath_); break;
     case Action::Example:
@@ -201,19 +238,44 @@ void EditorUI::FileDialog(Dialog type,std::string_view key) {
     else if (type == Dialog::Save && !projectRoot_.empty()) {request.Directory=projectRoot_/"scenes";}
     if (type == Dialog::PoseFull || type == Dialog::PosePartial || type == Dialog::PoseLoad) {poseObject_=Document.Selection();}
     const auto selected=picker_ ? picker_(request):nativeFiles_.Choose(request);dialog_=Dialog::None;controls_.Reset();
-    if (!Report(selected)) {return;}
-    if (!selected.Value()) {if (save) {pending_=Action::None;}return;}
-    const auto paths=*selected.Value();if (paths.empty()) {return;}
+    if (!Report(selected) || !selected.Value() || selected.Value()->empty()) {
+        if (type == Dialog::Save) pending_ = Action::None;
+        return;
+    }
+    const auto& paths = *selected.Value();
     if (save) {if (SaveDialog(type,paths.front()) && type != Dialog::Save) {directory_=paths.front().parent_path();PersistPreferences();}return;}
     if (type == Dialog::QuickOpen) {RequestQuickOpen(paths.front());}
     else if (type == Dialog::Open) {RequestOpen(paths.front());}
-    else if (type == Dialog::Project) {openPath_=paths.front();exampleKey_=key;Ask(key.empty()?Action::Project:Action::Example);}
+    else if (type == Dialog::Project) {Ask(key.empty()?Action::Project:Action::Example,paths.front(),key);}
     else if (type == Dialog::PoseLoad) {Report(Document.LoadPoseFile(poseObject_,paths.front()),poseObject_);}
     else if (type == Dialog::QualityLoad) {LoadQualityProfile(paths.front());}
     else {for (const auto& path:paths) {Import(path,false);}}
 }
 void EditorUI::ChooseFiles(EditorFileAction action) {FileDialog(action == EditorFileAction::OpenModel ? Dialog::QuickOpen:action == EditorFileAction::OpenScene ? Dialog::Open:action == EditorFileAction::ImportAssets ? Dialog::Import:action == EditorFileAction::NewProject ? Dialog::Project:Dialog::Save);}
-void EditorUI::ResolvePending(UnsavedChoice choice) {if (choice == UnsavedChoice::Cancel) {pending_=Action::None;}else if (choice == UnsavedChoice::Discard) {ApplyPending();}else if (Document.Path().empty()) {FileDialog(Dialog::Save);}else {Save(Document.Path());}}
+void EditorUI::ResolvePending(UnsavedChoice choice) {
+    if (pending_ == Action::None) return;
+#if MINVEX_EDITOR_PLUGINS
+    if (pluginPrompt_) {
+        pluginPrompt_ = false;
+        if (choice == UnsavedChoice::Save) {
+            for (auto& file : PendingPluginFiles()) {
+                if (file.Dirty() && !SavePluginFile(file, false)) {
+                    pending_ = Action::None;
+                    return;
+                }
+            }
+        }
+        // Discard takes effect only once the replacement has actually succeeded.
+        if (choice == UnsavedChoice::Cancel) pending_ = Action::None;
+        else ExecutePending();
+        return;
+    }
+#endif
+    if (choice == UnsavedChoice::Cancel) pending_ = Action::None;
+    else if (choice == UnsavedChoice::Discard) ApplyPending();
+    else if (Document.Path().empty()) FileDialog(Dialog::Save);
+    else Save(Document.Path());
+}
 bool EditorUI::SaveDialog(Dialog type, const std::filesystem::path& path) {
     if (type == Dialog::Save) { return Save(path); }
     if (type == Dialog::QualitySave) {return Report(SaveQuality(qualityDraft_,path));}
@@ -228,7 +290,7 @@ Result<void> EditorUI::ApplyQualityProfile(const QualityProfile& profile) {
     auto result=Viewport.SetQuality(profile,Document.GetScene());if (result) {qualityDraft_=profile;}return result;
 }
 bool EditorUI::Save(const std::filesystem::path& path) {
-    if (!Report(Document.Save(path))) { return false; }
+    if (!Report(Document.Save(path))) { pending_ = Action::None; return false; }
     status_ = "Saved " + Text(Document.Path());
     Remember(Document.Path(),RecentKind::Scene);Record(ConsoleLevel::Info,status_,Document.Path());
     if (pending_ != Action::None) { ApplyPending(); }
@@ -1148,8 +1210,20 @@ void EditorUI::Console() {
 void EditorUI::Dialogs() {
     ProjectPicker();
     UiUnsavedDialog();
-    if (pending_ != Action::None && Document.IsDirty() && dialog_ == Dialog::None && error_.empty()) { ImGui::OpenPopup("Unsaved changes"); }
-    if (ImGui::BeginPopupModal("Unsaved changes",nullptr,ImGuiWindowFlags_AlwaysAutoResize)) {
+    const char* title = "Unsaved changes";
+    bool confirm = pending_ != Action::None && Document.IsDirty();
+#if MINVEX_EDITOR_PLUGINS
+    if (pluginPrompt_) {
+        title = "Unsaved plugin settings";
+        confirm = true;
+    }
+#endif
+    if (confirm && dialog_ == Dialog::None && error_.empty()) ImGui::OpenPopup(title);
+    if (ImGui::BeginPopupModal(title,nullptr,ImGuiWindowFlags_AlwaysAutoResize)) {
+#if MINVEX_EDITOR_PLUGINS
+        if (pluginPrompt_) ListUnsavedPlugins();
+        else
+#endif
         ImGui::TextUnformatted("Save changes before continuing?");
         if (ImGui::Button("Save")) {
             ResolvePending(UnsavedChoice::Save);ImGui::CloseCurrentPopup();

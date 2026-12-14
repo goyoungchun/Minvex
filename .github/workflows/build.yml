@@ -6,6 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      candidate_tag:
+        description: "Optional SDK rehearsal label, e.g. v2.1.0-rc.1 (no tag or release is created)"
+        type: string
+        required: false
       plugin_benchmarks:
         description: "Measure plugin scenes on both Release desktops (requires D3D11 and Metal)"
         type: boolean
@@ -86,6 +90,10 @@ jobs:
         run: python tests/Release/ValidationTests.py
       - name: Verify plugin measurement and platform checks
         run: python tests/Release/PluginSceneTests.py
+      - name: Verify SDK release rehearsal and publication safeguards
+        run: python tests/Release/ReleaseTests.py
+      - name: Verify SDK candidate evidence checks
+        run: python tests/Release/CandidateTests.py
       - name: Build CPU-only CPython wheel to seed the shared CMake cache
         run: python -m pip wheel . --no-deps --wheel-dir out/wheels-cpu -C cmake.define.MINVEX_BUILD_RENDERER=OFF
       - name: Install CPU-only wheel and check its renderer configuration
@@ -111,12 +119,43 @@ jobs:
           name: Minvex-Python-${{ runner.os }}-${{ runner.arch }}-cp312
           path: out/wheels/minvex-*.whl
           if-no-files-found: error
+  sdk-plan:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      variants: ${{ steps.plan.outputs.variants }}
+    steps:
+      - uses: actions/checkout@v6
+      - id: plan
+        shell: bash
+        env:
+          TAG: ${{ inputs.candidate_tag }}
+          REHEARSE: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[verify-sdk]') }}
+        run: |
+          set -euo pipefail
+          if [[ "$REHEARSE" == true ]]; then
+            TAG="v$(jq -r .release tests/Acceptance.json)-rc.1"
+          fi
+          if [[ -n "$TAG" ]]; then
+            cmake "-DRELEASE_TAG=$TAG" -P cmake/VerifyReleaseVersion.cmake
+            echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+            echo 'variants=["ON","OFF"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'variants=["ON"]' >> "$GITHUB_OUTPUT"
+          fi
   build:
+    needs: sdk-plan
+    env:
+      CANDIDATE_TAG: ${{ needs.sdk-plan.outputs.tag }}
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest]
         configuration: [Debug, Release]
+        plugins: ${{ fromJSON(needs.sdk-plan.outputs.variants) }}
+        exclude:
+          - configuration: Debug
+            plugins: 'OFF'
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
@@ -129,7 +168,13 @@ jobs:
       - name: Configure
         shell: pwsh
         run: |
-          $options = @('-S', '.', '-B', 'out/ci', '-DCMAKE_BUILD_TYPE=${{ matrix.configuration }}', '-DBUILD_TESTING=ON')
+          $options = @('-S', '.', '-B', 'out/ci', '-DCMAKE_BUILD_TYPE=${{ matrix.configuration }}', '-DBUILD_TESTING=ON',
+            '-DMINVEX_BUILD_PLUGINS=${{ matrix.plugins }}')
+          if ($env:CANDIDATE_TAG) {
+            if ((git rev-parse HEAD) -cne $env:GITHUB_SHA -or (git status --porcelain)) { throw 'Candidate checkout changed.' }
+            if ($IsMacOS -and (uname -m) -ne 'arm64') { throw 'Apple Silicon runner required.' }
+            $options += @("-DMINVEX_RELEASE_SHA=$env:GITHUB_SHA", "-DMINVEX_RELEASE_TAG=$env:CANDIDATE_TAG")
+          }
           if ('${{ matrix.configuration }}' -eq 'Release') {
             $options += @('-DMINVEX_BUILD_ROBOTICS=ON', '-DMINVEX_BUILD_VEHICLES=ON',
               '-DMINVEX_BUILD_EDITOR=ON', '-DMINVEX_BUILD_EXAMPLES=ON', '-DMINVEX_INSTALL_DOCS=ON',
@@ -142,7 +187,7 @@ jobs:
       - name: Build C++ and HLSL/Metal shaders
         run: cmake --build out/ci --config ${{ matrix.configuration }} --parallel 4
       - name: CPU regression tests (desktop smoke is opt-in)
-        run: ctest --test-dir out/ci --build-config ${{ matrix.configuration }} --parallel 4 --no-tests=error --output-on-failure
+        run: ctest --test-dir out/ci --build-config ${{ matrix.configuration }} --parallel 4 --no-tests=error --output-on-failure --output-junit "${{ github.workspace }}/out/ci/contracts.xml"
       - uses: actions/checkout@v6
         if: runner.os == 'Windows' && matrix.configuration == 'Debug'
         with:
@@ -159,22 +204,33 @@ jobs:
           exit $LASTEXITCODE
       - name: Install, relocate and verify an independent SDK consumer (Debug)
         if: matrix.configuration == 'Debug'
-        run: cmake -DBUILD_DIR=out/ci -DCONFIG=${{ matrix.configuration }} -P cmake/VerifySdk.cmake
+        run: cmake -DBUILD_DIR=out/ci -DCONFIG=Debug -DCANDIDATE_EVIDENCE=${{ needs.sdk-plan.outputs.tag && 'ON' || 'OFF' }} -P cmake/VerifySdk.cmake
       - uses: actions/setup-python@v7
         if: matrix.configuration == 'Release' && inputs.plugin_benchmarks
         with:
           python-version: '3.12'
       - name: Package, checksum, extract and verify the actual SDK archive (Release)
         if: matrix.configuration == 'Release'
-        run: cmake -DBUILD_DIR=out/ci -DCONFIG=Release -DPACKAGE=ON -DRUN_SCENE_BENCHMARK=ON -DRUN_PLUGIN_BENCHMARKS=${{ inputs.plugin_benchmarks && 'ON' || 'OFF' }} -DVERIFY_KOREAN_NINJA=${{ runner.os == 'Windows' }} -P cmake/VerifySdk.cmake
+        run: >-
+          cmake -DBUILD_DIR=out/ci -DCONFIG=Release -DPACKAGE=ON -DRUN_SCENE_BENCHMARK=ON
+          -DCANDIDATE_EVIDENCE=${{ needs.sdk-plan.outputs.tag && 'ON' || 'OFF' }}
+          -DRUN_PLUGIN_BENCHMARKS=${{ inputs.plugin_benchmarks && matrix.plugins == 'ON' && 'ON' || 'OFF' }}
+          -DVERIFY_KOREAN_NINJA=${{ runner.os == 'Windows' && matrix.plugins == 'ON' }} -P cmake/VerifySdk.cmake
+      - name: Retain verified installed SDK evidence
+        if: needs.sdk-plan.outputs.tag
+        uses: actions/upload-artifact@v4
+        with:
+          name: Minvex-evidence-${{ runner.os }}-${{ matrix.configuration }}-${{ matrix.plugins }}
+          path: out/ci/evidence/
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
-        if: always() && matrix.configuration == 'Release' && inputs.plugin_benchmarks
+        if: always() && matrix.configuration == 'Release' && matrix.plugins == 'ON' && inputs.plugin_benchmarks
         with:
           name: Minvex-scenes-${{ runner.os }}
           path: out/ci/sdk-check-*/scene-results/
           if-no-files-found: error
       - name: Retain SDK archives and checksums (Release only)
-        if: matrix.configuration == 'Release'
+        if: matrix.configuration == 'Release' && matrix.plugins == 'ON'
         uses: actions/upload-artifact@v4
         with:
           name: Minvex-SDK-${{ runner.os }}-${{ runner.arch }}
@@ -184,9 +240,37 @@ jobs:
             out/ci/sdk-check-*/packages/*.sha256
           if-no-files-found: error
       - name: Validate benchmark and AI evaluation tools (Windows Release only)
-        if: runner.os == 'Windows' && matrix.configuration == 'Release'
+        if: runner.os == 'Windows' && matrix.configuration == 'Release' && matrix.plugins == 'ON'
         shell: pwsh
         run: ./tests/Release/ToolChecks.ps1 -OutputRoot out/tool-checks
+  verify-candidate:
+    if: needs.sdk-plan.outputs.tag
+    needs: [sdk-plan, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: Minvex-evidence-*
+          path: evidence
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: Minvex-SDK-*
+          path: packages
+      - name: Verify one revision across both native SDKs without publishing
+        env:
+          TAG: ${{ needs.sdk-plan.outputs.tag }}
+        run: python tools/CheckCandidate.py --sha "$GITHUB_SHA" --tag "$TAG" --evidence evidence --assets packages --output candidate
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Minvex-candidate-${{ github.sha }}
+          path: candidate/
+          if-no-files-found: error
   compare-plugin-scenes:
     if: inputs.plugin_benchmarks
     needs: build

@@ -25,9 +25,10 @@ std::string DisplayPath(const fs::path& file) {
 
 void EditorUI::ResetProjectState() {
 #if MINVEX_EDITOR_PLUGINS
-    // Keep editable text, but require re-registration against a new document.
+    // This runs only after the new document has been created or opened successfully.
     Report(plugins_.Clear());
-    pluginDirty_ = true;
+    for (auto& file : pluginDraft_.Files) if (file.Dirty()) file.Discard();
+    pluginNeedsRegistration_ = true;
 #endif
     surfaceHits_.clear();
     selectedAsset_=0;
