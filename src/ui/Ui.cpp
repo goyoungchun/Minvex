@@ -2,6 +2,7 @@
 #include "NativeText.h"
 #include "UiLayout.h"
 #include "core/JsonFile.h"
+#include "core/ParseDecimal.h"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -11,10 +12,6 @@
 #include <deque>
 #include <cstring>
 #include <unordered_set>
-#if defined(__APPLE__)
-#include <cerrno>
-#include <xlocale.h>
-#endif
 
 namespace lv {
 namespace detail {
@@ -41,27 +38,6 @@ template<class T> Result<T> Fail(ErrorCode code,const char* message) {return Res
 void Require(bool condition,const char* message) {if (!condition) {throw std::invalid_argument(message);}}
 bool NumberInRange(const UiNumberInput& field,double value) {
     return std::isfinite(value)&&(!field.Minimum||value>=*field.Minimum)&&(!field.Maximum||value<=*field.Maximum);
-}
-std::optional<double> ParseNumber(const std::string& text) {
-    const auto* last=text.data()+text.size();
-#if defined(__APPLE__)
-    // The floating-point from_chars ABI is newer than the macOS 14 target.
-    struct NumericLocale {
-        locale_t Handle=newlocale(LC_NUMERIC_MASK,"C",nullptr);
-        ~NumericLocale() {if (Handle) {freelocale(Handle);}}
-    };
-    static const NumericLocale locale;
-    if (!locale.Handle) {throw std::runtime_error("Cannot initialize the C numeric locale.");}
-    char* end=nullptr;
-    errno=0;
-    const double value=strtod_l(text.c_str(),&end,locale.Handle);
-    if (end==text.c_str()||end!=last||(errno==ERANGE&&value==0)) {return std::nullopt;}
-#else
-    double value=0;
-    const auto [end,error]=std::from_chars(text.data(),last,value,std::chars_format::fixed);
-    if (error!=std::errc{}||end!=last) {return std::nullopt;}
-#endif
-    return value;
 }
 bool Utf8(std::string_view s) {
     for (std::size_t i=0;i<s.size();) {
@@ -426,7 +402,7 @@ Result<UiNumberValue> UiCanvas::GetNumberInput(UiId id) const {
         UiNumberValue result;
         result.Text=p.ReadNumber(*item);
         if (!result.Text.empty()) {
-            const auto value=ParseNumber(result.Text);
+            const auto value=detail::ParseDecimal(result.Text,std::chars_format::fixed);
             result.State=UiNumberState::Invalid;
             if (value&&NumberInRange(*item->Number,*value)) {
                 result.Value=value;

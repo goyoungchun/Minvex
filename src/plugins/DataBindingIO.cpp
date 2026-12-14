@@ -1,5 +1,6 @@
 #include "DataBindingInternal.h"
 #include "Document.h"
+#include "core/ParseDecimal.h"
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -68,14 +69,14 @@ DataRecording ReadJsonSamples(const Json& rows) {
     return samples;
 }
 
-std::vector<std::string_view> Split(std::string_view line) {
+std::vector<std::string_view> Split(std::string_view line, std::size_t lineNumber) {
     if (line.ends_with('\r')) line.remove_suffix(1);
     std::vector<std::string_view> fields;
     for (;;) {
         auto end = line.find(',');
         auto field = line.substr(0, end);
         if (fields.size() > MaxDataChannels || field.empty() || field.find_first_of("\"\r") != field.npos)
-            throw std::invalid_argument("Invalid numeric CSV field or column count.");
+            throw std::invalid_argument("Invalid field or column count on CSV line " + std::to_string(lineNumber));
         fields.push_back(field);
         if (end == line.npos) return fields;
         line.remove_prefix(end + 1);
@@ -96,25 +97,23 @@ DataRecording ReadCsv(const std::filesystem::path& path) {
     std::getline(input, header);
     std::string_view names(header);
     if (names.starts_with("\xef\xbb\xbf")) names.remove_prefix(3);
-    const auto columns = Split(names);
+    const auto columns = Split(names, 1);
     if (columns.front() != "time" || columns.size() < 2)
         throw std::invalid_argument("CSV must start with time and include at least one channel.");
     DataRecording samples;
     while (std::getline(input, line)) {
-        const auto fields = Split(line);
+        const auto lineNumber = samples.size() + 2;
+        const auto fields = Split(line, lineNumber);
         if (fields.size() != columns.size() || samples.size() >= MaxDataSamples ||
             (samples.size() + 1) * (columns.size() - 1) > MaxDataValues)
-            throw std::invalid_argument("Invalid CSV row size or sample count.");
+            throw std::invalid_argument("Invalid row size or sample count on CSV line " + std::to_string(lineNumber));
         auto& sample = samples.emplace_back();
         for (std::size_t i = 0; i < fields.size(); ++i) {
-            double value = 0;
-            auto field = fields[i];
-            const auto last = field.data() + field.size();
-            auto parsed = std::from_chars(field.data(), last, value);
-            if (parsed.ec != std::errc{} || parsed.ptr != last)
-                throw std::invalid_argument("Invalid number on CSV line " + std::to_string(samples.size() + 1));
-            if (!i) sample.Time = value;
-            else if (!sample.Values.emplace(columns[i], value).second)
+            const auto value = detail::ParseDecimal(fields[i], std::chars_format::general);
+            if (!value)
+                throw std::invalid_argument("Invalid number on CSV line " + std::to_string(lineNumber));
+            if (!i) sample.Time = *value;
+            else if (!sample.Values.emplace(columns[i], *value).second)
                 throw std::invalid_argument("Duplicate CSV channel.");
         }
     }

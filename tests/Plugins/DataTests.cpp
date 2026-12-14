@@ -1,7 +1,10 @@
 #include <minvex/DataBinding.h>
 #include <minvex/Scene.h>
+#include <clocale>
+#include <cmath>
 #include <fstream>
 #include <iostream>
+#include <limits>
 
 namespace {
 using namespace lv;
@@ -10,6 +13,39 @@ using namespace lv;
 void Write(const std::filesystem::path& path, std::string_view bytes) {
     std::ofstream output(path, std::ios::binary);
     CHECK(output << bytes);
+}
+void CsvNumbers(const std::filesystem::path& csv) {
+    // Exercise the C conversion path with a comma decimal separator before starting any threads.
+    const std::string original = std::setlocale(LC_NUMERIC, nullptr);
+#if defined(_WIN32)
+    CHECK(std::setlocale(LC_NUMERIC, "fr-FR"));
+#elif defined(__APPLE__)
+    CHECK(std::setlocale(LC_NUMERIC, "fr_FR.UTF-8"));
+#endif
+    Write(csv, "time,x,y\r\n0,-1.25,-0\r\n.5,1.,-2.5E+2\r\n"
+               "1e0,1.7976931348623157e308,4.9406564584124654e-324\r\n");
+    const auto data = LoadDataRecording(csv);
+#if defined(_WIN32) || defined(__APPLE__)
+    CHECK(std::string_view(std::localeconv()->decimal_point) == ",");
+#endif
+    CHECK(std::setlocale(LC_NUMERIC, original.c_str()));
+    CHECK(data && data.Value().size() == 3);
+    const auto& rows = data.Value();
+    CHECK(rows[0].Values.at("x") == -1.25 && std::signbit(rows[0].Values.at("y")));
+    CHECK(rows[1].Time == .5 && rows[1].Values.at("x") == 1 && rows[1].Values.at("y") == -250);
+    CHECK(rows[2].Time == 1 && rows[2].Values.at("x") == std::numeric_limits<double>::max());
+    CHECK(rows[2].Values.at("y") == std::numeric_limits<double>::denorm_min());
+
+    for (auto token : {"", " ", " 1", "1 ", "\t1", "+1", "0x1p2", "-0x1", ".", "1x", "1e", "2e-",
+                       "1e309", "-1e999", "1e-999", "nan", "-Inf", "Infinity"}) {
+        Write(csv, std::string("time,x\r\n0,1\r\n1,") + token + "\r\n");
+        const auto bad = LoadDataRecording(csv);
+        CHECK(!bad && bad.Error().Code == ErrorCode::InvalidData && bad.Error().SourcePath == csv);
+        CHECK(bad.Error().Message.find("CSV line 3") != std::string::npos);
+    }
+    Write(csv, "time,x\n1e-,42\n");
+    const auto badTime = LoadDataRecording(csv);
+    CHECK(!badTime && badTime.Error().Message.find("CSV line 2") != std::string::npos);
 }
 void Files(const std::filesystem::path& folder) {
     std::filesystem::create_directories(folder);
@@ -38,6 +74,7 @@ void Files(const std::filesystem::path& folder) {
     Write(config, std::string(MaxDataFileBytes + 1,' '));
     CHECK(LoadDataBindings(config).Error().SourcePath == config);
 
+    CsvNumbers(csv);
     Write(csv, "\xef\xbb\xbftime,power\r\n0,1\r\n1,1.2e2\r\n");
     CHECK(LoadDataRecording(csv).Value().back().Values.at("power") == 120);
     for (auto invalid : {"time,a,a\n0,1,1","time,a\n1,0","time,a\n0,1,2","time,x\n0,1\n0,2",
