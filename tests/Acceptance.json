@@ -1,7 +1,7 @@
 {
   "format": "MinvexValidationPolicy",
   "version": 1,
-  "release": "2.1.0",
+  "release": "2.2.0",
   "scope": "native C++ SDK",
   "auxiliaryGate": "N/A: CPython, WebGL2, Node.js and IFC/STEP/IGES checks are reported separately from native SDK approval by tests/RunAuxiliary.py",
   "deploymentTarget": "14.0",

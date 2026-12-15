@@ -8,10 +8,12 @@
 
 #include <cstddef>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
 #include <stdexcept>
 #include <type_traits>
+#include <unordered_map>
 
 namespace lv::detail {
 
@@ -46,6 +48,29 @@ struct MeshFallback {
     }
 };
 
+// A quality switch prepares a second renderer before retiring the first one.
+// Keep immutable buffers and their matching vertex order alive as one unit.
+struct MeshGeometry {
+    sg_buffer Vertices{},Indices{},MorphBuffer{};
+    sg_view MorphView{};
+    std::vector<sg_buffer> LodBuffers;
+    std::vector<std::uint32_t> VertexRemap;
+
+    MeshGeometry()=default;
+    MeshGeometry(const MeshGeometry&)=delete;
+    MeshGeometry& operator=(const MeshGeometry&)=delete;
+    ~MeshGeometry() {
+        if (!sg_isvalid()) {return;}
+        if (MorphView.id) {sg_destroy_view(MorphView);}
+        if (MorphBuffer.id) {sg_destroy_buffer(MorphBuffer);}
+        for (auto b:LodBuffers) {if (b.id) {sg_destroy_buffer(b);}}
+        if (Indices.id) {sg_destroy_buffer(Indices);}
+        if (Vertices.id) {sg_destroy_buffer(Vertices);}
+    }
+    void Upload(const MeshData& mesh,std::span<const MeshLod> lods,
+                std::span<const MorphTarget> morphs,sg_index_type indexType);
+};
+
 class MeshResourceCache {
     // The generated shader identifies the fixed vertex layout, including instance
     // attributes. Wireframe differs in primitive type and index format.
@@ -62,6 +87,28 @@ class MeshResourceCache {
     };
 
 public:
+    std::shared_ptr<const MeshGeometry> Geometry(const MeshData& mesh,std::span<const MeshLod> lods,
+            std::span<const MorphTarget> morphs,sg_index_type indexType,const MeshPrimitive* source) {
+        // GpuModel owns the immutable source for the lifetime of its renderers.
+        // Coarsest-first optimization can change the base vertex order when LODs
+        // are enabled. A primitive without reduced levels has only one layout.
+        const bool share=source && &mesh==&source->Geometry &&
+            (lods.empty() || (lods.data()==source->Lods.data() && lods.size()==source->Lods.size())) &&
+            morphs.size()==source->MorphTargets.size() &&
+            (morphs.empty() || morphs.data()==source->MorphTargets.data());
+        const auto layout=lods.empty() ? 0u : 1u;
+        if (share) {
+            const auto found=geometry_.find(source);
+            if (found!=geometry_.end()) {
+                if (auto existing=found->second[layout].lock()) {return existing;}
+            }
+        }
+        auto geometry=std::make_shared<MeshGeometry>();
+        geometry->Upload(mesh,lods,morphs,indexType);
+        if (share) {geometry_[source][layout]=geometry;}
+        return geometry;
+    }
+
     std::shared_ptr<sg_shader> Shader(const sg_shader_desc* desc, const char* name) {
         auto& entry = shaders_[desc];
         if (auto existing = entry.lock()) { return existing; }
@@ -126,12 +173,22 @@ public:
         return fallback;
     }
 
+    // Retire only the departing primitive, including on a failed quality swap.
+    // A full geometry scan on every frame would scale with the scene size.
+    void PruneGeometry(const MeshPrimitive* source) {
+        const auto entry=geometry_.find(source);
+        if (entry!=geometry_.end() && entry->second[0].expired() && entry->second[1].expired()) {
+            geometry_.erase(entry);
+        }
+    }
+
     void Prune() {
         std::erase_if(shaders_, [](const auto& entry) { return entry.second.expired(); });
         std::erase_if(pipelines_, [](const auto& entry) { return entry.second.expired(); });
     }
 
 private:
+    std::unordered_map<const MeshPrimitive*,std::array<std::weak_ptr<const MeshGeometry>,2>> geometry_;
     std::map<const sg_shader_desc*, std::weak_ptr<sg_shader>> shaders_;
     std::map<PipelineKey, std::weak_ptr<sg_pipeline>> pipelines_;
     std::weak_ptr<MeshFallback> fallback_;
@@ -155,9 +212,9 @@ MeshRenderer::~MeshRenderer() {
 }
 
 void MeshRenderer::RemapVertices(std::span<const Vertex> vertices, std::vector<Vertex>& output) const {
-    if (vertices.size() != vertexRemap_.size()) { throw std::logic_error("Deformed vertex count differs from the source mesh."); }
+    if (!geometry_ || vertices.size() != geometry_->VertexRemap.size()) { throw std::logic_error("Deformed vertex count differs from the source mesh."); }
     output.resize(vertices.size());
-    for (std::size_t i=0; i<vertices.size(); ++i) { output[vertexRemap_[i]] = vertices[i]; }
+    for (std::size_t i=0; i<vertices.size(); ++i) { output[geometry_->VertexRemap[i]] = vertices[i]; }
 }
 
 const sg_shader_desc* MeshRenderer::ColorShader(bool instanced) const {
@@ -191,8 +248,72 @@ const sg_shader_desc* MeshRenderer::ColorShader(bool instanced) const {
     return (skinned_ ? variants.Skinned : variants.Static)(backend);
 }
 
-void MeshRenderer::Initialize(const MeshData& mesh, bool doubleSided, bool skinned, int samples,sg_pixel_format colorFormat,bool shadow,std::span<const MeshLod> lods,std::span<const MorphTarget> morphs,[[maybe_unused]] const MeshPrimitive* source,bool extendedLighting,bool pbr,std::shared_ptr<MeshResourceCache> cache) {
-    if (vertices_.id || indices_.id || shader_.id || pipelines_[0].id) {
+void MeshGeometry::Upload(const MeshData& mesh,std::span<const MeshLod> lods,
+                          [[maybe_unused]] std::span<const MorphTarget> morphs,sg_index_type indexType) {
+    auto optimized=OptimizeMesh(mesh,lods);
+    const auto& data=optimized.Geometry;
+    VertexRemap=std::move(optimized.VertexRemap);
+    sg_buffer_desc vertexDesc{};
+    vertexDesc.data = {data.Vertices.data(), data.Vertices.size() * sizeof(Vertex)};
+    vertexDesc.label = "minvex-mesh-vertices";
+    Vertices = sg_make_buffer(vertexDesc);
+    RequireGpuResource(sg_query_buffer_state(Vertices), Vertices.id, BufferPool, "mesh vertex buffer");
+
+    sg_buffer_desc indexDesc{};
+    indexDesc.usage.index_buffer = true;
+    indexDesc.label = "minvex-mesh-indices";
+    const auto uploadIndices=[&](std::span<const std::uint32_t> indices) {
+        const auto packed=indexType==SG_INDEXTYPE_UINT16 ? PackIndices16(indices):std::vector<std::uint16_t>{};
+        indexDesc.data=indexType==SG_INDEXTYPE_UINT16 ? sg_range{packed.data(),packed.size()*sizeof(std::uint16_t)}
+                                                      : sg_range{indices.data(),indices.size()*sizeof(std::uint32_t)};
+        return sg_make_buffer(indexDesc);
+    };
+    Indices = uploadIndices(data.Indices);
+    RequireGpuResource(sg_query_buffer_state(Indices), Indices.id, BufferPool, "mesh index buffer");
+    LodBuffers.reserve(optimized.Lods.size());
+    for (const auto& level : optimized.Lods) {
+        indexDesc.label = "mesh-lod-indices";
+        const auto buffer = uploadIndices(level.Indices);
+        LodBuffers.push_back(buffer);
+        RequireGpuResource(sg_query_buffer_state(buffer), buffer.id, BufferPool, "mesh LOD index buffer");
+    }
+#if !defined(__EMSCRIPTEN__)
+    if (!morphs.empty()) {
+        const auto count=mesh.Vertices.size();
+        static_assert(sizeof(morph_delta_t)==48);
+        std::vector<morph_delta_t> deltas(morphs.size()*count);
+        for (std::size_t t=0;t<morphs.size();++t) {
+            const auto& target=morphs[t];
+            for (const auto* channel:{&target.PositionDeltas,&target.NormalDeltas,&target.TangentDeltas}) {
+                if (!channel->empty() && channel->size()!=count) {throw std::invalid_argument("Morph GPU delta count mismatch.");}
+            }
+            for (std::size_t v=0;v<count;++v) {
+                auto& delta=deltas[t*count+VertexRemap[v]];
+                const auto value=[&](const auto& channel) {
+                    const auto xyz=channel.empty() ? Vec3{}:channel[v];
+                    return ShaderVec4{xyz.X,xyz.Y,xyz.Z,0};
+                };
+                delta.position=value(target.PositionDeltas);
+                delta.normal=value(target.NormalDeltas);
+                delta.tangent=value(target.TangentDeltas);
+            }
+        }
+        sg_buffer_desc b{};
+        b.usage.storage_buffer=true;
+        b.data={deltas.data(),deltas.size()*sizeof(morph_delta_t)};
+        b.label="morph-deltas";
+        MorphBuffer=sg_make_buffer(b);
+        RequireGpuResource(sg_query_buffer_state(MorphBuffer), MorphBuffer.id, BufferPool, "morph storage buffer");
+        sg_view_desc view{};
+        view.storage_buffer.buffer=MorphBuffer;
+        MorphView=sg_make_view(view);
+        RequireGpuResource(sg_query_view_state(MorphView), MorphView.id, ViewPool, "morph storage view");
+    }
+#endif
+}
+
+void MeshRenderer::Initialize(const MeshData& mesh, bool doubleSided, bool skinned, int samples,sg_pixel_format colorFormat,bool shadow,std::span<const MeshLod> lods,std::span<const MorphTarget> morphs,const MeshPrimitive* source,bool extendedLighting,bool pbr,std::shared_ptr<MeshResourceCache> cache) {
+    if (geometry_ || shader_.id || pipelines_[0].id) {
         throw std::logic_error("MeshRenderer is already initialized.");
     }
     if (!sg_isvalid()) {
@@ -204,51 +325,17 @@ void MeshRenderer::Initialize(const MeshData& mesh, bool doubleSided, bool skinn
         ~Rollback() { if (!Committed) { Renderer.Shutdown(); } }
     } rollback{*this};
     cache_ = cache ? std::move(cache) : CreateMeshResourceCache();
-    ValidateMesh(mesh);
     extendedLighting_=extendedLighting;
     pbr_=pbr;
-    const auto optimized=OptimizeMesh(mesh,lods);const auto& data=optimized.Geometry;
-    vertexRemap_=optimized.VertexRemap;
-    const auto indexType=IndexElementBytes(mesh.Vertices.size())==2 ? SG_INDEXTYPE_UINT16:SG_INDEXTYPE_UINT32;
-
-    sg_buffer_desc vertexDesc{};
-    vertexDesc.data = {data.Vertices.data(), data.Vertices.size() * sizeof(Vertex)};
-    vertexDesc.label = "minvex-mesh-vertices";
-    vertices_ = sg_make_buffer(vertexDesc);
-    RequireGpuResource(sg_query_buffer_state(vertices_), vertices_.id, BufferPool, "mesh vertex buffer");
-
-    sg_buffer_desc indexDesc{};
-    indexDesc.usage.index_buffer = true;
-    indexDesc.label = "minvex-mesh-indices";
-    const auto uploadIndices=[&](std::span<const std::uint32_t> indices) {const auto packed=indexType==SG_INDEXTYPE_UINT16 ? PackIndices16(indices):std::vector<std::uint16_t>{};indexDesc.data=indexType==SG_INDEXTYPE_UINT16 ? sg_range{packed.data(),packed.size()*sizeof(std::uint16_t)}:sg_range{indices.data(),indices.size()*sizeof(std::uint32_t)};return sg_make_buffer(indexDesc);};
-    indices_ = uploadIndices(data.Indices);
-    RequireGpuResource(sg_query_buffer_state(indices_), indices_.id, BufferPool, "mesh index buffer");
-    lodBuffers_.reserve(optimized.Lods.size());
-    for (const auto& level : optimized.Lods) {
-        indexDesc.label = "mesh-lod-indices";
-        const auto buffer = uploadIndices(level.Indices);
-        lodBuffers_.push_back(buffer);
-        RequireGpuResource(sg_query_buffer_state(buffer), buffer.id, BufferPool, "mesh LOD index buffer");
-        lodCounts_.push_back(static_cast<int>(level.Indices.size()));
-    }
     morphCount_=morphs.size();morphVertices_=mesh.Vertices.size();
     if (morphCount_>MaxMorphTargets || (morphCount_ && (morphVertices_>16777216 || !lods.empty()))) {throw std::length_error("Morph GPU limit exceeded or incompatible reduced LOD.");}
 #if defined(__EMSCRIPTEN__)
-    webSource_=source;webRemap_=optimized.VertexRemap;
     if (morphCount_ && !source) {throw std::invalid_argument("CPU Morph requires its immutable source primitive.");}
-#else
-    if (morphCount_) {
-        static_assert(sizeof(morph_delta_t)==48);std::vector<morph_delta_t> deltas(morphCount_*morphVertices_);
-        for (std::size_t t=0;t<morphCount_;++t) {const auto& target=morphs[t];for (const auto* channel:{&target.PositionDeltas,&target.NormalDeltas,&target.TangentDeltas}) {if (!channel->empty() && channel->size()!=morphVertices_) {throw std::invalid_argument("Morph GPU delta count mismatch.");}}
-            for (std::size_t v=0;v<morphVertices_;++v) {auto& delta=deltas[t*morphVertices_+optimized.VertexRemap[v]];const auto value=[&](const auto& channel) {const auto xyz=channel.empty() ? Vec3{}:channel[v];return ShaderVec4{xyz.X,xyz.Y,xyz.Z,0};};delta.position=value(target.PositionDeltas);delta.normal=value(target.NormalDeltas);delta.tangent=value(target.TangentDeltas);}}
-        sg_buffer_desc b{};b.usage.storage_buffer=true;b.data={deltas.data(),deltas.size()*sizeof(morph_delta_t)};b.label="morph-deltas";morphBuffer_=sg_make_buffer(b);
-        RequireGpuResource(sg_query_buffer_state(morphBuffer_), morphBuffer_.id, BufferPool, "morph storage buffer");
-        sg_view_desc view{};
-        view.storage_buffer.buffer = morphBuffer_;
-        morphView_ = sg_make_view(view);
-        RequireGpuResource(sg_query_view_state(morphView_), morphView_.id, ViewPool, "morph storage view");
-    }
 #endif
+    source_=source;
+    const auto indexType=IndexElementBytes(mesh.Vertices.size())==2 ? SG_INDEXTYPE_UINT16:SG_INDEXTYPE_UINT32;
+    geometry_=cache_->Geometry(mesh,lods,morphs,indexType,source);
+    for (const auto& level:lods) {lodCounts_.push_back(static_cast<int>(level.Indices.size()));}
     skinned_ = skinned;
     doubleSided_=doubleSided;
     shader_ = UseShader(ColorShader(false), "mesh shader");
@@ -366,9 +453,11 @@ void MeshRenderer::DrawPrepared(const Mat4& model,const Mat4& viewProjection,mat
                                 bool forceUnlit,const MeshLighting& lighting) const {
     if (!pipelines_[0].id) { throw std::logic_error("Initialize MeshRenderer before drawing."); }
     mesh_params_t uniforms{};
-    uniforms.mvp = viewProjection * model;
+    uniforms.view_projection=viewProjection;
     uniforms.normal_matrix = model.NormalMatrix();
-    uniforms.model_matrix=model;uniforms.shadow_matrix=lighting.Shadow ? lighting.Shadow->ViewProjection*model:Mat4::Identity();
+    // Apply the model transform before camera and light projections in both instance
+    // and individual shaders. Pre-multiplication can move a shadow test across a texel.
+    uniforms.model_matrix=model;uniforms.shadow_matrix=lighting.Shadow ? lighting.Shadow->ViewProjection:Mat4::Identity();
     const bool blended = material.AlphaBlend && (lighting.Debug.View == DebugView::Lit || lighting.Debug.View == DebugView::Unlit);
     fragment.base_color = {material.BaseColor[0], material.BaseColor[1], material.BaseColor[2], material.BaseColor[3]};
     fragment.options.X = material.AlphaCutoff;
@@ -394,8 +483,8 @@ void MeshRenderer::DrawPrepared(const Mat4& model,const Mat4& viewProjection,mat
     fragment.terrain_normal_strength=lighting.TerrainNormalStrength;
     fragment.terrain_variation=lighting.TerrainVariation;
     sg_bindings bindings{};
-    bindings.vertex_buffers[0] = lighting.VertexOverride.id ? lighting.VertexOverride : vertices_;
-    bindings.index_buffer = lighting.Lod && lighting.Lod<=lodBuffers_.size() ? lodBuffers_[lighting.Lod-1]:indices_;
+    bindings.vertex_buffers[0] = lighting.VertexOverride.id ? lighting.VertexOverride : geometry_->Vertices;
+    bindings.index_buffer = lighting.Lod && lighting.Lod<=geometry_->LodBuffers.size() ? geometry_->LodBuffers[lighting.Lod-1]:geometry_->Indices;
     bindings.views[VIEW_base_texture] = texture.id ? texture : fallback_->View;
     bindings.samplers[SMP_base_sampler] = sampler.id ? sampler : fallback_->Linear;
     const auto terrainView=[&](sg_view view) { return view.id ? view : fallback_->View; };
@@ -433,7 +522,7 @@ void MeshRenderer::DrawPrepared(const Mat4& model,const Mat4& viewProjection,mat
         if (!cpuPalette.empty()) { palette={}; }
     }
 #else
-    if (morphCount_) {bindings.views[VIEW_morph_data]=morphView_;}
+    if (morphCount_) {bindings.views[VIEW_morph_data]=geometry_->MorphView;}
 #endif
     const bool wire=lighting.Debug.View == DebugView::Wireframe;
     if (wire) {bindings.index_buffer=edges_;}
@@ -534,7 +623,7 @@ void MeshRenderer::PrepareWireframe(const MeshData& mesh) {
     if (edges_.id) {return;}
     if (mesh.Indices.size() > static_cast<std::size_t>(INT_MAX)/2) {throw std::length_error("Wireframe index limit exceeded.");}
     std::vector<std::uint32_t> edges;edges.reserve(mesh.Indices.size()*2);
-    for (std::size_t i=0;i<mesh.Indices.size();i+=3) {const auto a=vertexRemap_.at(mesh.Indices[i]),b=vertexRemap_.at(mesh.Indices[i+1]),c=vertexRemap_.at(mesh.Indices[i+2]);edges.insert(edges.end(),{a,b,b,c,c,a});}
+    for (std::size_t i=0;i<mesh.Indices.size();i+=3) {const auto a=geometry_->VertexRemap.at(mesh.Indices[i]),b=geometry_->VertexRemap.at(mesh.Indices[i+1]),c=geometry_->VertexRemap.at(mesh.Indices[i+2]);edges.insert(edges.end(),{a,b,b,c,c,a});}
     sg_buffer_desc b{};b.usage.index_buffer=true;b.data={edges.data(),edges.size()*sizeof(std::uint32_t)};b.label="debug-wireframe-indices";
     for (int i = 0; i < 2; ++i) {
         if (wirePipelines_[i].id) { continue; }
@@ -556,10 +645,11 @@ void MeshRenderer::PrepareWireframe(const MeshData& mesh) {
     edgeIndexCount_ = static_cast<int>(edges.size());
 }
 void MeshRenderer::Inspect(std::vector<DebugResource>& r) const {
-    InspectBuffer(r,morphBuffer_,"Morph deltas");
-    InspectBuffer(r,vertices_,"Mesh vertices");InspectBuffer(r,indices_,"Mesh triangle indices");InspectBuffer(r,edges_,"Wireframe edge indices");
+    if (!geometry_) {return;}
+    InspectBuffer(r,geometry_->MorphBuffer,"Morph deltas");
+    InspectBuffer(r,geometry_->Vertices,"Mesh vertices");InspectBuffer(r,geometry_->Indices,"Mesh triangle indices");InspectBuffer(r,edges_,"Wireframe edge indices");
     if (fallback_) {InspectImage(r,fallback_->Image,"Fallback white");InspectImage(r,fallback_->NormalArray,"Fallback flat normal");}
-    for (auto b:lodBuffers_) {InspectBuffer(r,b,"LOD indices");}InspectShader(r,instanceShader_,"mesh_instances");for (auto p:instancePipelines_) {InspectPipeline(r,p,"Static instancing");}
+    for (auto b:geometry_->LodBuffers) {InspectBuffer(r,b,"LOD indices");}InspectShader(r,instanceShader_,"mesh_instances");for (auto p:instancePipelines_) {InspectPipeline(r,p,"Static instancing");}
     InspectShader(r,shadowInstanceShader_,"shadow_instances");for (auto p:shadowInstancePipelines_) {InspectPipeline(r,p,"Shadow instancing");}
     InspectShader(r,shader_,skinned_ ? "skin":"mesh");InspectShader(r,shadowShader_,skinned_ ? "shadow_skin":"shadow_mesh");
     for (auto p:doubleSidedPipelines_) {InspectPipeline(r,p,"Double-sided mesh pipeline");}for (auto p:doubleSidedShadowPipelines_) {InspectPipeline(r,p,"Double-sided shadow pipeline");}for (auto p:pipelines_) {InspectPipeline(r,p,"Mesh winding pipeline");}for (auto p:wirePipelines_) {InspectPipeline(r,p,"Wireframe winding pipeline");}for (auto p:shadowPipelines_) {InspectPipeline(r,p,"Shadow winding pipeline");}
@@ -568,8 +658,8 @@ void MeshRenderer::Inspect(std::vector<DebugResource>& r) const {
 
 void MeshRenderer::DrawShadow(const Mat4& model,const Mat4& lightViewProjection,const MaterialAsset& material,sg_view texture,sg_sampler sampler,std::span<const Mat4> palette,const MeshLighting& instances,ShaderVec4 radial,sg_pipeline& activePipeline) const {
     if (!shadowShader_.id) {throw std::logic_error("Shadow pipeline was not prepared.");}
-    sg_bindings b{};b.vertex_buffers[0]=instances.VertexOverride.id ? instances.VertexOverride : vertices_;b.index_buffer=indices_;b.views[VIEW_mask_texture]=texture.id ? texture:fallback_->View;b.samplers[SMP_mask_sampler]=sampler.id ? sampler:fallback_->Linear;
-    shadow_params_t params{};params.light_mvp=lightViewProjection*model;params.shadow_world=model;shadow_material_t mask{};mask.shadow_mask={material.AlphaCutoff,material.BaseColor[3],0,0};mask.shadow_origin_range=radial;
+    sg_bindings b{};b.vertex_buffers[0]=instances.VertexOverride.id ? instances.VertexOverride : geometry_->Vertices;b.index_buffer=geometry_->Indices;b.views[VIEW_mask_texture]=texture.id ? texture:fallback_->View;b.samplers[SMP_mask_sampler]=sampler.id ? sampler:fallback_->Linear;
+    shadow_params_t params{};params.light_view_projection=lightViewProjection;params.shadow_world=model;shadow_material_t mask{};mask.shadow_mask={material.AlphaCutoff,material.BaseColor[3],0,0};mask.shadow_origin_range=radial;
     mask.section_plane={instances.Section.X,instances.Section.Y,instances.Section.Z,instances.Section.W};
 #if defined(__EMSCRIPTEN__)
     const auto cpuPalette=palette.size()>ShaderSkinJoints ? palette : std::span<const Mat4>{};
@@ -578,7 +668,7 @@ void MeshRenderer::DrawShadow(const Mat4& model,const Mat4& lightViewProjection,
         if (!cpuPalette.empty()) { palette={}; }
     }
 #else
-    if (morphCount_) {b.views[VIEW_morph_data]=morphView_;}
+    if (morphCount_) {b.views[VIEW_morph_data]=geometry_->MorphView;}
 #endif
     const bool instanced=instances.InstanceCount>0;
     if (instanced) {b.vertex_buffers[1]=instances.Instances;}
@@ -594,17 +684,14 @@ void MeshRenderer::DrawShadow(const Mat4& model,const Mat4& lightViewProjection,
     sg_draw(0,indexCount_,instanced ? instances.InstanceCount:1);
 }
 void MeshRenderer::Shutdown() noexcept {
-    vertexRemap_.clear();
     if (sg_isvalid()) {
 #if defined(__EMSCRIPTEN__)
         for (const auto& [key,stream]:webStreams_) {(void)key;if (stream.Buffer.id) {sg_destroy_buffer(stream.Buffer);}}
 #endif
-        if (morphView_.id) {sg_destroy_view(morphView_);}if (morphBuffer_.id) {sg_destroy_buffer(morphBuffer_);}
-        for (auto b:lodBuffers_) { if (b.id) { sg_destroy_buffer(b); } }
         if (edges_.id) { sg_destroy_buffer(edges_); }
-        if (indices_.id) { sg_destroy_buffer(indices_); }
-        if (vertices_.id) { sg_destroy_buffer(vertices_); }
     }
+    geometry_.reset();
+    if (source_) {cache_->PruneGeometry(source_);source_=nullptr;}
     pipelineRefs_.clear();
     shaderRefs_.clear();
     fallback_.reset();
@@ -612,18 +699,16 @@ void MeshRenderer::Shutdown() noexcept {
     pipelines_[0] = pipelines_[1] = {};
     shadowPipelines_[0] = shadowPipelines_[1] = {};
     shadowShader_ = {};
-    morphView_={};morphBuffer_={};morphCount_=morphVertices_=0;
+    morphCount_=morphVertices_=0;
 #if defined(__EMSCRIPTEN__)
-    webStreams_.clear();webRemap_.clear();webSource_=nullptr;
+    webStreams_.clear();
 #endif
     shader_ = {};
-    indices_ = {};
-    vertices_ = {};
     indexCount_ = 0;
     edges_={};wirePipelines_[0]=wirePipelines_[1]={};edgeIndexCount_=0;
     doubleSidedPipelines_[0]=doubleSidedPipelines_[1]={};doubleSidedShadowPipelines_[0]=doubleSidedShadowPipelines_[1]={};
     for (auto& winding : blendPipelines_) { winding[0] = winding[1] = {}; }
-    lodBuffers_.clear();lodCounts_.clear();instanceShader_={};instancePipelines_[0]=instancePipelines_[1]={};
+    lodCounts_.clear();instanceShader_={};instancePipelines_[0]=instancePipelines_[1]={};
     shadowInstanceShader_={};shadowInstancePipelines_[0]=shadowInstancePipelines_[1]={};
 }
 
@@ -662,7 +747,7 @@ void SkinWebVertex(Vertex& vertex,std::span<const Mat4> palette) {
 }
 
 sg_buffer MeshRenderer::WebDeformation(const MeshLighting& lighting,std::span<const Mat4> cpuPalette) const {
-    if (!webSource_) { throw std::logic_error("Web deformation requires its immutable source primitive."); }
+    if (!source_) { throw std::logic_error("Web deformation requires its immutable source primitive."); }
     const auto key=std::pair{lighting.Object,lighting.Node};
     auto entry=webStreams_.find(key);
     if (entry==webStreams_.end()) {
@@ -689,11 +774,11 @@ sg_buffer MeshRenderer::WebDeformation(const MeshLighting& lighting,std::span<co
     const auto frame=sg_query_stats().prev_frame.frame_index;
     if (stream.Frame==frame) { return stream.Buffer; }
     if (!cpuPalette.empty() || stream.Vertices.empty() || !std::ranges::equal(stream.Weights,lighting.MorphWeights)) {
-        const auto morphed=morphCount_ ? EvaluateMorph(*webSource_,lighting.MorphWeights) : MeshData{};
-        const auto& vertices=morphCount_ ? morphed.Vertices : webSource_->Geometry.Vertices;
+        const auto morphed=morphCount_ ? EvaluateMorph(*source_,lighting.MorphWeights) : MeshData{};
+        const auto& vertices=morphCount_ ? morphed.Vertices : source_->Geometry.Vertices;
         stream.Vertices.resize(morphVertices_);
         for (std::size_t i=0;i<morphVertices_;++i) {
-            auto& vertex=stream.Vertices[webRemap_[i]];
+            auto& vertex=stream.Vertices[geometry_->VertexRemap[i]];
             vertex=vertices[i];
             if (!cpuPalette.empty()) { SkinWebVertex(vertex,cpuPalette); }
         }

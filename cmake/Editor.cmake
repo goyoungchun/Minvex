@@ -103,17 +103,37 @@ elseif(WIN32)
     target_link_libraries(minvex_editor_ui PRIVATE shell32)
 endif()
 minvex_configure_target(minvex_editor_ui)
-add_executable(minvex_editor editor/Main.cpp)
+function(minvex_add_editor target)
+    add_executable(${target} editor/Main.cpp)
+    target_include_directories(${target} PRIVATE src runtime/standalone)
+    target_link_libraries(${target} PRIVATE minvex_editor_ui minvex_renderer minvex_imgui minvex_sokol_app)
+    if(WIN32)
+        target_link_libraries(${target} PRIVATE d3d11 comctl32)
+    endif()
+    target_compile_definitions(${target} PRIVATE
+        MINVEX_EDITOR_SAMPLE=u8"${PROJECT_SOURCE_DIR}/examples/assets/SharedBox.glb"
+        MINVEX_EDITOR_ANIMATION_SAMPLE=u8"${PROJECT_SOURCE_DIR}/examples/assets/AnimatedRibbon.gltf"
+        MINVEX_EDITOR_DOCUMENTATION=u8"${PROJECT_SOURCE_DIR}/README.md"
+        MINVEX_EDITOR_ASSET_FIXTURES=u8"${PROJECT_SOURCE_DIR}/tests/Fixtures"
+        MINVEX_EDITOR_TEST_OUTPUT=u8"${PROJECT_BINARY_DIR}/test-output/editor")
+    minvex_configure_target(${target})
+endfunction()
+minvex_add_editor(minvex_editor)
 set_target_properties(minvex_editor PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/bin")
-target_include_directories(minvex_editor PRIVATE src runtime/standalone)
-target_link_libraries(minvex_editor PRIVATE minvex_editor_ui minvex_renderer minvex_imgui minvex_sokol_app)
-if(WIN32)
-    target_link_libraries(minvex_editor PRIVATE d3d11)
+
+if(BUILD_TESTING AND MINVEX_ENABLE_RENDER_SMOKE_TEST)
+    # Exercise the same event handler and draw loop without installing input automation.
+    minvex_add_editor(minvex_editor_input_tests)
+    target_compile_definitions(minvex_editor_input_tests PRIVATE MINVEX_EDITOR_INPUT_TESTS)
+    target_include_directories(minvex_editor_input_tests PRIVATE tests/Editor)
+    add_test(NAME editor.input.imgui COMMAND minvex_editor_input_tests --imgui)
+    add_test(NAME editor.input.scale COMMAND minvex_editor_input_tests --scale)
+    add_test(NAME editor.input.recovery COMMAND minvex_editor_input_tests --recovery)
+    set_tests_properties(editor.input.recovery PROPERTIES TIMEOUT 180 LABELS "editor;desktop;input" RUN_SERIAL TRUE)
+    set_tests_properties(editor.input.scale PROPERTIES TIMEOUT 180 LABELS "editor;desktop;input" RUN_SERIAL TRUE)
+    set_tests_properties(editor.input.imgui PROPERTIES TIMEOUT 180 LABELS "editor;desktop;input" RUN_SERIAL TRUE)
+    if(WIN32)
+        add_test(NAME editor.input.win32 COMMAND minvex_editor_input_tests --win32)
+        set_tests_properties(editor.input.win32 PROPERTIES TIMEOUT 180 LABELS "editor;desktop;input" RUN_SERIAL TRUE)
+    endif()
 endif()
-target_compile_definitions(minvex_editor PRIVATE
-    MINVEX_EDITOR_SAMPLE=u8"${PROJECT_SOURCE_DIR}/examples/assets/SharedBox.glb"
-    MINVEX_EDITOR_ANIMATION_SAMPLE=u8"${PROJECT_SOURCE_DIR}/examples/assets/AnimatedRibbon.gltf"
-    MINVEX_EDITOR_DOCUMENTATION=u8"${PROJECT_SOURCE_DIR}/README.md"
-    MINVEX_EDITOR_ASSET_FIXTURES=u8"${PROJECT_SOURCE_DIR}/tests/Fixtures"
-    MINVEX_EDITOR_TEST_OUTPUT=u8"${PROJECT_BINARY_DIR}/test-output/editor")
-minvex_configure_target(minvex_editor)

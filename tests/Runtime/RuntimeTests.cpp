@@ -2,8 +2,11 @@
 #include <minvex/Viewer.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <thread>
 #if defined(_WIN32)
+#include "NativeCadence.h"
 #include <sokol_app.h>
 #include <sokol_gfx.h>
 #include <windows.h>
@@ -14,6 +17,55 @@ using namespace test;
 namespace {
 void Require(const lv::Result<void>& result) { if (!result) { throw std::runtime_error(result.Error().Message); } }
 bool Same(lv::Vec3 a, lv::Vec3 b) { return Near(a.X,b.X) && Near(a.Y,b.Y) && Near(a.Z,b.Z); }
+
+#if defined(_WIN32)
+void CheckNativeCadence() {
+    lv::detail::NativeCadence ticks;
+    double now=0;
+    ticks.Observe(now);
+    for (int i=0;i<8;++i) {ticks.Observe(now+=1./60);}
+    for (int i=0;i<12;++i) {
+        // A 4 ms return still leaves about 12 ms before the next scene is due.
+        Check(ticks.Observe(now+=.004)>.012,"early VSync wake waits for the scene instead of blitting");
+        ticks.Observe(now+=.0127);
+        ticks.Observe(now+=.0333);
+        ticks.Observe(now+=1./60);
+    }
+    for (int hz:{120,144,30}) {
+        for (int i=0;i<8;++i) {ticks.Observe(now+=1./hz);}
+        Check(std::abs(ticks.Observe(now+=1./hz)-1./hz)<1e-6,"estimate follows refresh changes");
+    }
+    Check(std::abs(ticks.Observe(now+1)-1./60)<1e-6,"resume discards stale refresh history");
+}
+
+int CheckViewerRate(int target) {
+    lv::ViewerOptions options;
+    options.Quality=lv::MakeQualityProfile(lv::QualityPreset::Low);
+    options.Quality.Overrides.TargetFps=target;
+    options.VSync=false;
+    lv::Viewer viewer(options);
+    Check(bool(viewer.AddModel(Fixture("SharedBox.glb"))),"pacing fixture loads");
+    lv::ViewerRunOptions run;
+    run.FrameLimit=16;
+    double elapsed=0;
+    std::uint64_t callbacks=0;
+    run.OnFrame=[&](auto& v,const lv::ViewerFrameInfo& frame) {
+        if (!callbacks) {
+            const auto state=v.GetQuality();
+            Check(state && state.Value().Effective && state.Value().Effective->TargetFps==target,
+                  "Viewer preserves the requested rate without VSync");
+        } else {
+            elapsed+=frame.DeltaTimeSeconds;
+        }
+        Check(frame.FrameNumber==callbacks++,"cached ticks never advance the frame number");
+    };
+    const auto result=viewer.Run(run);
+    Check(result && callbacks==run.FrameLimit,"rate check completes a full frame sequence");
+    if (target) {Check(elapsed>=.49,"30 FPS does not run 15 updates ahead of their deadlines");}
+    std::printf("Target %d: %llu callbacks, %.3f ms of elapsed updates\n",target,callbacks,elapsed*1000);
+    return Finish();
+}
+#endif
 
 int CheckResourcePools() {
     auto low = lv::MakeQualityProfile(lv::QualityPreset::Low);
@@ -49,10 +101,22 @@ int CheckResourcePools() {
         if (frame.FrameNumber == 0) {
             std::vector<lv::ObjectId> extra;
             for (int i = 0; i < 6; ++i) { extra.push_back(scene.AddModel(std::make_shared<lv::ModelAsset>(equipment))); }
+            // Replacing the renderer used to duplicate 160 live buffers. The
+            // 46-model scene itself needs only 184, so this switch must fit.
+            Require(v.SetQuality(alternate));
+            const auto shared = v.GetRenderDebugInfo().Value().GpuPools.Buffers;
+            Check(shared.Used == 184 && shared.Peak == 184 && shared.Capacity == 340,
+                  "quality changes reuse resident mesh buffers within the configured pool");
+            Require(v.SetQuality(low));
+            // 86 distinct models require 344 buffers even with full sharing.
+            for (int i = 0; i < 40; ++i) { extra.push_back(scene.AddModel(std::make_shared<lv::ModelAsset>(equipment))); }
             const auto failed = v.SetQuality(alternate);
             Check(!failed && failed.Error().Code == lv::ErrorCode::InsufficientResource &&
                 failed.Error().Message.find("340/340") != std::string::npos &&
                 v.GetQuality().Value().Requested == low, "quality failure retains the previous configuration and reports the configured pool count");
+            const auto restored = v.GetRenderDebugInfo().Value().GpuPools.Buffers;
+            Check(restored.Used == shared.Used && restored.Peak == 340,
+                  "failed switch releases only the candidate's extra buffers");
             for (auto id : extra) { scene.RemoveObject(id); }
         } else {
             const auto debug = v.GetRenderDebugInfo().Value();
@@ -79,6 +143,9 @@ int main(int argc, char* argv[]) {
     if (argc != 2) { return 2; }
     const std::string mode(argv[1]);
     if (mode == "resource-pools") { return CheckResourcePools(); }
+#if defined(_WIN32)
+    if (mode=="pacing-30" || mode=="pacing-unlimited") {return CheckViewerRate(mode=="pacing-30" ? 30:0);}
+#endif
     const bool animated = mode == "animation" || mode == "animation-manual";
     lv::ViewerOptions viewerOptions;
 #if defined(_WIN32)
@@ -87,7 +154,13 @@ int main(int argc, char* argv[]) {
     unsigned delivered=0;
     constexpr unsigned messageCount=48;
     std::jthread messages;
-    if (mode == "pacing" || mode == "pacing-vsync") {
+    const bool pointer=mode=="pacing-input";
+    const bool pacing=pointer || mode=="pacing" || mode=="pacing-vsync";
+    if (mode=="pacing-vsync") {CheckNativeCadence();}
+    using Clock=std::chrono::steady_clock;
+    std::atomic<Clock::time_point> sent{};
+    double latencyMs=-1;
+    if (pacing) {
         viewerOptions.VSync=mode=="pacing-vsync";
         viewerOptions.Quality=lv::MakeQualityProfile(lv::QualityPreset::Low);
         viewerOptions.Quality.Overrides.TargetFps=5;
@@ -106,12 +179,22 @@ int main(int argc, char* argv[]) {
     bool consume = false, throwInput = false, recursive = false;
     lv::ViewerRunOptions options;
     options.FrameLimit = 3;
+#if defined(_WIN32)
+    // Allow for coarse Windows sleep granularity on the input producer.
+    if (pointer) {options.FrameLimit=6;}
+#endif
     if (mode == "telemetry") {options.FrameLimit=80;}
     options.AdvanceAnimations = mode != "animation-manual";
     double expectedTime = .5;
     options.OnInput = [&](lv::Viewer& v, const lv::ViewerInputEvent& event) {
 #if defined(_WIN32)
         ++inputEvents;
+        if (pointer && event.Type==lv::ViewerInputType::MouseMove && latencyMs<0) {
+            const auto start=sent.load();
+            if (start!=Clock::time_point{}) {
+                latencyMs=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
+            }
+        }
 #endif
         if (recursive && event.Key == lv::ViewerKey::Space) {
             const auto reentered = v.ProcessInput(event);
@@ -123,10 +206,20 @@ int main(int argc, char* argv[]) {
     };
     options.OnFrame = [&](lv::Viewer& v, const lv::ViewerFrameInfo& info) {
 #if defined(_WIN32)
-        if ((mode == "pacing" || mode == "pacing-vsync") && info.FrameNumber == 0) {
+        if (pacing && info.FrameNumber == 0) {
             Check(sg_add_commit_listener({[](void* data) {++*static_cast<std::uint64_t*>(data);},&commits}),
                 "watch D3D11 swapchain submissions across FPS-capped callbacks");
-            if (mode == "pacing") {
+            if (pointer) {
+                const auto window=static_cast<HWND>(const_cast<void*>(sapp_win32_get_hwnd()));
+                messages=std::jthread([window,&delivered,&sent] {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(40));
+                    sent.store(Clock::now());
+                    for (;delivered<messageCount;++delivered) {
+                        if (!PostMessageW(window,WM_MOUSEMOVE,0,MAKELPARAM(100+delivered,80))) {break;}
+                        std::this_thread::sleep_for(std::chrono::milliseconds(3));
+                    }
+                });
+            } else if (mode == "pacing") {
                 // Synchronous window queries must not each submit a cached frame.
                 const auto window = static_cast<HWND>(const_cast<void*>(sapp_win32_get_hwnd()));
                 messages = std::jthread([window,&delivered] {
@@ -229,10 +322,15 @@ int main(int argc, char* argv[]) {
     if (closer.joinable()) { closer.request_stop(); closer.join(); }
     Check(!viewer.IsRunning(),"Run returns with running state cleared");
 #if defined(_WIN32)
-    if (mode == "pacing" || mode == "pacing-vsync") {
+    if (pacing) {
         if (messages.joinable()) {
             messages.join();
-            Check(delivered==messageCount,"synchronous window messages are serviced while waiting for a scene frame");
+            Check(delivered==messageCount,"window messages are serviced while waiting for a scene frame");
+        }
+        if (pointer) {
+            std::printf("First pointer callback after %.3f ms\n",latencyMs);
+            Check(inputEvents>=messageCount && latencyMs>=0 && latencyMs<150,
+                  "pointer input reaches OnInput before the next 5 FPS deadline");
         }
         std::printf("%s: %llu callbacks, %llu submissions, %llu input events\n",
                     mode.c_str(),callbacks,commits,inputEvents);
@@ -240,6 +338,8 @@ int main(int argc, char* argv[]) {
         Check(telemetry && telemetry.Value().Frames.TotalRenderedFrames == callbacks,
             "cached swapchain blits are not counted as new scene frames");
         if (mode=="pacing-vsync") {Check(commits>callbacks,"unsubmitted VSync ticks still fill the discard swapchain");}
+        else if (pointer) {Check(commits>=callbacks && commits<callbacks+messageCount/4,
+                "pointer moves during a wait do not cause a stream of cached presents");}
         else {Check(commits>=callbacks&&commits<callbacks*10,"timer wakeups do not repeatedly submit cached swapchains");}
     }
 #endif
@@ -250,7 +350,7 @@ int main(int argc, char* argv[]) {
         Require(viewer.SetCamera(lv::Camera{}));
     } else {
         Check(result.HasValue(),result ? "standalone run succeeds" : result.Error().Message.c_str());
-        if (mode != "close") { Check(callbacks == (mode == "telemetry" ? 80u:3u),"frame limit uses the Run entry snapshot"); }
+        if (mode != "close") { Check(callbacks == (mode == "telemetry" ? 80u:mode=="pacing-input" ? 6u:3u),"frame limit uses the Run entry snapshot"); }
     }
     if (mode == "telemetry") {
         const auto t=viewer.GetTelemetry();Check(t && !t.Value().Live && t.Value().Frames.SampleCount > 0,"last telemetry snapshot survives graphics cleanup and is marked historical");

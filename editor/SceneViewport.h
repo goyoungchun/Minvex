@@ -24,7 +24,14 @@ public:
     int OutputWidth() const noexcept {return width_;}
     int OutputHeight() const noexcept {return height_;}
     std::optional<SurfaceHit> PickSurface(const Scene& scene, ViewportSize image, float x, float y, ObjectId object = NoObject) const;
-    Result<void> SetDebugOptions(const DebugOptions& o) {return surface_.SetDebugOptions(o);}
+    Result<void> SetDebugOptions(const DebugOptions& o) {
+        const bool changed=o!=surface_.Debug();
+        auto result=surface_.SetDebugOptions(o);
+        // A debugger toggle is an explicit request for a new view. Wake the
+        // next frame once, then resume the selected profile's usual cadence.
+        if (result && changed) surface_.ResetPacing();
+        return result;
+    }
     Result<void> SetDebugDraw(const DebugDraw& d);
     Result<void> SetTerrainDraw(const DebugDraw& d);
     Result<void> SetPhysicsDraw(const DebugDraw& d);

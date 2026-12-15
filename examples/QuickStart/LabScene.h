@@ -1,6 +1,9 @@
 #pragma once
 #include "Studio.h"
 #include "../SdkConsumer/LabData.h"
+#ifdef MINVEX_PROFILE_LAB
+#include "platform/FrameProfiling.h"
+#endif
 
 namespace lab {
 using namespace lv;
@@ -190,6 +193,9 @@ struct Junction {
     }
     ObjectId district=NoObject;
     void Update(Scene& scene,double fraction=1.) {
+#ifdef MINVEX_PROFILE_LAB
+        lv::detail::ProfileScope update(lv::detail::FramePhase::SceneUpdate);
+#endif
         using Stage=Transit::Stage;
         const bool commit=fraction>=1.;
         auto between=[&](Vec3 a,Vec3 b) {
@@ -242,8 +248,15 @@ struct Junction {
             scene.SetTransform(stops[i],{{p.X,h+(go?0.f:.38f),p.Z}});
         }
     }
+    void StepTransit() {
+        if (tick!=transit.Tick) return;
+#ifdef MINVEX_PROFILE_LAB
+        lv::detail::ProfileScope simulation(lv::detail::FramePhase::Simulation);
+#endif
+        transit.Step();
+    }
     void Step(Scene& scene) {
-        if (tick==transit.Tick) transit.Step();
+        StepTransit();
         Update(scene);
     }
     double elapsed=0;
@@ -255,7 +268,7 @@ struct Junction {
             elapsed=std::max(0.,elapsed-.1);
         }
         if (elapsed>1e-10 && tick<Transit::EndTick) {
-            if (tick==transit.Tick) transit.Step();
+            StepTransit();
             Update(scene,elapsed/.1);
         }
     }

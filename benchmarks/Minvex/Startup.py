@@ -103,9 +103,10 @@ def deployment(directory):
 
 def pair(root):
     baseline, candidate = [deployment(root / role) for role in ROLES]
-    require(baseline["version"] == "2.0.0" and candidate["version"].startswith("2.1.")
+    supported = {"2.0.0": ("2.1.", "2.2."), "2.1.0": ("2.2.",)}
+    require(candidate["version"].startswith(supported.get(baseline["version"], ()))
             and baseline["toolset"] == candidate["toolset"] and baseline["models"] == candidate["models"],
-            "Expected 2.0.0 and 2.1.x with the same MSVC toolset and identical models")
+            "Expected a supported SDK upgrade with the same MSVC toolset and identical models")
     return dict(zip(ROLES, (baseline, candidate)))
 
 
@@ -218,8 +219,8 @@ def summarize(root, rounds):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--baseline", type=Path, help="Extracted Windows native 2.0.0 SDK prefix")
-    parser.add_argument("--candidate", type=Path, help="Extracted Windows native 2.1.x SDK prefix")
+    parser.add_argument("--baseline", type=Path, help="Extracted Windows native 2.0.0 or 2.1.0 SDK prefix")
+    parser.add_argument("--candidate", type=Path, help="Extracted Windows native 2.2.x SDK prefix")
     parser.add_argument("--rounds", type=int, default=6, help="Even repetitions per model per SDK")
     parser.add_argument("--output", type=Path, required=True, help="Fresh evidence directory")
     parser.add_argument("--verify", action="store_true", help="Check an existing report offline without launching apps")

@@ -52,6 +52,17 @@ int RunUiPixels() {
         renderer.Render(scene,output,frame).Value();
         Check(disjoint==read()&&disjointBytes>0&&disjointBytes<dirty.UploadedBytes/12,
               "two distant glyph rectangles upload separately and match a full GPU repaint");
+        renderer.GetUi().SetRuntimeText(id,"TRANSIT   /   4 pairs\nTime   0.1").Value();
+        renderer.Render(scene,output,frame).Value();
+        const auto labelBytes=renderer.GetRenderDebugInfo().Value().Ui.UploadedBytes;
+        renderer.GetUi().SetRuntimeText(id,"TRANSIT   /   4 pairs\nTime   0.2").Value();
+        renderer.Render(scene,output,frame).Value();
+        const auto digitBytes=renderer.GetRenderDebugInfo().Value().Ui.UploadedBytes;
+        const auto digit=read();
+        renderer.GetUi().RefreshFonts().Value();
+        renderer.Render(scene,output,frame).Value();
+        Check(digitBytes>0 && digitBytes<labelBytes/2 && digit==read(),
+              "one changed digit repaints only its pixels and matches a full upload");
         renderer.GetUi().Remove(distantId).Value();
         renderer.GetUi().SetRuntimeText(id, std::nullopt).Value();
         renderer.GetUi().Remove(alarmId).Value();

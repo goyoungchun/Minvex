@@ -130,8 +130,9 @@ install(FILES examples/Particles/Main.cpp DESTINATION "${_sdk_share}/examples/Pa
 install(FILES examples/Equipment/Main.cpp examples/Equipment/EquipmentScene.h examples/Equipment/Diagnostics.h
     DESTINATION "${_sdk_share}/examples/Equipment")
 install(DIRECTORY examples/assets/ DESTINATION "${_sdk_share}/examples/assets")
-# Keep the paired AI experiment aggregator with its source-side checks.
+# The scale experiment needs internal tracing headers and test fixtures.
 install(DIRECTORY benchmarks/ DESTINATION "${_sdk_share}/benchmarks"
+    PATTERN "ScaleBenchmark.*" EXCLUDE PATTERN "ScaleWorkloads.h" EXCLUDE PATTERN "FramePacing.py" EXCLUDE
     PATTERN "EvaluateAiUsage.ps1" EXCLUDE PATTERN "__pycache__" EXCLUDE)
 # Install only public product documentation; local planning documents stay local.
 option(MINVEX_INSTALL_DOCS "Include README and API reference in the SDK" ON)

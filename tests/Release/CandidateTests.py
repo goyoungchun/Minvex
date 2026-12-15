@@ -11,7 +11,7 @@ import CheckCandidate as check
 
 
 SHA = "b" * 40
-TAG = "v2.1.0-rc.1"
+TAG = "v2.2.0-rc.1"
 
 
 def suite(names, extra=""):
@@ -30,7 +30,7 @@ class CandidateTests(unittest.TestCase):
                 folder.mkdir()
                 enabled = plugins == "ON"
                 info = dict(system=system, processor=arch, configuration=config, flavor="native", pointerBytes=8,
-                            version="2.1.0", compiler="test", macosDeploymentTarget="14.0",
+                            version="2.2.0", compiler="test", macosDeploymentTarget="14.0",
                             release=dict(commit=SHA, tag=TAG), components=["plugins"] if enabled else [],
                             pluginCatalog={} if enabled else None)
                 (folder/"sdk-manifest.json").write_text(json.dumps(info))

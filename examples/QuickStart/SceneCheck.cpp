@@ -87,7 +87,7 @@ std::size_t Changed(const Pixels& a,const Pixels& b) {
 
 class Checks {
     Path directory_;
-    capture::NativeReadback target_{Width,Height,true};
+    capture::NativeReadback target_{Width,Height,true,true};
     lv::EmbeddedRenderer renderer_;
     lv::EmbeddedFrameOptions frame_;
     std::map<Key,double> samples_;
@@ -110,7 +110,12 @@ public:
             throw std::runtime_error("Expected a new 1280x720 frame: "+name);
         }
         auto pixels=target_.Pixels(renderer_);
-        capture::SavePng(directory_/(name+".png"),Width,Height,pixels);
+        capture::SavePng(directory_/(name+".png"),Width,Height,pixels,true);
+        // Existing quantitative checks specify linear 8-bit channel thresholds.
+        for (std::size_t i=0;i<pixels.size();i+=4) {
+            for (int c=0;c<3;++c)
+                pixels[i+c]=static_cast<std::uint8_t>(std::lround(255.f*capture::LinearChannel(pixels[i+c])));
+        }
         // Require real spatial contrast in every image, even if two different
         // blank frames would otherwise pass the before/after difference test.
         std::size_t contrast=0;

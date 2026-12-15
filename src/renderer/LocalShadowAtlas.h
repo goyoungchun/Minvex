@@ -1,4 +1,5 @@
 #pragma once
+#include "platform/FrameProfiling.h"
 #include "SceneRenderer.h"
 #include "LightMath.h"
 #include "DebugResources.h"
@@ -40,6 +41,7 @@ public:
         };
         for(const auto& l:scene.PointLights){add(l,6,[&](unsigned f){return PointShadowMatrix(l,f);});}for(const auto& l:scene.SpotLights){add(l,1,[&](unsigned){return SpotShadowMatrix(l);});}
         if(!dirty){return sampling_;}
+        ProfileScope profileLocalShadow(FramePhase::LocalShadow);
         sg_pass pass{};pass.attachments.colors[0]=colorView_;pass.attachments.depth_stencil=depthView_;pass.action.colors[0].load_action=initialized_ ? SG_LOADACTION_LOAD:SG_LOADACTION_CLEAR;pass.action.colors[0].clear_value={1,1,1,1};pass.action.colors[0].store_action=SG_STOREACTION_STORE;pass.action.depth.load_action=initialized_ ? SG_LOADACTION_LOAD:SG_LOADACTION_CLEAR;pass.action.depth.clear_value=1;pass.action.depth.store_action=SG_STOREACTION_STORE;
         sg_begin_pass(pass);
         try {

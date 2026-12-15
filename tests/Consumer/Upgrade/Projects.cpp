@@ -1,6 +1,7 @@
 #include <minvex/SceneIO.h>
 #include <minvex/Ui.h>
 #include <minvex/Version.h>
+#include <minvex/Quality.h>
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
@@ -20,6 +21,10 @@ void Check(bool condition, const char* message) {
 }
 
 void WriteProject(const fs::path& dir) {
+    auto profile=lv::MakeQualityProfile(lv::QualityPreset::High);
+    profile.Overrides.TargetFps=60;
+    profile.Overrides.Shadow=lv::ShadowMode::Pcss;
+    Require(lv::SaveQuality(profile,dir/"display.mvxquality.json"));
     lv::AssetRegistry registry;
     lv::Scene scene;
     const auto parent = scene.CreateObject("Rack");
@@ -56,6 +61,10 @@ void WriteProject(const fs::path& dir) {
 }
 
 void CheckProject(const fs::path& root, const fs::path& dir, const fs::path& output) {
+    const auto profile=Require(lv::LoadQuality(dir/"display.mvxquality.json"));
+    Check(profile.Base==lv::QualityPreset::High && profile.Overrides.TargetFps==60 &&
+          profile.Overrides.Shadow==lv::ShadowMode::Pcss,"Quality settings changed");
+    if (!output.empty()) Require(lv::SaveQuality(profile,output/"display.mvxquality.json"));
     for (const bool keyed : {false, true}) {
         const auto file = keyed ? "keyed.mvxscene.json" : "base.mvxscene.json";
         lv::AssetRegistry registry;
@@ -102,7 +111,7 @@ void CheckProject(const fs::path& root, const fs::path& dir, const fs::path& out
         if (!output.empty()) Require(ui.Save(output/file));
     }
 
-    // Also exercise the shipped v2.0.0 archives, including procedural assets.
+    // Also exercise shipped archives, including procedural assets.
     struct Example {
         const char* File;
         std::size_t Objects, Assets;
@@ -139,12 +148,12 @@ int main(int argc, char** argv) try {
     const fs::path root = argv[2];
     const auto output = root/"export";
     Check(lv::Version == EXPECT_VERSION && lv::GetBuildInfo().Version == lv::Version, "Wrong SDK headers or runtime");
-    if (mode == "write" && lv::Version == "2.0.0") {
+    if (mode == "write" && (lv::Version == "2.0.0" || lv::Version == "2.1.0")) {
         WriteProject(root);
-    } else if (mode == "upgrade" && lv::Version == "2.1.0") {
+    } else if (mode == "upgrade" && lv::Version == "2.2.0") {
         fs::create_directories(output);
         CheckProject(root, root, output);
-    } else if (mode == "reload" && lv::Version == "2.1.0") {
+    } else if (mode == "reload" && lv::Version == "2.2.0") {
         CheckProject(root, output, {});
     } else throw std::runtime_error("Mode does not match SDK");
     std::cout << "Minvex " << lv::Version << " " << mode << " passed\n";

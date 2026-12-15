@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
-# Run once per native Release build, with the v2.0.0 Git tag available locally:
+# Run once per native Release build with the matching previous Git tag available.
 # cmake -DBUILD_DIR=... -DLEGACY_SDK=... -DEXPECT_PLUGINS=ON -DRUN_DESKTOP=ON -P cmake/VerifyUpgrade.cmake
-# LEGACY_SDK is an extracted 2.0.0 SDK for the host toolchain. Only the fixture writer uses it.
+# Only the fixture writer links the extracted legacy SDK.
 if(NOT IS_DIRECTORY "${BUILD_DIR}" OR NOT IS_DIRECTORY "${LEGACY_SDK}" OR
    NOT "${EXPECT_PLUGINS}" MATCHES "^(ON|OFF)$")
     message(FATAL_ERROR "Pass BUILD_DIR, LEGACY_SDK and EXPECT_PLUGINS=ON or OFF.")
@@ -14,10 +14,27 @@ if(NOT flag)
     message(FATAL_ERROR "The candidate build does not match EXPECT_PLUGINS=${EXPECT_PLUGINS}")
 endif()
 find_package(Git REQUIRED)
-execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${source}" rev-parse "refs/tags/v2.0.0^{commit}"
+file(READ "${LEGACY_SDK}/share/minvex/sdk-manifest.json" legacy_manifest)
+string(JSON legacy GET "${legacy_manifest}" version)
+if(legacy STREQUAL "2.0.0")
+    set(commit "574cea682d938d80387aebaad1853d3c356965a4")
+    set(writer_plugins OFF)
+    set(expected_checks 106)
+elseif(legacy STREQUAL "2.1.0")
+    set(commit "2461ca490175a3f7340f54d41771dab6eef8bae4")
+    set(writer_plugins ON)
+    if(EXPECT_PLUGINS)
+        set(expected_checks 184)
+    else()
+        set(expected_checks 106)
+    endif()
+else()
+    message(FATAL_ERROR "Unsupported upgrade source ${legacy}")
+endif()
+execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${source}" rev-parse "refs/tags/v${legacy}^{commit}"
     OUTPUT_VARIABLE release OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
-if(NOT release STREQUAL "574cea682d938d80387aebaad1853d3c356965a4")
-    message(FATAL_ERROR "Unexpected v2.0.0 commit: ${release}")
+if(NOT release STREQUAL commit)
+    message(FATAL_ERROR "Unexpected v${legacy} commit: ${release}")
 endif()
 
 string(RANDOM LENGTH 8 ALPHABET 0123456789abcdef suffix)
@@ -27,7 +44,7 @@ set(examples "${root}/examples")
 set(assets "${examples}/assets")
 set(output "${root}/output")
 file(MAKE_DIRECTORY "${output}")
-message(STATUS "Testing v2.0.0 (${release}) with plugins=${EXPECT_PLUGINS} in ${root}")
+message(STATUS "Testing v${legacy} (${release}) with plugins=${EXPECT_PLUGINS} in ${root}")
 function(run)
     execute_process(COMMAND ${ARGV} WORKING_DIRECTORY "${root}" COMMAND_ECHO STDOUT
         COMMAND_ERROR_IS_FATAL ANY TIMEOUT 600)
@@ -68,11 +85,11 @@ function(build name project prefix)
     set(${name} "${build}" PARENT_SCOPE)
 endfunction()
 
-# Write on 2.0, open/save in a different directory on 2.1, then move the entire
+# Write on the released SDK, open/save on the candidate, then move the entire
 # project and read again in another process. No registry or absolute path survives.
 set(probe "${source}/tests/Consumer/Upgrade")
-build(writer "${probe}" "${LEGACY_SDK}" -DSDK_VERSION=2.0.0 -DEXPECT_PLUGINS=OFF)
-build(reader "${probe}" "${sdk}" -DSDK_VERSION=2.1.0 "-DEXPECT_PLUGINS=${EXPECT_PLUGINS}")
+build(writer "${probe}" "${LEGACY_SDK}" "-DSDK_VERSION=${legacy}" "-DEXPECT_PLUGINS=${writer_plugins}")
+build(reader "${probe}" "${sdk}" -DSDK_VERSION=2.2.0 "-DEXPECT_PLUGINS=${EXPECT_PLUGINS}")
 set(project "${root}/project")
 file(COPY "${assets}" DESTINATION "${project}")
 run("${writer}/minvex_upgrade${exe}" write "${project}")
@@ -151,10 +168,10 @@ if(RUN_DESKTOP)
     string(JSON status GET "${results}" status)
     string(JSON engine GET "${results}" engineVersion)
     string(JSON checks LENGTH "${results}" checks)
-    if(NOT status STREQUAL "PASS" OR NOT engine STREQUAL "2.1.0" OR NOT checks EQUAL 106)
-        message(FATAL_ERROR "Expected all 106 v2.0.0 checks on 2.1.0, got ${status} (${checks} on ${engine})")
+    if(NOT status STREQUAL "PASS" OR NOT engine STREQUAL "2.2.0" OR NOT checks EQUAL expected_checks)
+        message(FATAL_ERROR "Expected all ${expected_checks} v${legacy} checks on 2.2.0, got ${status} (${checks} on ${engine})")
     endif()
 else()
     message(STATUS "Desktop verification skipped. Use RUN_DESKTOP=ON on a graphics host.")
 endif()
-message(STATUS "2.0.0 -> 2.1.0 upgrade passed (plugins=${EXPECT_PLUGINS}): ${root}")
+message(STATUS "${legacy} -> 2.2.0 upgrade passed (plugins=${EXPECT_PLUGINS}): ${root}")

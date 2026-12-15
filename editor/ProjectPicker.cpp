@@ -28,6 +28,19 @@ void EditorUI::ResetProjectState() {
     // This runs only after the new document has been created or opened successfully.
     Report(plugins_.Clear());
     for (auto& file : pluginDraft_.Files) if (file.Dirty()) file.Discard();
+    if (pluginDraft_.Managed) pluginDraft_=PluginSettings{};
+    if (!projectRoot_.empty()) {
+        const auto loaded=pluginDraft_.LoadProject(projectRoot_);
+        if (!loaded) {
+            pluginDraft_=PluginSettings{};
+            ShowError(loaded.Error());
+        } else if (loaded.Value()) {
+            for (const auto& file:pluginDraft_.Files) if (!file.Missing().empty()) {
+                pluginPanel_=true;
+                Record(ConsoleLevel::Warning,"Reconnect the missing or unreadable plugin JSON.",file.Missing());
+            }
+        }
+    }
     pluginNeedsRegistration_ = true;
 #endif
     surfaceHits_.clear();

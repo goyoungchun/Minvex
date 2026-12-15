@@ -165,12 +165,16 @@ PixelRect PaintBounds(const Geometry& g,const UiStyle& style,int width,int heigh
         static_cast<int>(std::clamp(std::ceil(maxX),0.0f,static_cast<float>(width))),static_cast<int>(std::clamp(std::ceil(maxY),0.0f,static_cast<float>(height)))};
 }
 PixelRect GlyphBounds(const Geometry& geometry,const std::vector<std::uint8_t>& pixels,
-                      int width,int height,float scale,PixelRect bounds) {
+                      int width,int height,float scale,PixelRect bounds,
+                      const std::uint8_t* previous=nullptr) {
     if (bounds.Empty()) {return {};}
     PixelRect ink{width,height,0,0};
     for (int y=0;y<height;++y) {
+        const auto row=static_cast<std::size_t>(y)*width*4;
+        if (previous && !std::memcmp(pixels.data()+row,previous+row,width*4)) {continue;}
         for (int x=0;x<width;++x) {
-            if (!pixels[(static_cast<std::size_t>(y)*width+x)*4+3]) {continue;}
+            const auto offset=row+x*4;
+            if (previous ? !std::memcmp(pixels.data()+offset,previous+offset,4) : !pixels[offset+3]) {continue;}
             ink.Left=std::min(ink.Left,x);
             ink.Top=std::min(ink.Top,y);
             ink.Right=std::max(ink.Right,x+1);
@@ -591,8 +595,16 @@ Result<std::vector<UiCanvas::RasterRegion>> UiCanvas::RasterizeRegions(int width
                 }
             }
             if (different) {
-                markDamage(sameDecoration ? item.TextBounds:item.Bounds);
-                if (before) {markDamage(sameDecoration ? before->TextBounds:before->Bounds);}
+                if (sameDecoration && item.Glyphs && before->Glyphs) {
+                    // Equal geometry and DPI give identical bitmap layouts. A changing
+                    // digit need not repaint every other line of a decorated label.
+                    const int tw=std::max(1,static_cast<int>(std::ceil(item.Width*scale)));
+                    const int th=std::max(1,static_cast<int>(std::ceil(item.Height*scale)));
+                    markDamage(GlyphBounds(geometry,*item.Glyphs,tw,th,scale,item.Bounds,before->Glyphs->data()));
+                } else {
+                    markDamage(sameDecoration ? item.TextBounds:item.Bounds);
+                    if (before) {markDamage(sameDecoration ? before->TextBounds:before->Bounds);}
+                }
             }
             changed.push_back(different);items.push_back(std::move(item));
         }

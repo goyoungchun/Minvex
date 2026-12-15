@@ -52,6 +52,7 @@ public:
     void Import(const std::filesystem::path& path, bool place);
     bool HasImportPreview() const noexcept {return !importQueue_.empty();}
     ModelHandle ImportPreviewModel() const noexcept {return importCandidate_;}
+    const std::optional<Error>& ImportPreviewError() const noexcept {return importError_;}
     void RefreshImportPreview(const ImportSettings& settings);
     bool ConfirmImportPreview();
     void CancelImportPreview();
@@ -151,6 +152,8 @@ private:
     std::vector<ConsoleEntry> consoleEntries_;
     std::string consoleFilter_;
     float assetRect_[4]{};
+    AssetId pressedAsset_=0;
+    std::filesystem::path pressedFile_;
     ObjectId deleteObject_=NoObject;
     std::string filter_;
     std::string hierarchyFilter_;
@@ -311,7 +314,12 @@ private:
     bool Save(const std::filesystem::path& path);
     bool SaveDialog(Dialog type, const std::filesystem::path& path);
     void SceneHistory(bool redo = false);
-    void FrameScene(bool selected = true);
+    bool FrameScene(bool selected = true);
+    void PlaceAsset(AssetId asset);
+    bool FinishPlacement();
+    bool BrowserDrop(bool acceptFiles);
+    bool InputBlocked() const;
+    bool AllowShortcuts() const;
     void Dockspace();
     void Menu();
     void Hierarchy();

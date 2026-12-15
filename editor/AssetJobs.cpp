@@ -3,7 +3,21 @@
 namespace lv::editor {
 void EditorUI::PollAssetJobs() {
     if (Document.IsEditing()) {return;} // Defer registry/Scene commits until the edit boundary.
-    if (previewJob_ && loader_) {const auto job=loader_->Poll(*previewJob_);if (job && job.Value().State != AssetLoadState::Queued && job.Value().State != AssetLoadState::Importing) {importCandidate_=job.Value().Model;importError_=job.Value().Failure;if (importError_) {Record(ConsoleLevel::Error,importError_->Message,importError_->SourcePath);}(void)loader_->Forget(*previewJob_);previewJob_.reset();}}
+    if (previewJob_ && loader_) {
+        const auto job=loader_->Poll(*previewJob_);
+        if (!job || (job.Value().State!=AssetLoadState::Queued && job.Value().State!=AssetLoadState::Importing)) {
+            importCandidate_.reset();
+            if (!job) importError_=job.Error();
+            else if (job.Value().State==AssetLoadState::Ready && job.Value().Model)
+                importCandidate_=job.Value().Model;
+            else if (job.Value().Failure) importError_=job.Value().Failure;
+            else importError_=Error{ErrorCode::InvalidState,"The import stopped before a preview was ready.",
+                                    "Retry the preview or skip this file.",importQueue_.front().Path};
+            if (job) (void)loader_->Forget(*previewJob_);
+            previewJob_.reset();
+            if (importError_) Record(ConsoleLevel::Error,importError_->Message,importError_->SourcePath);
+        }
+    }
     if (hotReload_) { watcher_.Synchronize(Document.Assets()); }
     else { watcher_.Clear(); }
     const auto submit = [&](ModelHandle model) {

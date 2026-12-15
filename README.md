@@ -23,7 +23,7 @@
 
 | 항목 | 사양 |
 |---|---|
-| [C++ 통합](docs/API.md#sdk-연결) | Minvex 2.1.0 · C++20 · CMake 패키지 `Minvex` · 네임스페이스 `lv` |
+| [C++ 통합](docs/API.md#sdk-연결) | Minvex 2.2.0 · C++20 · CMake 패키지 `Minvex` · 네임스페이스 `lv` |
 | 실행 방식 | 독립 창 `minvex::viewer` · 앱 내부 렌더링 `minvex::embedded` · GPU 없이 모델을 검사하고 장면을 저장하는 CPU 전용 SDK |
 | 모델 입력 | [glTF·GLB·OBJ·FBX](docs/API.md#asset-로딩과-scene-구성) · IFC·STEP·IGES는 [오프라인 변환](docs/API.md#ifc와-cad-변환) 필요 |
 | [플러그인](docs/API.md#정적-플러그인과-데이터-연결) | C++ 정적 링크와 콜백 등록 · [Editor·Python·Web](docs/API.md#editor와-python-및-web에서-플러그인-사용)에서 JSON 데이터 재생과 이벤트 동작 지원 |
@@ -70,7 +70,7 @@ cmake --build --preset macos-release --target minvex_quickstart
 ./out/build/macos-release/bin/minvex_quickstart
 ```
 
-장면을 편집하려면 빌드 타깃과 실행 파일을 `minvex_editor`로 바꾸세요. `File → New Project...`에서 [예시 프로젝트](docs/API.md#예시-프로젝트로-시작하기)를 만들고 `Window → Plugins`에서 데이터와 이벤트 설정을 편집합니다.
+장면을 편집하려면 빌드 타깃과 실행 파일을 `minvex_editor`로 바꾸세요. `File → New Project...`에서 [예시 프로젝트](docs/API.md#예시-프로젝트로-시작하기)를 만들고 `Window → Plugins`에서 데이터와 이벤트 설정을 편집합니다. 프로젝트 안에 JSON을 저장하고 `Save project plugin settings`를 누르면 다음에 장면을 열 때 모듈 ID, 활성 여부와 파일 경로를 복원합니다.
 
 [SDK 설치](docs/API.md#소스에서-sdk-설치와-테스트) · [장면 검사기](docs/API.md#검사-실행과-확장) · [AI 스킬](docs/API.md#ai-스킬)
 

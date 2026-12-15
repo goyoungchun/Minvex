@@ -88,7 +88,7 @@ void InputAndText() {
         auto cover=Panel(70,65,54,90,{.1f,.8f,.2f,.45f});
         cached.Add(cover).Value();
         cached.Rasterize(320,240,1.25f).Value();
-        for (const std::string_view value : {"42.125 C", "1", ""}) {
+        for (const std::string_view value : {"42.125 C", "42.126 C", "42.126", "1", ""}) {
             cached.SetRuntimeText(label,value).Value();
             UiCanvas fresh;
             fresh.Add(backdrop).Value();
@@ -106,6 +106,8 @@ void InputAndText() {
     UiTextRun a;a.Text="Rich ";a.Color=UiColor{1,0,1,1};a.Size=26.0f;
     UiTextRun b;b.Text="type";b.Size=14.0f;button.Runs={a,b};ui.Set(id,button).Value();
     MatchesFull(ui,"rich runs replace plain text after incremental update");
+    button.Runs[0].Color=UiColor{0,1,1,1};ui.Set(id,button).Value();
+    MatchesFull(ui,"rich text RGB changes with unchanged glyph alpha invalidate the affected pixels");
     button.Layout.HeightSizing=UiSizing::Hug;button.Runs[1].Text="wrapping text wrapping text wrapping text";ui.Set(id,button).Value();
     MatchesFull(ui,"intrinsic text size change updates old and new bounds");
     TemporaryDirectory temp;ui.SetFontDirectory(temp.Path/"Font",true).Value();

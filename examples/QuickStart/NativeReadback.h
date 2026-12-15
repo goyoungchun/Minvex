@@ -25,9 +25,11 @@ decltype(auto) GraphicsScope(Function&& function) {
 #endif
 }
 // The Host owns the render target and staging storage. Both backends return
-// tightly packed linear RGBA8 rows from the top left.
+// tightly packed RGBA8 rows from the top left. sRGB targets encode before
+// quantization, while the default linear target preserves SDK readback tests.
 class NativeReadback final {
     int width_, height_;
+    bool srgb_;
 #if defined(_WIN32)
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
@@ -39,8 +41,8 @@ class NativeReadback final {
     NSUInteger row_;
 #endif
 public:
-    NativeReadback(int width, int height, [[maybe_unused]] bool allowSoftwareDevice = false)
-        : width_(width), height_(height) {
+    NativeReadback(int width, int height, [[maybe_unused]] bool allowSoftwareDevice = false, bool srgb = false)
+        : width_(width), height_(height), srgb_(srgb) {
 #if defined(_WIN32)
         auto createDevice = [&](D3D_DRIVER_TYPE type) {
             constexpr D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
@@ -69,7 +71,7 @@ public:
         desc.Height = height;
         desc.MipLevels = desc.ArraySize = 1;
         desc.SampleDesc.Count = 1;
-        desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        desc.Format = srgb_ ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM;
         desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
         if (FAILED(device_->CreateTexture2D(&desc, nullptr, &color))) {
             throw std::runtime_error("Cannot create D3D11 color target.");
@@ -83,7 +85,8 @@ public:
         color_ = std::move(color);
         staging_ = std::move(staging);
 #elif defined(__APPLE__)
-        auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+        const auto format=srgb_ ? MTLPixelFormatRGBA8Unorm_sRGB : MTLPixelFormatRGBA8Unorm;
+        auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format
             width:width height:height mipmapped:NO];
         desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
         desc.storageMode = MTLStorageModePrivate;
@@ -102,7 +105,7 @@ public:
     NativeReadback& operator=(const NativeReadback&)=delete;
     lv::HostGraphicsContext Context() const {
         lv::HostGraphicsContext host;
-        host.ColorFormat = lv::EmbeddedColorFormat::Rgba8;
+        host.ColorFormat = srgb_ ? lv::EmbeddedColorFormat::Rgba8Srgb : lv::EmbeddedColorFormat::Rgba8;
 #if defined(_WIN32)
         host.Backend = lv::GraphicsBackend::D3D11;
         host.Device = device_.Get();

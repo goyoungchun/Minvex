@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       candidate_tag:
-        description: "Optional SDK rehearsal label, e.g. v2.1.0-rc.1 (no tag or release is created)"
+        description: "Optional SDK rehearsal label, e.g. v2.2.0-rc.1 (no tag or release is created)"
         type: string
         required: false
       plugin_benchmarks:
@@ -269,6 +269,35 @@ jobs:
           -DCANDIDATE_EVIDENCE=${{ needs.sdk-plan.outputs.tag && 'ON' || 'OFF' }}
           -DRUN_PLUGIN_BENCHMARKS=OFF -DQUICKSTART_BIN_FILE=out/ci/quickstart-bin.txt
           -DVERIFY_KOREAN_NINJA=${{ runner.os == 'Windows' && matrix.plugins == 'ON' }} -P cmake/VerifySdk.cmake
+      - name: Rebuild 2.1 applications and reopen relocated projects with the candidate SDK
+        if: needs.sdk-plan.outputs.tag && matrix.configuration == 'Release' && matrix.plugins == 'ON'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git fetch --depth=1 origin refs/tags/v2.1.0:refs/tags/v2.1.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($IsMacOS) {
+            $name = 'Minvex-2.1.0-Darwin-arm64-native-AppleClang-Release.tar.gz'
+            $digest = 'cb536131be0525feb68c03bd3bc7d9c6a273374c7b3eed48e1a2b4a3d4a3d027'
+          } else {
+            $name = 'Minvex-2.1.0-Windows-AMD64-native-MSVC-19.52-Release.zip'
+            $digest = '76ba23f8b15392e6c4a73b7e84c50dab3fbabfd2bd0e6b07978dabfeec813ec2'
+          }
+          $prior = Join-Path $env:RUNNER_TEMP 'prior-sdk'
+          New-Item -ItemType Directory -Path $prior | Out-Null
+          gh release download v2.1.0 --repo "$env:GITHUB_REPOSITORY" --pattern $name --dir $prior
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $archive = Join-Path $prior $name
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $digest) { throw 'Unexpected 2.1.0 archive digest' }
+          cmake -E chdir $prior cmake -E tar xf $archive
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $prefix = @(Get-ChildItem -LiteralPath $prior -Directory | Where-Object { Test-Path (Join-Path $_.FullName 'share/minvex/sdk-manifest.json') })
+          if ($prefix.Count -ne 1) { throw 'Expected one extracted SDK' }
+          $generator = ((Get-Content out/ci/CMakeCache.txt | Select-String '^CMAKE_GENERATOR:INTERNAL=').Line -split '=',2)[1]
+          cmake '-DBUILD_DIR=out/ci' "-DGENERATOR=$generator" "-DLEGACY_SDK=$($prefix[0].FullName)" '-DEXPECT_PLUGINS=ON' -P cmake/VerifyUpgrade.cmake
+          exit $LASTEXITCODE
       - name: Retain verified installed SDK evidence
         if: needs.sdk-plan.outputs.tag
         uses: actions/upload-artifact@v4

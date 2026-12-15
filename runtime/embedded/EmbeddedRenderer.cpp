@@ -5,6 +5,7 @@
 #if MINVEX_EMBEDDED_GRAPHICS
 #include "HostBridge.h"
 #include "platform/GraphicsSession.h"
+#include "platform/FrameProfiling.h"
 #include "platform/GpuResourceError.h"
 #include "platform/GpuPoolTracking.h"
 #include "renderer/RenderSurface.h"
@@ -28,7 +29,7 @@ Error Exception(ErrorCode fallback) {
 struct FrameCommit {
     bool Pending=true;
     ~FrameCommit() {if (Pending && sg_isvalid() && sg_query_pass_state() == SG_PASSSTATE_NONE) {sg_commit();}}
-    void Finish() {sg_commit();Pending=false;}
+    void Finish() {detail::ProfileScope commit(detail::FramePhase::Commit);sg_commit();Pending=false;}
 };
 struct TargetBinding {
     HostRenderTarget Host;
@@ -69,6 +70,10 @@ struct EmbeddedRenderer::Impl {
     std::atomic_bool Initialized{false};
 #if MINVEX_EMBEDDED_GRAPHICS
     detail::GraphicsLease Lease{this};
+#if defined(MINVEX_FRAME_PROFILING)
+    std::optional<detail::FrameProfile> Profile;
+    std::uint64_t Frame=0;
+#endif
     std::unique_ptr<detail::HostBridge> Bridge;
     std::unique_ptr<detail::RenderSurface> Surface;
     std::unique_ptr<TargetBinding> Target;
@@ -120,17 +125,33 @@ Result<void> EmbeddedRenderer::Initialize(const HostGraphicsContext& context,con
     try {
         p.Bridge=std::make_unique<detail::HostBridge>(context);auto hostState=p.Bridge->Enter();
         sg_desc d{};d.environment=p.Bridge->Environment();d.logger.func=Impl::Log;d.logger.user_data=&p;
+#if defined(MINVEX_FRAME_PROFILING)
+        d.buffer_pool_size=detail::FrameProfile::EmbeddedBufferPoolSize;
+#endif
         d.metal.use_command_buffer_with_retained_references=true;sg_setup(d);
         detail::StartGpuPoolTracking();
         if (!sg_isvalid()) {throw std::runtime_error("Cannot initialize Embedded graphics on the Host device.");}
+#if defined(MINVEX_FRAME_PROFILING)
+        p.Profile.emplace();p.Frame=0;
+#endif
         p.Surface=std::make_unique<detail::RenderSurface>();Scene empty;
         auto applied=p.Surface->ApplyQuality(options.Quality,empty,0,0);
-        if (!applied) {const auto error=p.WithDiagnostics(applied.Error());p.Surface.reset();sg_shutdown();hostState.reset();p.Bridge.reset();p.Lease.Release();return Result<void>::Failure(error);}
+        if (!applied) {
+            const auto error=p.WithDiagnostics(applied.Error());
+            p.Surface.reset();sg_shutdown();hostState.reset();p.Bridge.reset();
+#if defined(MINVEX_FRAME_PROFILING)
+            p.Profile.reset();
+#endif
+            p.Lease.Release();return Result<void>::Failure(error);
+        }
         sg_commit();p.LastTelemetry.reset();p.Initialized=true;return Result<void>::Success();
     } catch (...) {
         const auto error=p.WithDiagnostics(Exception(ErrorCode::GraphicsInitialization));
         // Scope restoration already ran on exception. Shutdown inside isolation as well.
         if (p.Bridge) {auto scope=p.Bridge->Enter();p.Target.reset();p.Surface.reset();if (sg_isvalid()) {sg_shutdown();}}
+#if defined(MINVEX_FRAME_PROFILING)
+        p.Profile.reset();
+#endif
         p.Bridge.reset();p.Lease.Release();return Result<void>::Failure(error);
     }
 #else
@@ -139,6 +160,9 @@ Result<void> EmbeddedRenderer::Initialize(const HostGraphicsContext& context,con
 }
 Result<void> EmbeddedRenderer::Update(Scene& scene,double delta) {
     auto ready=impl_->Ready();if (!ready) {return ready;}
+#if MINVEX_EMBEDDED_GRAPHICS
+    detail::ProfileScope simulation(detail::FramePhase::Simulation);
+#endif
     try {
         if (scene.HasParticleEffects() && delta > MaxParticleStepSeconds) {
             throw std::invalid_argument("Particle delta must be finite and in [0,86400] seconds.");
@@ -164,6 +188,9 @@ Result<EmbeddedFrameResult> EmbeddedRenderer::Render(const Scene& scene,const Ho
 #if MINVEX_EMBEDDED_GRAPHICS
     p.ResetDiagnostics();
     try {
+#if defined(MINVEX_FRAME_PROFILING)
+        detail::ProfileFrame profileFrame(p.Frame++);
+#endif
         auto hostState=p.Bridge->Enter();FrameCommit frame;sg_reset_state_cache();
         if (!target.Width) {p.Target.reset();p.ViewWidth=p.ViewHeight=0;(void)p.Surface->Resize(scene,0,0);frame.Finish();return Result<EmbeddedFrameResult>::Success({});}
         const auto valid=p.Bridge->ValidateTarget(target);if (!valid) {return Result<EmbeddedFrameResult>::Failure(valid.Error());}
@@ -175,6 +202,7 @@ Result<EmbeddedFrameResult> EmbeddedRenderer::Render(const Scene& scene,const Ho
         if (options.ForceRedraw) {p.Surface->Invalidate();}
         p.Surface->SetUi(&p.Ui,options.UiScale);
         const bool rendered=p.Surface->Render(scene,detail::RenderClockSeconds(),false,options.ClearColor,options.ForceRedraw);
+        detail::ProfileScope cache(rendered ? detail::FramePhase::Count : detail::FramePhase::CachePresent);
         sg_pass pass{};pass.attachments.colors[0]=p.Target->ColorView;pass.attachments.depth_stencil=p.Target->DepthView;
         const auto load=options.TargetLoad == EmbeddedTargetLoad::Preserve ? SG_LOADACTION_LOAD:SG_LOADACTION_CLEAR;
         pass.action.colors[0].load_action=load;pass.action.colors[0].clear_value={options.ClearColor[0],options.ClearColor[1],options.ClearColor[2],options.ClearColor[3]};
@@ -182,7 +210,9 @@ Result<EmbeddedFrameResult> EmbeddedRenderer::Render(const Scene& scene,const Ho
         // Preserve must also store depth/stencil: presentation does not copy Scene depth.
         pass.action.depth.store_action=SG_STOREACTION_STORE;pass.action.stencil.store_action=SG_STOREACTION_STORE;
         sg_begin_pass(pass);sg_apply_viewport(viewport.X,viewport.Y,viewport.Width,viewport.Height,true);sg_apply_scissor_rect(viewport.X,viewport.Y,viewport.Width,viewport.Height,true);
-        p.Surface->Present(target.DepthTexture != nullptr);sg_end_pass();frame.Finish();
+        {detail::ProfileScope present(detail::FramePhase::Present);p.Surface->Present(target.DepthTexture != nullptr);}
+        sg_end_pass();frame.Finish();
+        detail::FrameProfile::Submitted(!rendered);
         if (p.FullPool) {return Failure<EmbeddedFrameResult>(ErrorCode::InsufficientResource,p.Diagnostics,detail::GpuPoolHint);}
         if (p.Diagnostics[0]) {return Failure<EmbeddedFrameResult>(ErrorCode::Rendering,p.Diagnostics);}
         return Result<EmbeddedFrameResult>::Success({rendered,true,p.Surface->Width(),p.Surface->Height()});
@@ -281,7 +311,11 @@ Result<void> EmbeddedRenderer::Shutdown() {
 #if MINVEX_EMBEDDED_GRAPHICS
     try {
         auto scope=p.Bridge->Enter();try {p.LastTelemetry=p.Surface->Telemetry(detail::RenderClockSeconds());p.LastTelemetry->Live=false;}catch (...) {}
-        p.Target.reset();p.ViewWidth=p.ViewHeight=0;p.Surface.reset();sg_shutdown();scope.reset();p.Bridge.reset();p.Initialized=false;p.Lease.Release();return Result<void>::Success();
+        p.Target.reset();p.ViewWidth=p.ViewHeight=0;p.Surface.reset();sg_shutdown();scope.reset();p.Bridge.reset();
+#if defined(MINVEX_FRAME_PROFILING)
+        p.Profile.reset();
+#endif
+        p.Initialized=false;p.Lease.Release();return Result<void>::Success();
     }catch (...) {return Result<void>::Failure(Exception(ErrorCode::Rendering));}
 #else
     return Result<void>::Success();

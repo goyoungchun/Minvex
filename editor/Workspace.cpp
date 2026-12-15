@@ -165,10 +165,21 @@ void EditorUI::Dockspace() {
     resetLayout_=firstLayout_=false;
 }
 
+bool EditorUI::InputBlocked() const {
+    return pending_!=Action::None || dialog_!=Dialog::None || HasPendingUi() || HasImportPreview() ||
+        deleteObject_ || chooseTemplate_ || (ImGui::GetCurrentContext() &&
+            ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel));
+}
+bool EditorUI::AllowShortcuts() const {
+    const auto& io=ImGui::GetIO();
+    return !io.AppFocusLost && !io.WantTextInput && !uiNumberFocus_ && !io.KeyAlt &&
+        !Document.IsEditing() && !ImGui::IsAnyItemActive() && !ImGui::GetDragDropPayload() &&
+        !pressedAsset_ && pressedFile_.empty() && error_.empty() && !InputBlocked();
+}
 void EditorUI::Menu() {
     const auto& io=ImGui::GetIO();
     const bool ctrl=io.KeyCtrl || io.KeySuper;
-    if (ctrl && !io.WantTextInput && !uiNumberFocus_ && !ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId)) {
+    if (ctrl && AllowShortcuts()) {
         const bool uiTarget=UiHasFocus();
         if (ImGui::IsKeyPressed(ImGuiKey_Z,false)) {if (uiTarget) {UiUndo(io.KeyShift);}else {SceneHistory(io.KeyShift);}}
         if (ImGui::IsKeyPressed(ImGuiKey_Y,false)) {if (uiTarget) {UiUndo(true);}else {SceneHistory(true);}}

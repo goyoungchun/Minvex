@@ -111,7 +111,16 @@ void EditorUI::Import(const std::filesystem::path& path, bool place) {
 void EditorUI::RefreshImportPreview(const ImportSettings& settings) {
     if (importQueue_.empty()) {return;}
     CancelPreviewJob();importSettings_=settings;importCandidate_.reset();importError_.reset();
-    if (backgroundImport_) {if (!loader_) {loader_=std::make_unique<AssetLoader>();}auto job=loader_->Submit(importQueue_.front().Path,settings);if (job) {previewJob_=job.Value();}else {importError_=job.Error();}return;}
+    if (backgroundImport_) {
+        if (!loader_) loader_=std::make_unique<AssetLoader>();
+        auto job=loader_->Submit(importQueue_.front().Path,settings);
+        if (job) previewJob_=job.Value();
+        else {
+            importError_=job.Error();
+            Record(ConsoleLevel::Error,importError_->Message,importError_->SourcePath);
+        }
+        return;
+    }
     auto candidate=Document.PreviewModel(importQueue_.front().Path,settings);
     if (candidate) {importCandidate_=candidate.Value();}else {importError_=candidate.Error();Record(ConsoleLevel::Error,candidate.Error().Message,candidate.Error().SourcePath);}
 }
@@ -119,27 +128,41 @@ void EditorUI::CancelPreviewJob() {if (previewJob_ && loader_) {(void)loader_->C
 void EditorUI::AdvanceImportPreview() {CancelPreviewJob();importCandidate_.reset();importError_.reset();if (!importQueue_.empty()) {importQueue_.erase(importQueue_.begin());}if (!importQueue_.empty()) {RefreshImportPreview(importSettings_);}}
 void EditorUI::CancelImportPreview() {CancelPreviewJob();importQueue_.clear();importCandidate_.reset();importError_.reset();status_="Import cancelled; Scene and assets retained.";}
 bool EditorUI::ConfirmImportPreview() {
-    if (!importCandidate_ || importQueue_.empty()) {return false;}
+    if (!importCandidate_ || importError_ || previewJob_ || importQueue_.empty() || Document.IsEditing()) {return false;}
     auto model=importCandidate_;
     if (copyImport_ && !projectRoot_.empty()) {
         try {model=CopyModelToProject(model,projectRoot_/"assets");}
         catch (const std::exception& e) {importError_=Error{ErrorCode::AssetLoad,e.what(),"Refresh the preview, fix dependencies, or choose external references.",importQueue_.front().Path};Record(ConsoleLevel::Error,e.what(),importQueue_.front().Path);return false;}
     }
-    const bool place=importQueue_.front().Place;auto committed=Document.CommitImport(model,place);
+    const bool place=importQueue_.front().Place;
+    if (place && !Report(Document.BeginEdit())) {return false;}
+    auto committed=Document.CommitImport(model,place);
     if (!committed) {importError_=committed.Error();Record(ConsoleLevel::Error,committed.Error().Message,model->SourcePath);return false;}
+    if (place && !FinishPlacement()) {return false;}
     selectedAsset_=committed.Value();assetInspector_=true;welcome_=false;
-    if (place) {FrameScene();}
     status_="Imported "+Text(model->SourcePath.filename());Remember(model->SourcePath,RecentKind::Model);Record(ConsoleLevel::Info,status_,model->SourcePath,place ? Document.Selection():NoObject);
     for (const auto& warning:model->Warnings) {Record(ConsoleLevel::Warning,warning,model->SourcePath);}
     AdvanceImportPreview();return true;
 }
-void EditorUI::FrameScene(bool selected) {
-    if (Document.GetScene().Size() == 0) { status_ = "Add a model to frame the scene."; return; }
+void EditorUI::PlaceAsset(AssetId asset) {
+    if (!Report(Document.BeginEdit())) {return;}
+    if (Report(Document.PlaceModel(asset))) {FinishPlacement();}
+}
+bool EditorUI::FinishPlacement() {
+    // Placement, selection and automatic framing are one user action. Change()
+    // rolls back failed mutations, but camera fitting can also throw before SetCamera.
+    if (FrameScene()) {return Report(Document.CommitEdit());}
+    if (Document.IsEditing()) {Report(Document.CancelEdit());}
+    return false;
+}
+bool EditorUI::FrameScene(bool selected) {
+    if (Document.GetScene().Size() == 0) { status_ = "Add a model to frame the scene."; return false; }
     try {
         const float aspect = Viewport.Aspect();
         const auto object = selected ? Document.Selection() : NoObject;
-        Report(Document.SetCamera(detail::FitSceneCamera(Document.GetScene(),aspect,object)),object);
+        return Report(Document.SetCamera(detail::FitSceneCamera(Document.GetScene(),aspect,object)),object);
     } catch (const std::exception& e) { ShowError({ErrorCode::InvalidState,e.what(),"Place a visible model in the Scene first.",{}}); }
+    return false;
 }
 void EditorUI::ReimportAsset(AssetId asset) {
     if (!Report(Document.ReimportModel(asset))) {return;}
@@ -147,8 +170,8 @@ void EditorUI::ReimportAsset(AssetId asset) {
 }
 void EditorUI::Ask(Action action, const std::filesystem::path& path, std::string_view key) {
     if (pending_ != Action::None || HasPendingUi()) return;
-    if (HasImportPreview()) {
-        Record(ConsoleLevel::Warning,"Finish or cancel Import Preview before changing the document.");
+    if (HasImportPreview() || Document.IsEditing()) {
+        Record(ConsoleLevel::Warning,"Finish or cancel the current edit or preview before changing the document.");
         return;
     }
     if (action == Action::Quit && !uiAllowQuit_) {
@@ -325,8 +348,7 @@ void EditorUI::Hierarchy() {
             ImGui::EndDragDropTarget();
         }
         ImGui::EndDisabled();
-        if (!Document.IsEditing() && ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) &&
-            !ImGui::GetIO().WantTextInput && !ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId)) {
+        if (ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) && AllowShortcuts()) {
             if (selection && ImGui::IsKeyPressed(ImGuiKey_Delete,false)) {deleteObject_=selection;}
             if (ImGui::IsKeyPressed(ImGuiKey_F,false)) {FrameScene(!ImGui::GetIO().KeyShift);}
         }
@@ -345,7 +367,13 @@ void EditorUI::Hierarchy() {
                 for (auto parent=id; parent && matched.insert(parent).second; parent=Document.GetScene().GetObject(parent).Parent) {}
             }
         }
-        std::vector<ObjectId> stack(children[NoObject].rbegin(),children[NoObject].rend());
+        auto& roots=children[NoObject];
+        const bool flat=children.size()==1;
+        std::vector<ObjectId> stack;
+        if (!flat) stack.assign(roots.rbegin(),roots.rend());
+        else if (!hierarchyFilter_.empty()) {
+            std::erase_if(roots,[&](ObjectId id){return !matched.contains(id);});
+        }
         std::optional<std::pair<ObjectId,ObjectId>> reparent;
         std::optional<std::pair<AssetId,ObjectId>> place;
         ObjectId createChild = NoObject, toggleVisibility=NoObject;
@@ -357,10 +385,7 @@ void EditorUI::Hierarchy() {
         ImGui::BeginChild("##tree",{0,0},ImGuiChildFlags_None,ImGuiWindowFlags_HorizontalScrollbar);
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,{4,1});
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,{5,4});
-        while (!stack.empty()) {
-            const auto id=stack.back(); stack.pop_back();
-            if (!id) {ImGui::TreePop(); ImGui::PopID(); continue;}
-            if (!hierarchyFilter_.empty() && !matched.contains(id)) {continue;}
+        const auto drawRow=[&](ObjectId id) {
             const auto& object=Document.GetScene().GetObject(id);
             Id(id);
             ImGui::BeginDisabled(Document.IsEditing());
@@ -370,7 +395,8 @@ void EditorUI::Hierarchy() {
             ImGui::SameLine();
             auto flags=ImGuiTreeNodeFlags_OpenOnArrow|ImGuiTreeNodeFlags_SpanAvailWidth|ImGuiTreeNodeFlags_FramePadding;
             if (selection==id) {flags|=ImGuiTreeNodeFlags_Selected;}
-            if (children[id].empty()) {flags|=ImGuiTreeNodeFlags_Leaf;}
+            const auto branch=children.find(id);
+            if (branch==children.end()) {flags|=ImGuiTreeNodeFlags_Leaf|ImGuiTreeNodeFlags_NoTreePushOnOpen;}
             const auto* label=object.Name.empty() ? "Object":object.Name.c_str();
             const auto a=ImGui::GetCursorScreenPos();
             const auto model=object.Model;
@@ -406,11 +432,29 @@ void EditorUI::Hierarchy() {
                     const auto child = *static_cast<const ObjectId*>(p->Data);
                     if (child != id && Document.GetScene().GetObject(child).Parent != id) { reparent = {{child,id}}; }
                 }
-                if (const auto* p = ImGui::AcceptDragDropPayload("MVX_ASSET")) { place = {{*static_cast<const AssetId*>(p->Data),id}}; }
                 ImGui::EndDragDropTarget();
             }
-            if (open) {stack.push_back(NoObject);for(auto it=children[id].rbegin();it!=children[id].rend();++it) {stack.push_back(*it);}}
+            if (BrowserDrop(false)) {place={{pressedAsset_,id}};}
+            if (open && branch!=children.end()) {
+                stack.push_back(NoObject);
+                stack.insert(stack.end(),branch->second.rbegin(),branch->second.rend());
+            }
             else {ImGui::PopID();}
+        };
+        if (flat && !roots.empty()) {
+            ImGuiListClipper clip;
+            clip.Begin(static_cast<int>(roots.size()));
+            if (reveal) {
+                const auto selected=std::find(roots.begin(),roots.end(),selection);
+                if (selected!=roots.end()) clip.IncludeItemByIndex(static_cast<int>(selected-roots.begin()));
+            }
+            while (clip.Step()) {
+                for (int i=clip.DisplayStart;i<clip.DisplayEnd;++i) drawRow(roots[i]);
+            }
+        } else while (!stack.empty()) {
+            const auto id=stack.back(); stack.pop_back();
+            if (!id) {ImGui::TreePop(); ImGui::PopID(); continue;}
+            if (hierarchyFilter_.empty() || matched.contains(id)) drawRow(id);
         }
         ImGui::PopStyleVar(2);
         ImGui::EndChild();
@@ -958,6 +1002,21 @@ void EditorUI::QualitySettings() {
         QualityOverview();
     }ImGui::End();
 }
+bool EditorUI::BrowserDrop(bool acceptFiles) {
+    if (!pressedAsset_ && (!acceptFiles || pressedFile_.empty())) {return false;}
+    if (Document.IsEditing() || InputBlocked()) {return false;}
+    // Preserve ImGui's hover preview. A single move + release between frames
+    // never starts a payload, so also hit-test the actual release in that case.
+    bool target=false;
+    if (ImGui::BeginDragDropTarget()) {
+        target=ImGui::AcceptDragDropPayload(pressedAsset_?"MVX_ASSET":"MVX_FILE",
+                                           ImGuiDragDropFlags_AcceptBeforeDelivery)!=nullptr;
+        ImGui::EndDragDropTarget();
+    } else if (!ImGui::GetDragDropPayload()) {
+        target=ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+    }
+    return target && ImGui::IsMouseReleased(0);
+}
 void EditorUI::AssetBrowser() {
     std::fill(std::begin(assetRect_),std::end(assetRect_),0.0f);
     if (!assets_) {return;}
@@ -1011,10 +1070,11 @@ void EditorUI::AssetBrowser() {
             const float hitWidth=std::max(40.f,tileWidth-100);
             if (ImGui::InvisibleButton("asset",{hitWidth,tileHeight},ImGuiButtonFlags_EnableNav)) {
                 selectedAsset_=model->Id;
+                if (pressedAsset_==model->Id && ImGui::GetIO().MouseClickedLastCount[0]==2 && !Document.IsEditing()) {place=model->Id;}
             }
+            if (ImGui::IsItemClicked() && !Document.IsEditing()) {pressedAsset_=model->Id;}
             if (ImGui::IsItemHovered()) {
                 d->AddRectFilled(a,b,IM_COL32(99,177,250,30),5);
-                if (ImGui::IsMouseDoubleClicked(0) && !Document.IsEditing()) {place=model->Id;}
             }
             if (ImGui::BeginDragDropSource()) {
                 ImGui::SetDragDropPayload("MVX_ASSET",&model->Id,sizeof(AssetId));
@@ -1063,7 +1123,7 @@ void EditorUI::AssetBrowser() {
             if (models.empty()) {EmptyState(Icon::Import,"No imported assets","Drop models here to import, or drop into the viewport to place them in the scene.");}
             else {ImGui::TextDisabled("No matching assets");}
         }
-        if (place && Report(Document.PlaceModel(place))) {FrameScene();}
+        if (place) {PlaceAsset(place);}
         if (reimport) {ReimportAsset(reimport);}
     } else {
         try {
@@ -1092,6 +1152,7 @@ void EditorUI::AssetBrowser() {
                     }
                     DrawIcon(file.Folder ? Icon::Folder:Icon::Cube,{a.x+10,a.y+9},file.Folder ? Amber:Sky,16);
                     ImGui::SetItemTooltip(file.Folder ? "Double-click to open folder":"Double-click to import. Drag to the viewport to place.");
+                    if (!file.Folder && ImGui::IsItemClicked() && !Document.IsEditing()) {pressedFile_=file.Path;}
                     if (!file.Folder && ImGui::BeginDragDropSource()) {
                         ImGui::SetDragDropPayload("MVX_FILE",path.c_str(),path.size()+1);
                         ImGui::TextUnformatted(label.c_str());ImGui::EndDragDropSource();
@@ -1125,12 +1186,11 @@ void EditorUI::ViewportPanel() {
             auto* drawList=ImGui::GetWindowDrawList();
             drawList->ChannelsSplit(2);
             drawList->ChannelsSetCurrent(1);
-            if (ImGui::BeginDragDropTarget()) {
-                if (const auto* p = ImGui::AcceptDragDropPayload("MVX_ASSET")) { if (Report(Document.PlaceModel(*static_cast<const AssetId*>(p->Data)))) { FrameScene(); } }
-                if (const auto* p = ImGui::AcceptDragDropPayload("MVX_FILE")) { Import(detail::PathFromUtf8(static_cast<const char*>(p->Data)),true); }
-                ImGui::EndDragDropTarget();
+            if (BrowserDrop(true)) {
+                if (pressedAsset_) {PlaceAsset(pressedAsset_);}
+                else {Import(pressedFile_,true);}
             }
-            const bool modal = ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId) || dialog_ != Dialog::None || pending_ != Action::None;
+            const bool modal = InputBlocked();
             const bool uiBlocked=UiViewportInput(imageMin.x,imageMin.y,available.x,available.y,hovered,modal);
             if (uiBlocked) {StopCameraEdit(false);controls_.Reset();cameraDrag_=false;}
             if (io.AppFocusLost || modal) {StopCameraEdit(true);}
@@ -1159,7 +1219,7 @@ void EditorUI::ViewportPanel() {
                 if (!toolOwnsInput && hovered && !gizmoBlockInput_ && !io.WantTextInput && ImGui::IsMouseClicked(0)) {try {Report(Document.Select(detail::PickSceneObject(Document.GetScene(),Viewport.Aspect(),(io.MousePos.x-imageMin.x)/available.x*2-1,1-(io.MousePos.y-imageMin.y)/available.y*2)));ImGui::SetWindowFocus();}catch (const std::exception& e) {ShowError({ErrorCode::InvalidArgument,e.what(),"Check the camera and visible model bounds.",{}});}}
                 if (!uiNumberFocus_ && !terrainStroke_ && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !io.WantTextInput && !gizmoEditing_ && !gizmoSuppressed_) {
                     if (cameraEditing_) {if (ImGui::IsKeyPressed(ImGuiKey_Escape,false)) {StopCameraEdit(true);}}
-                    else {
+                    else if (AllowShortcuts()) {
                         if (!io.KeyCtrl && !io.KeySuper) {if (ImGui::IsKeyPressed(ImGuiKey_W,false)) {SelectTransformTool(0);}if (ImGui::IsKeyPressed(ImGuiKey_E,false)) {SelectTransformTool(1);}if (ImGui::IsKeyPressed(ImGuiKey_R,false)) {SelectTransformTool(2);}}
                         if (ImGui::IsKeyPressed(ImGuiKey_F,false)) {FrameScene(!io.KeyShift);}
                         if (ImGui::IsKeyPressed(ImGuiKey_Delete,false) && Document.Selection()) {deleteObject_=Document.Selection();}
@@ -1180,7 +1240,7 @@ void EditorUI::ViewportPanel() {
     ImGui::End();
 }
 void EditorUI::DropFiles(const std::vector<std::filesystem::path>& paths,float x,float y) {
-    if (dialog_ != Dialog::None || pending_ != Action::None || HasImportPreview()) {Record(ConsoleLevel::Warning,"Finish the current operation before dropping files.");return;}
+    if (InputBlocked() || Document.IsEditing()) {Record(ConsoleLevel::Warning,"Finish the current operation before dropping files.");return;}
     const bool library=assets_ && x >= assetRect_[0] && y >= assetRect_[1] && x < assetRect_[2] && y < assetRect_[3];
     for (const auto& path:paths) {
         auto name=Text(path.filename());std::transform(name.begin(),name.end(),name.begin(),[](unsigned char c) {return static_cast<char>(std::tolower(c));});
@@ -1229,7 +1289,11 @@ void EditorUI::Dialogs() {
             ResolvePending(UnsavedChoice::Save);ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine(); if (ImGui::Button("Discard")) { ResolvePending(UnsavedChoice::Discard); ImGui::CloseCurrentPopup(); }
-        ImGui::SameLine(); if (ImGui::Button("Cancel")) { ResolvePending(UnsavedChoice::Cancel); ImGui::CloseCurrentPopup(); }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape,false)) {
+            ResolvePending(UnsavedChoice::Cancel);
+            ImGui::CloseCurrentPopup();
+        }
         ImGui::EndPopup();
     }
     if (deleteObject_ && !Document.GetScene().Contains(deleteObject_)) {deleteObject_=NoObject;}
@@ -1243,6 +1307,9 @@ void EditorUI::Dialogs() {
 }
 void EditorUI::Draw() {
     ImGuizmo::BeginFrame();
+    if (ImGui::GetIO().AppFocusLost || ImGui::IsKeyDown(ImGuiKey_Escape) || InputBlocked() || ImGui::IsMouseClicked(0)) {
+        pressedAsset_=0;pressedFile_.clear();
+    }
     PollAssetJobs();
     PollAnimationEvents();
     if (pendingQuality_) {const auto profile=std::move(*pendingQuality_);pendingQuality_.reset();Report(ApplyQualityProfile(profile));lastAnalysis_=-1;}
@@ -1255,5 +1322,6 @@ void EditorUI::Draw() {
 #endif
     ViewportPanel(); PerformancePanel(); RenderDebugger(); AnimationDebugger(); Console(); StatusBar(); ImportPreview(); Dialogs();
     FocusRequestedPanel();
+    if (!ImGui::IsMouseDown(0)) {pressedAsset_=0;pressedFile_.clear();}
 }
 } // namespace lv::editor

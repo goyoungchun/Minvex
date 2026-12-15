@@ -126,12 +126,61 @@ static void CheckRack(const std::filesystem::path& examples) {
     check(1, false);
 }
 
+static void CheckProjectSettings(const std::filesystem::path& folder) {
+    using namespace lv::editor;
+    namespace fs=std::filesystem;
+    const auto root=folder/"project", moved=folder/"moved";
+    const auto relative=fs::path("assets")/u8"표본.json";
+    fs::create_directories(root/"assets");
+    fs::create_directories(moved/"assets");
+    PluginSettings draft;
+    CHECK(!draft.LoadProject(root).Value());
+    draft.ReplayId="sensors";
+    draft.Behavior=false;
+    draft.BehaviorId="actions";
+    auto& samples=draft.File(PluginInput::Samples);
+    samples.Text=R"([{"time":0,"level":4}])";
+    CHECK(samples.Save(root/relative) && draft.SaveProject(root));
+    const auto manifest=root/PluginSettings::Manifest;
+    const auto movedManifest=moved/PluginSettings::Manifest;
+    fs::copy_file(manifest,movedManifest,fs::copy_options::overwrite_existing);
+    fs::copy_file(root/relative,moved/relative,fs::copy_options::overwrite_existing);
+    PluginSettings restored;
+    CHECK(restored.LoadProject(moved).Value() && restored.Managed && restored.Replay && !restored.Behavior);
+    CHECK(restored.ReplayId=="sensors" && restored.BehaviorId=="actions");
+    auto& copy=restored.File(PluginInput::Samples);
+    CHECK(fs::equivalent(copy.Path(),moved/relative) && !copy.Dirty());
+    lv::EditorDocument document;
+    PluginWorkspace host(document);
+    CHECK(!host.Apply(0) && !document.IsDirty());
+    fs::remove(moved/relative);
+    CHECK(restored.LoadProject(moved).Value() && copy.Missing()==relative && copy.Path().empty());
+    CHECK(!host.Configure(restored) && !restored.SaveProject(moved));
+    CHECK(copy.Open(root/relative) && !restored.SaveProject(moved));
+    CHECK(copy.Save(moved/"new.json") && restored.SaveProject(moved) && host.Configure(restored));
+    copy.Text+=" ";
+    restored.ReplayId="unsaved";
+    CHECK(!restored.SaveProject(moved) && restored.LoadProject(moved).Value() && restored.ReplayId=="sensors");
+    CHECK(fs::equivalent(copy.Path(),moved/"new.json"));
+    std::ifstream input(movedManifest);
+    std::string bytes((std::istreambuf_iterator<char>(input)),{});
+    input.close();
+    bytes.replace(bytes.find("new.json"),8,"../outside.json");
+    std::ofstream(movedManifest)<<bytes;
+    CHECK(!restored.LoadProject(moved) && fs::equivalent(copy.Path(),moved/"new.json"));
+    std::ofstream(movedManifest)<<"{}";
+    CHECK(!restored.SaveProject(moved) && fs::file_size(movedManifest)==2);
+    fs::remove(manifest);
+    fs::remove(movedManifest);
+}
+
 int main(int argc, char** argv) try {
     using namespace lv;
     CHECK(argc==3);
     const auto root = std::filesystem::path(argv[1]);
     std::filesystem::create_directories(root);
     CheckPluginFiles(root);
+    CheckProjectSettings(root);
     CheckRegistrationLimits();
     CheckRack(argv[2]);
     EditorDocument document;

@@ -19,8 +19,12 @@
 #include <cstdio>
 #include <memory>
 #include <thread>
+#ifdef MINVEX_EDITOR_INPUT_TESTS
+#include "InputChecks.h"
+#endif
 #if defined(_WIN32)
 #include <d3d11.h>
+#include <commctrl.h>
 #include <wrl/client.h>
 #undef GetObject
 #endif
@@ -38,6 +42,16 @@ struct Application {
     bool UiSmoke=false;
     bool UiAdvanced=false;
     bool ParticleSmoke=false;
+    bool Scripted() const {
+#ifdef MINVEX_EDITOR_INPUT_TESTS
+        return true;
+#else
+        return Smoke || UiSmoke || UiAdvanced || ParticleSmoke;
+#endif
+    }
+#ifdef MINVEX_EDITOR_INPUT_TESTS
+    lv::editor::InputChecks Input;
+#endif
     lv::UiId UiButton=lv::NoUi;
     lv::UiId UiParent=lv::NoUi;
     lv::UiId UiNumber=lv::NoUi;
@@ -76,6 +90,21 @@ ImVec2 GizmoScreenPosition(Application& app) {
 void AwaitPreview(lv::editor::EditorUI& ui) {const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);while (ui.ImportPreviewPending() && std::chrono::steady_clock::now()<deadline) {ui.PollAssetJobs();std::this_thread::sleep_for(std::chrono::milliseconds(1));}Require(!ui.ImportPreviewPending(),"Background Import Preview timed out.");}
 bool ConfirmPreview(lv::editor::EditorUI& ui) {AwaitPreview(ui);return ui.ConfirmImportPreview();}
 #if defined(_WIN32)
+// Sokol decodes the scan code, which some virtual keyboards omit. Fill only
+// missing codes on the Editor window so shortcuts still use normal ImGui focus.
+LRESULT CALLBACK EditorKeyMessage(HWND window,UINT message,WPARAM key,LPARAM data,UINT_PTR id,DWORD_PTR) {
+    if ((message==WM_KEYDOWN || message==WM_KEYUP) && !(data & 0x00FF0000) &&
+        key!=VK_PACKET && key!=VK_PROCESSKEY) {
+        const UINT scan=MapVirtualKeyW(static_cast<UINT>(key),MAPVK_VK_TO_VSC_EX);
+        if (scan && (scan<=0xFF || (scan>>8)==0xE0)) {
+            data|=static_cast<LPARAM>(scan&0xFF)<<16;
+            if (scan>0xFF) {data|=1<<24;}
+        }
+    } else if (message==WM_NCDESTROY) {
+        RemoveWindowSubclass(window,EditorKeyMessage,id);
+    }
+    return DefSubclassProc(window,message,key,data);
+}
 void CheckViewportPixels(const lv::editor::SceneViewport& viewport) {
     auto* device = static_cast<ID3D11Device*>(const_cast<void*>(sg_d3d11_device()));
     auto* context = static_cast<ID3D11DeviceContext*>(const_cast<void*>(sg_d3d11_device_context()));
@@ -205,6 +234,29 @@ void CheckPluginFileWorkflows(const std::filesystem::path& folder) {
     Require(ui.QuitRequested() && !ui.PluginDraft().HasUnsavedFiles() && ui.NeedsPluginRegistration(),
             "Save before quit should not require or perform registration.");
     ui.Shutdown();
+
+    const auto project=folder/"resume";
+    std::filesystem::create_directories(project/"assets");
+    std::filesystem::create_directories(project/"scenes");
+    PluginSettings settings;
+    settings.ReplayId="workspace";
+    settings.Behavior=false;
+    Require(settings.File(input).Save(project/"assets"/"samples.json"));
+    Require(settings.SaveProject(project));
+    lv::EditorDocument initial;
+    Require(initial.CreateObject("Unchanged"));
+    const auto path=project/"scenes"/"resume.mvxscene.json";
+    Require(initial.Save(path));
+    EditorUI resumed;
+    resumed.InitializeSession({},MINVEX_EDITOR_SAMPLE,MINVEX_EDITOR_DOCUMENTATION,false);
+    resumed.RequestOpen(path);
+    Require(resumed.PluginDraft().ReplayId=="workspace" && !resumed.PluginDraft().Behavior &&
+            resumed.NeedsPluginRegistration() && !resumed.Document.IsDirty() &&
+            resumed.Document.GetScene().Size()==1,"Project plugin restore executed actions or lost settings.");
+    resumed.RequestOpen(folder/"plugins.mvxscene.json");
+    Require(!resumed.PluginDraft().Managed && resumed.PluginDraft().File(input).Path().empty(),
+            "Opening a standalone scene retained another project's JSON target.");
+    resumed.Shutdown();
 }
 #endif
 void CheckEditorFileWorkflows() {
@@ -231,13 +283,27 @@ void CheckEditorFileWorkflows() {
     ui.SetFilePicker([](const FilePickerRequest& request) {Require(request.Mode == FilePickerMode::Save && request.Name == "Scene.mvxscene.json","Unsaved Scene picker defaults are incorrect.");return FilePickerResult::Success(std::nullopt);});
     ui.RequestQuit();ui.ResolvePending(UnsavedChoice::Save);
     Require(!ui.QuitRequested() && ui.Document.IsDirty(),"Cancelling Save before Exit did not cancel Exit.");
+    // The parent is a regular file, so saving cannot succeed even as an administrator.
+    Require(ui.Document.RenameObject(selected,"Unpublished draft"));
+    const auto failedPath=source/"unwritable.mvxscene.json";
+    ui.SetFilePicker([&](const FilePickerRequest&) {return FilePickerResult::Success(std::vector<std::filesystem::path>{failedPath});});
+    ui.RequestNew();ui.ResolvePending(UnsavedChoice::Save);
+    Require(ui.Document.IsDirty() && ui.Document.Path().empty() && ui.Document.Selection()==selected &&
+            ui.Document.GetScene().GetObject(selected).Name=="Unpublished draft" &&
+            ui.ConsoleEntries().back().Level==ConsoleLevel::Error && ui.ConsoleEntries().back().Source==failedPath,
+            "Save failure during New lost the draft or error details.");
+    Require(ui.Document.Undo());Require(ui.Document.Redo());
+    Require(ui.Document.GetScene().GetObject(selected).Name=="Unpublished draft","Save failure lost history.");
     const auto saved=folder/"saved.mvxscene.json";
     ui.SetFilePicker([&](const FilePickerRequest&) {return FilePickerResult::Success(std::vector<std::filesystem::path>{saved});});
     ui.ChooseFiles(EditorFileAction::SaveAs);
-    Require(!ui.Document.IsDirty() && ui.Document.Path() == saved,"Save As failed or resumed a cancelled Exit.");
+    Require(!ui.Document.IsDirty() && ui.Document.Path() == saved && ui.Document.Selection()==selected,
+            "Save As failed or resumed a cancelled transition.");
     Require(!ui.QuitRequested(),"Cancelled Exit was unexpectedly resumed by Save As.");
     ui.RequestNew();ui.RequestOpen(saved);
-    Require(ui.Document.GetScene().Size() == 1 && !ui.Document.IsDirty(),"Open Scene did not restore the native Save As document.");
+    Require(ui.Document.GetScene().Size() == 1 && !ui.Document.IsDirty() &&
+            ui.Document.GetScene().GetObject(ui.Document.GetScene().ObjectIds().front()).Name=="Unpublished draft",
+            "Open Scene did not restore the native Save As document.");
     ui.SetFilePicker([&](const FilePickerRequest& request) {Require(request.Mode == FilePickerMode::Multiple,"Import Assets did not request a multiselect dialog.");return FilePickerResult::Success(std::vector<std::filesystem::path>{source,MINVEX_EDITOR_ANIMATION_SAMPLE});});
     ui.ChooseFiles(EditorFileAction::ImportAssets);
     AwaitPreview(ui);
@@ -286,8 +352,12 @@ void Init(void* user) noexcept {
         simgui_setup(gui); app.Gui = true;
         auto& io = ImGui::GetIO(); io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
         io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-        io.IniFilename = app.Smoke||app.UiSmoke||app.UiAdvanced||app.ParticleSmoke ? nullptr : ".minvex-editor.ini";
+        io.IniFilename = app.Scripted() ? nullptr : ".minvex-editor.ini";
 #if defined(_WIN32)
+        const auto window=static_cast<HWND>(const_cast<void*>(sapp_win32_get_hwnd()));
+        if (!SetWindowSubclass(window,EditorKeyMessage,1,0)) {
+            std::fprintf(stderr,"Editor could not enable virtual keyboard scan code fallback.\n");
+        }
         const char* font = "C:/Windows/Fonts/malgun.ttf";
 #else
         const char* font = "/System/Library/Fonts/AppleSDGothicNeo.ttc";
@@ -296,7 +366,10 @@ void Init(void* user) noexcept {
         lv::editor::widgets::ApplyStyle();
         app.UI = std::make_unique<lv::editor::EditorUI>();
         app.UI->SetGarmentSourceDirectory(app.GarmentSources);
-        app.UI->InitializeSession(app.Preferences,app.Sample,app.Documentation,!app.Smoke&&!app.UiSmoke&&!app.UiAdvanced&&!app.ParticleSmoke);
+        app.UI->InitializeSession(app.Preferences,app.Sample,app.Documentation,!app.Scripted());
+#ifdef MINVEX_EDITOR_INPUT_TESTS
+        app.Input.Start(*app.UI,app.Sample);
+#endif
         if (app.ParticleSmoke) {
             app.UI->RequestNew();
             lv::ParticleEmitter emitter;
@@ -449,7 +522,8 @@ void SmokeAfterDraw(Application& app) {
     if (app.Frames == 7) {
         Require(ui.Viewport.Texture().id != 0,"Viewport did not resume after suspension.");
         const auto* debug=ImGui::FindWindowByName("Render Debugger");const auto* animation=ImGui::FindWindowByName("Animation Debugger");const auto info=ui.Viewport.Inspect();
-        Require(debug && debug->DockId && animation && animation->DockId && info.LineCount>0 && info.LineDrawCalls==1,"Editor debug panels or actual skeleton/bounds overlay were not connected.");
+        Require(debug && debug->DockId && animation && animation->DockId,"Editor debug panels were not docked.");
+        Require(info.LineCount>0 && info.LineDrawCalls==1,"Editor debug overlay was not drawn on the first frame after a view change.");
         // New/Open/Quit guard is also exercised in the real ImGui frame.
         Require(doc.CreateObject("Unsaved object")); ui.RequestQuit();
     }
@@ -621,7 +695,24 @@ void Frame(void* user) noexcept {
         if (app.Smoke && app.Frames == 5) {ImGui::SetWindowFocus("Asset Inspector");}
         if (app.TelemetrySmoke && app.Frames == 1) {ImGui::SetWindowFocus("Performance");}
         if (app.QualitySmoke && app.Frames == 6) {ImGui::SetWindowFocus("Quality Settings");}
-        if (app.Smoke && app.Frames == 7) {const auto dirty=app.UI->Document.IsDirty();app.UI->ShowDebuggers();lv::DebugOptions debug;debug.View=lv::DebugView::Normal;debug.ShowSkeleton=debug.ShowBounds=debug.ShowReferencePose=true;debug.DepthTest=false;Require(app.UI->Viewport.SetDebugOptions(debug));Require(app.UI->Document.IsDirty() == dirty,"Debug display dirtied the Scene.");}
+        if (app.Smoke && app.Frames == 7) {
+            const auto dirty=app.UI->Document.IsDirty();
+            if (app.TelemetrySmoke && !app.QualitySmoke) {
+                // Prime a throttled frame so the overlay check cannot pass by
+                // chance just because this machine took longer to draw its UI.
+                auto slow=app.UI->Viewport.Quality().Requested;
+                slow.Overrides.TargetFps=1;
+                Require(app.UI->ApplyQualityProfile(slow));
+                app.UI->Viewport.Render(app.UI->Document.GetScene());
+            }
+            app.UI->ShowDebuggers();
+            lv::DebugOptions debug;
+            debug.View=lv::DebugView::Normal;
+            debug.ShowSkeleton=debug.ShowBounds=debug.ShowReferencePose=true;
+            debug.DepthTest=false;
+            Require(app.UI->Viewport.SetDebugOptions(debug));
+            Require(app.UI->Document.IsDirty() == dirty,"Debug display dirtied the Scene.");
+        }
         if (app.Smoke && app.Frames == 9) {auto& doc=app.UI->Document;app.UI->ResolvePending(lv::editor::UnsavedChoice::Cancel);ImGui::ClosePopupToLevel(0,true);doc.New();app.GizmoObject=doc.CreateObject("Gizmo test").Value();lv::Camera camera;camera.Position={0,0,10};camera.Target={};camera.Projection=lv::CameraProjection::Orthographic;camera.OrthographicHeight=6;Require(doc.SetCamera(camera));ImGui::SetWindowFocus("Viewport");}
         if (app.Smoke && app.Frames == 17) {auto camera=app.UI->Document.GetScene().MainCamera;camera.Projection=lv::CameraProjection::Perspective;Require(app.UI->Document.SetCamera(camera));}
         if (app.UiSmoke) {
@@ -635,6 +726,9 @@ void Frame(void* user) noexcept {
         if (app.UiAdvanced) {UiAdvancedBefore(app);}
         const auto viewportFrames=app.UI->Viewport.RenderedFrames();
         app.UI->Draw();
+#ifdef MINVEX_EDITOR_INPUT_TESTS
+        if (app.Input.AfterDraw(*app.UI)) {app.Limit=app.Frames+1;}
+#endif
         if (app.ParticleSmoke && app.Frames == 4) {
             const auto* panel = ImGui::FindWindowByName("Particles");
             Require(panel && panel->Active && panel->DockId && app.UI->Viewport.Stats().LastDrawCalls == 2,
@@ -662,7 +756,13 @@ void Event(const sapp_event* event, void* user) noexcept {
         // arriving between injected move/release/press frames otherwise change
         // the tested sequence according to window activation and OS timing.
         // Interactive runs still receive every native event through Sokol.
-        if (app.Gui && !app.Smoke && !app.UiSmoke && !app.UiAdvanced && !app.ParticleSmoke) { simgui_handle_event(event); }
+#ifdef MINVEX_EDITOR_INPUT_TESTS
+        if (!app.Input.Desktop && !app.Input.Sending) {return;}
+        const bool forward=true;
+#else
+        const bool forward=!app.Scripted();
+#endif
+        if (app.Gui && forward) { simgui_handle_event(event); }
         if (event->type == SAPP_EVENTTYPE_FILES_DROPPED) {
             std::vector<std::filesystem::path> paths;
             for (int i = 0; i < sapp_get_num_dropped_files(); ++i) {
@@ -704,6 +804,15 @@ int Run(const std::vector<std::string>& args) {
             std::printf("%s\n",reinterpret_cast<const char*>(text.c_str()));
             return 0;
         }
+#ifdef MINVEX_EDITOR_INPUT_TESTS
+        Require(args.size()==1 || (args.size()==2 && (args[1]=="--imgui" || args[1]=="--win32" ||
+                args[1]=="--scale" || args[1]=="--models" || args[1]=="--recovery")),"Choose the input route.");
+        app.Input.Desktop=args.size()==1;
+        app.Input.Recovery=!app.Input.Desktop && args[1]=="--recovery";
+        app.Input.Models=!app.Input.Desktop && args[1]=="--models";
+        app.Input.Scale=app.Input.Models || (!app.Input.Desktop && args[1]=="--scale");
+        app.Input.Native=!app.Input.Desktop && args[1]=="--win32";
+#else
         for (std::size_t i = 1; i < args.size(); ++i) {
             if (args[i] == "--smoke-test") { app.Smoke = true; app.Limit = 10; }
             else if (args[i] == "--ui-smoke-test") {app.UiSmoke=true;app.Limit=8;}
@@ -724,15 +833,24 @@ int Run(const std::vector<std::string>& args) {
             else { throw std::invalid_argument("Usage: minvex_editor [model.glb | scene.mvxscene.json] [--ui screen.mvxui.json] [--assets directory] [--preferences file.json] [--frames N] [--smoke-test]\n       minvex_editor --list-templates | --create-project KEY PARENT"); }
         }
         if (app.Smoke) {app.Limit=std::max<std::uint64_t>(20,app.Limit);}
+#endif
         Require(lv::detail::StandaloneMainThread() && lv::detail::StandaloneApplicationAvailable(),"Editor requires a standalone main-thread application.");
         sapp_desc desc{}; desc.user_data = &app; desc.init_userdata_cb = Init; desc.frame_userdata_cb = Frame;
         desc.cleanup_userdata_cb = Cleanup; desc.event_userdata_cb = Event;
         desc.width = 1440; desc.height = 900; desc.window_title = "Minvex Editor"; desc.sample_count = 1;
+#ifdef MINVEX_EDITOR_INPUT_TESTS
+        if (app.Input.Desktop) {
+            desc.width=1040;desc.height=720;desc.window_title="Minvex Editor - desktop input check";
+        }
+#endif
         desc.high_dpi = true; desc.srgb = true; desc.enable_clipboard = true; desc.clipboard_size = 65536;
         desc.enable_dragndrop = true; desc.max_dropped_files = 32; desc.max_dropped_file_path_length = 16384;
         desc.logger.func = Log; desc.logger.user_data = &app;
         lv::detail::RunStandaloneApplication(desc);
         if (app.Failed) { std::fprintf(stderr,"Editor failed: %s\n",app.Message); return 1; }
+#ifdef MINVEX_EDITOR_INPUT_TESTS
+        Require(app.Input.Complete,"Input checks ended early.");
+#endif
         if (app.Smoke && app.Frames < 19) { std::fprintf(stderr,"Editor smoke ended too early.\n"); return 1; }
         if (app.ParticleSmoke && app.Frames < 6) { std::fprintf(stderr,"Editor particle smoke ended too early.\n"); return 1; }
         return 0;

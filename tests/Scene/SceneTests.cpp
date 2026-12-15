@@ -105,6 +105,14 @@ void TestScene() {
     Check(Near(scene.GetObject(second).LocalTransform.Position.X, 0), "instance transforms are independent");
     scene.SetParent(first, second);
     Check(Near(scene.GetWorldTransform(first).Elements[12], 4), "reparenting to a later-created object updates world transform");
+    for (auto next : {lv::Transform{{-7,2,1},{0,1,0,1},{-1,2,3}},lv::Transform{{3,0,1}},lv::Transform{}}) {
+        scene.SetTransform(second,next);
+        const auto gathered=scene.CollectRenderItems();
+        Check(gathered.size()==2 && gathered[0].Object==first && gathered[1].Object==second &&
+              gathered[0].WorldTransform.Elements==scene.GetWorldTransform(first).Elements &&
+              gathered[1].WorldTransform.Elements==scene.GetWorldTransform(second).Elements,
+              "translated and rotated parents retain exact matrices and creation order across changes");
+    }
     Rejects([&] { scene.SetParent(second, child); }, "parenting cycle is rejected");
     Rejects([&] { scene.SetParent(first, first); }, "self parenting is rejected");
     Rejects([&] { scene.SetParent(first, 999999999); }, "invalid parent is rejected");
