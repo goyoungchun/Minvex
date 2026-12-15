@@ -38,8 +38,8 @@
 #include <map>
 #include <sstream>
 
-// Capture the same scene builders as the live viewers, without their UI or
-// wall-clock timing. Every declared rule must have exactly one measurement.
+// Capture the live scene builders at fixed times. Only dedicated overlay
+// captures include UI. Every declared rule must have exactly one measurement.
 namespace {
 constexpr int Width=1280, Height=720;
 using Pixels=std::vector<std::uint8_t>;
@@ -892,6 +892,76 @@ public:
             while (frame++<lab::Transit::EndTick*6) city.Advance(scene,1./60);
             arrivals+=city.arrived;
             conflicts+=city.transit.Conflicts;
+            if (look==Look::D) {
+                // Hold the street still and deliver multiple samples in one poll.
+                // Compare the plot itself, excluding its title, value and axes.
+                auto& ui=renderer_.GetUi();
+                studio::LiveGraph graph(ui,stop::TemperatureGraphOptions(),3);
+                station.Open(folder/"temperature.csv",false);
+                stop::BindTemperatureGraph(station,graph);
+                station.Poll(2.5);
+                const auto hot=Capture(scene,"stop-graph-hot");
+                station.Poll(4.5);
+                const auto normal=Capture(scene,"stop-graph-normal");
+                const auto layout=Require(ui.ResolveLayout(Width,Height));
+                const auto box=layout.at(0);
+                if (box.Id!=graph.Panel() || box.Transform[4]<0 || box.Transform[5]<0 ||
+                    box.Transform[4]+box.Width>Width || box.Transform[5]+box.Height>Height)
+                    throw std::runtime_error("Expected a single graph inside the viewport.");
+                auto changed=[&](const Pixels& before,const Pixels& after) {
+                    unsigned count=0;
+                    for (int y=48;y<int(box.Height)-30;++y) {
+                        for (int x=69;x<int(box.Width)-16;++x) {
+                            const auto i=((int(box.Transform[5])+y)*Width+int(box.Transform[4])+x)*4;
+                            if (std::abs(before[i+1]-after[i+1])>=64) ++count;
+                        }
+                    }
+                    return count;
+                };
+                Measure("graphUpdate",changed(hot,normal));
+                auto click=[&](std::size_t index) {
+                    const auto b=Require(ui.ResolveLayout(Width,Height)).at(index+1);
+                    for (auto type:{lv::UiInputType::Down,lv::UiInputType::Up})
+                        Require(ui.ProcessInput({type,b.Transform[4]+b.Width/2,b.Transform[5]+b.Height/2},Width,Height));
+                    const auto actions=Require(ui.PollActivations());
+                    if (actions.size()!=1 || !graph.Activate(actions.front()))
+                        throw std::runtime_error("Graph toolbar did not respond.");
+                    Require(ui.ProcessInput({lv::UiInputType::Cancel},Width,Height));
+                };
+                // No new reading between captures. Each view must use the same history.
+                click(0);
+                const auto curve=Capture(scene,"stop-graph-curve");
+                click(4);click(4);
+                if (graph.Options().CurveStrength!=.5f) throw std::runtime_error("Expected 50% curve strength.");
+                Measure("graphCurveStrength",changed(curve,Capture(scene,"stop-graph-curve-half")));
+                click(4);click(4);click(0);
+                const auto curveArea=Capture(scene,"stop-graph-curve-area");
+                click(1);click(1);click(2);click(3);
+                Capture(scene,"stop-graph-curve-average");
+                click(1);click(2);click(3);click(3);
+                click(0);
+                const auto step=Capture(scene,"stop-graph-step");
+                click(0);
+                const auto bars=Capture(scene,"stop-graph-bars");
+                click(0);
+                const auto dots=Capture(scene,"stop-graph-points");
+                click(0);
+                const auto line=Capture(scene,"stop-graph-line");
+                Measure("graphCurve",std::min(changed(line,curve),changed(normal,curveArea)));
+                Measure("graphStyles",std::min({changed(step,bars),changed(bars,dots),changed(dots,line),changed(line,step)}));
+                click(0);
+                click(1);click(1);click(2);click(3);click(3);
+                if (graph.Options().WindowSeconds!=5 || !graph.Options().Overlays[0].Visible)
+                    throw std::runtime_error("Expected the average over a five-second plot.");
+                Capture(scene,"stop-graph-average");
+                click(1);click(2);click(3);
+                Measure("graphRestore",changed(normal,Capture(scene,"stop-graph-restored")));
+                station.Poll(7.1);
+                const auto recovered=Capture(scene,"stop-graph-recovered");
+                Measure("graphReconnect",changed(normal,recovered));
+                station.OnReading={};
+                graph.Close();
+            }
         }
         Measure("packLoads",loads);
         Measure("matchedStates",matched);

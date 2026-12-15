@@ -1,4 +1,5 @@
 #include "../ExampleQuality.h"
+#include "../QuickStart/LiveGraph.h"
 #include <minvex/Viewer.h>
 
 #include <charconv>
@@ -23,6 +24,7 @@ int main(int argc, char* argv[]) {
     auto path = std::filesystem::absolute(argv[0]).parent_path() / "assets" / "SharedBox.glb";
     lv::ViewerRunOptions run;
     bool hasPath = false;
+    bool showGraph = false;
     std::optional<std::size_t> animation;
     std::optional<lv::CameraView> initialView;
     std::optional<int> targetFps;
@@ -35,11 +37,12 @@ int main(int argc, char* argv[]) {
             std::puts("Usage: minvex_standalone [model.glb|model.gltf] [--frames N] [--animation clip-index]\n"
                 "  [--view perspective|front|back|left|right|top|bottom]\n"
                 "  [--preset low|medium|high] [--quality profile.mvxquality.json] [--target-fps 0..240]\n"
-                "  [--environment studio|off|panorama.hdr]\n"
+                "  [--environment studio|off|panorama.hdr] [--graph]\n"
                 "  [--allow-fallback] [--telemetry-json path] [--telemetry-csv path]\n"
                 "Presets target 60 FPS. Target FPS 0 lets VSync pace rendering at the display refresh rate.\n"
                 "Left drag: orbit | Right/middle/Shift+left drag: pan | Wheel: zoom | F: frame | Esc: close\n"
-                "1: Perspective | 2: Front | 3: Back | 4: Left | 5: Right | 6: Top | 7: Bottom");
+                "1: Perspective | 2: Front | 3: Back | 4: Left | 5: Right | 6: Top | 7: Bottom\n"
+                "G: Live frame intervals (ms) | T: Chart type | W: Window | A: Average | P: Palette");
             return 0;
         }
         if (argument == "--frames" && i + 1 < argc) {
@@ -71,6 +74,7 @@ int main(int argc, char* argv[]) {
             quality=minvex_examples::Quality(preset == "low" ? lv::QualityPreset::Low:preset == "high" ? lv::QualityPreset::High:lv::QualityPreset::Medium);
         } else if (argument == "--environment" && i+1 < argc) {environment=argv[++i];}
         else if (argument == "--allow-fallback") {quality.AllowFallback=true;}
+        else if (argument == "--graph") {showGraph=true;}
         else if (argument == "--telemetry-json" && i+1 < argc) {telemetryJson=argv[++i];}
         else if (argument == "--telemetry-csv" && i+1 < argc) {telemetryCsv=argv[++i];}
         else if (!argument.starts_with("--") && !hasPath) { path = argv[i]; hasPath = true; }
@@ -97,8 +101,17 @@ int main(int argc, char* argv[]) {
         const auto framed = viewer.FrameScene();
         if (!framed) { PrintError(framed.Error()); return 1; }
     }
-    run.OnInput = [](lv::Viewer& current, const lv::ViewerInputEvent& event) {
+    studio::FrameGraph graph(viewer);
+    if (showGraph) graph.Toggle();
+    run.OnSubmitted = [&] {
+        if (!graph.Visible()) return;
+        for (auto id:viewer.GetUi().PollActivations().Value()) graph.Activate(id);
+        graph.Submitted();
+    };
+    run.OnInput = [&](lv::Viewer& current, const lv::ViewerInputEvent& event) {
         if (event.Type != lv::ViewerInputType::KeyDown || event.Repeat || event.Shortcut) { return false; }
+        if (event.Key==lv::ViewerKey::G) {graph.Toggle();return true;}
+        if (graph.Key(event.Key)) return true;
         for (const auto& view : views) {
             if (event.Key == view.Key) {
                 const auto changed = current.SetCameraView(view.View);

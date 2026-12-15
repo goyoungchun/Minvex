@@ -1,5 +1,6 @@
 #pragma once
 #include "LabScene.h"
+#include "LiveGraph.h"
 #include "TemperatureFeed.h"
 #include <minvex/Rules.h>
 #include <optional>
@@ -138,6 +139,8 @@ public:
     lv::RuleState state=lv::RuleState::Unknown;
     std::size_t transitions=0;
     bool updated=false;
+    // A single frame may consume several readings during replay or catch-up.
+    std::function<void(const Reading&,bool)> OnReading;
     explicit Station(lv::Scene& scene) : scene_(scene), registry_(scene) {
         lv::Plugin sink;
         sink.Id="stop.display";
@@ -189,13 +192,31 @@ public:
             Require(inbox_.Push(session_,{row.Time,{{"tempC",row.TempC}}}));
             auto batch=Require(inbox_.Drain(session_,row.Time,3));
             if (batch.Samples.size()!=1) throw std::runtime_error("Temperature inbox lost a sample.");
+            const bool gap=row.Session!=sample.Session || row.Time>=sample.Time+3;
             sample=row;
             sample.TempC=batch.Samples.front().Values.at("tempC");
             updated=true;
             Evaluate(row.Time);
+            if (OnReading) OnReading(sample,gap);
         }
         if (sample.Session && state!=lv::RuleState::Unknown && Age()>=3) Evaluate(Now());
         if (before!=state || updated) display_.Show(scene_,state,sample.TempC);
     }
 };
+
+inline lv::UiGraphOptions TemperatureGraphOptions() {
+    lv::UiGraphOptions options{"Temperature","\xc2\xb0" "C"};
+    options.MarkerRadius=2.6f;
+    options.FillOpacity=.36f;
+    options.BarBaseline=30;
+    options.Reference=lv::UiGraphReference{30};
+    options.Decimals=1;
+    return options;
+}
+inline void BindTemperatureGraph(Station& station,studio::LiveGraph& graph) {
+    graph.Open();
+    station.OnReading=[&graph](const Reading& reading,bool gap) {
+        graph.Push(reading.Time,reading.TempC,gap);
+    };
+}
 } // namespace stop

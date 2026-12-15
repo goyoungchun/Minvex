@@ -1,6 +1,7 @@
 #include "TestHarness.h"
 #include <minvex/Ui.h>
 #include <algorithm>
+#include <limits>
 #include <random>
 
 using namespace lv;
@@ -15,6 +16,200 @@ void MatchesFull(UiCanvas& ui,const char* message,int width=320,int height=240,f
     const auto incremental=ui.Rasterize(width,height,scale).Value();
     ui.RefreshFonts().Value();
     Check(incremental==ui.Rasterize(width,height,scale).Value(),message);
+}
+void GraphPixels() {
+    UiCanvas ui;
+    auto panel=Panel(0,0,210,110,{0,0,0,0});
+    panel.BlocksInput=false;
+    panel.Normal.Text={0,0,0,0};
+    const auto id=ui.Add(panel).Value();
+    const auto empty=ui.Rasterize(220,120).Value();
+    UiGraphOptions options{"","",10,{1,0,0,1},false};
+    ui.SetRuntimeGraph(id,options).Value();
+    ui.PushGraphSample(id,0,-10).Value();
+    const auto red=[&](int x,int y) {return ui.Rasterize(220,120).Value()[(y*220+x)*4];};
+    Check(red(205,55)>200,"first reading is visible at the right edge");
+    ui.PushGraphSample(id,10,10).Value();
+    Check(red(5,105)>200&&red(105,55)>200&&red(205,5)>200,"signed values span the inclusive time window");
+    ui.PushGraphSample(id,10,10,true).Value();
+    Check(red(105,55)==0,"disconnected readings have no interpolated segment");
+    ui.PushGraphSample(id,10,-10).Value();
+    Check(red(105,55)>200&&red(205,5)==0,"constant values stay centered after replacing the last sample");
+    ui.PushGraphSample(id,12,0).Value();
+    Check(red(105,55)==0&&red(165,105)>200&&red(185,55)>200,"time positions follow irregular timestamps and expired values leave the scale");
+    ui.PushGraphSample(id,25,1).Value();
+    Check(red(165,105)==0&&red(205,55)>200,"long idle intervals discard stale history");
+    ui.SetRuntimeGraph(id,options).Value();
+    ui.PushGraphSample(id,0,-std::numeric_limits<double>::max()).Value();
+    ui.PushGraphSample(id,10,std::numeric_limits<double>::max()).Value();
+    Check(red(105,55)>200,"opposite finite double limits normalize without overflow");
+    ui.SetRuntimeGraph(id,options).Value();
+    ui.PushGraphSample(id,0,-1).Value();
+    for (std::size_t i=1;i<=MaxUiGraphSamples;++i) ui.PushGraphSample(id,double(i)/MaxUiGraphSamples,1).Value();
+    Check(red(195,55)>200&&red(195,5)==0,"sample count evicts the oldest extreme before the time limit");
+    ui.SetRuntimeGraph(id,std::nullopt).Value();
+    Check(ui.Rasterize(220,120).Value()==empty,"detaching clears old cached pixels");
+    options.Line[3]=0;
+    ui.SetRuntimeGraph(id,options).Value();
+    ui.PushGraphSample(id,1,1).Value();
+    Check(ui.Rasterize(220,120).Value()==empty,"transparent strokes leave no trace");
+    options.Line[3]=1;
+    panel.Layout={10,10,285,150};
+    panel.Layout.Rotation=.12f;
+    panel.Clip=UiRect{12,12,245,180};
+    panel.Normal.Text={1,1,1,1};
+    ui.Set(id,panel).Value();
+    options.Title="온도";
+#if defined(_WIN32) || defined(__APPLE__)
+    options.ShowLabels=true;
+#endif
+    ui.SetRuntimeGraph(id,options).Value();
+    ui.PushGraphSample(id,1,1).Value();
+    ui.Rasterize(480,360,1.5f).Value();
+    ui.PushGraphSample(id,8,3).Value();
+    MatchesFull(ui,"graph repaint respects transform, DPI and clipping",480,360,1.5f);
+    panel.Visible=false;
+    ui.Set(id,panel).Value();
+    MatchesFull(ui,"hiding clears the graph",480,360,1.5f);
+}
+void GraphStyles() {
+    UiCanvas ui;
+    auto panel=Panel(0,0,210,110,{0,0,0,0});
+    panel.Normal.Text={0,0,0,0};
+    const auto id=ui.Add(panel).Value();
+    UiGraphOptions o{"","",10,{1,0,0,1},false};
+    o.ShowLatest=false;
+    o.ShowGrid=false;
+    o.YRange=UiGraphRange{-1,1};
+    o.Kind=UiGraphKind::Line;
+    o.Overlays={{"Mean",{0,1,0,1},UiGraphKind::Line,false}};
+    ui.SetRuntimeGraph(id,o).Value();
+    ui.PushGraphSamples(id,0,std::array{-.6,2.}).Value();
+    ui.PushGraphSamples(id,5,std::array{.6,2.}).Value();
+    ui.PushGraphSamples(id,10,std::array{-.6,2.}).Value();
+    const auto paint=[&] {
+        ui.UpdateGraphOptions(id,o).Value();
+        return ui.Rasterize(210,110).Value();
+    };
+    auto pixels=paint();
+    const auto original=pixels;
+    const auto at=[&](int x,int y,int channel=0) {return pixels[(y*210+x)*4+channel];};
+    Check(at(55,55)>180&&at(55,75)==0&&at(55,5,1)==0,"straight lines without fill or hidden channels");
+    o.Kind=UiGraphKind::Curve;
+    pixels=paint();
+    Check(at(55,47)>170&&at(55,55)==0&&at(105,25)>180&&at(155,47)>170,
+          "curve bends toward the peak and passes through the measured point");
+    o.CurveStrength=.5f;
+    pixels=paint();
+    Check(at(55,51)>170&&at(55,47)==0&&at(55,55)==0,"half strength lies between the curve and chord");
+    o.CurveStrength=0;
+    Check(paint()==original,"zero strength renders exactly the straight trace");
+    o.CurveStrength=1;
+    o.Kind=UiGraphKind::CurveArea;
+    o.FillOpacity=.8f;
+    pixels=paint();
+    Check(at(55,44)==0&&at(55,52)>70&&at(55,75)>30,"area gradient follows the curved boundary");
+    o.Kind=UiGraphKind::Step;
+    pixels=paint();
+    Check(at(55,55)==0&&at(55,85)>180&&at(105,55)>180,"steps hold the earlier value until the next timestamp");
+    o.Kind=UiGraphKind::Points;
+    o.MarkerRadius=4;
+    pixels=paint();
+    Check(at(107,25)>180&&at(55,55)==0,"points honor radius without a connecting segment");
+    o.MarkerRadius=0;
+    o.Kind=UiGraphKind::Bars;
+    o.BarWidth=10;
+    pixels=paint();
+    Check(at(8,70)>200&&at(8,40)==0&&at(105,40)>200&&at(105,70)==0&&at(111,40)==0,
+          "positive and negative bars extend from the chosen baseline");
+    o.Kind=UiGraphKind::Area;
+    o.FillOpacity=.8f;
+    pixels=paint();
+    Check(at(55,75)>30,"area fills below the trace");
+    o.Overlays[0].Visible=true;
+    o.Reference=UiGraphReference{0,{0,0,1,1}};
+    pixels=paint();
+    Check(at(55,5,1)>180&&at(7,55,2)>140&&at(13,55,2)==0,"fixed scale clamps the overlay and draws a dashed reference");
+    o.YRange.reset();
+    pixels=paint();
+    Check(at(105,59)>180&&at(55,5,1)>180,"auto range includes visible channels");
+    o.Overlays[0].Visible=false;
+    o.YRange=UiGraphRange{-1,1};
+    o.Reference.reset();
+    o.Kind=UiGraphKind::Line;
+    o.WindowSeconds=2;
+    pixels=paint();
+    Check(at(55,55)==0,"zoom hides old samples");
+    o.WindowSeconds=10;
+    Check(paint()==original,"zoom and style changes preserve every retained row");
+    o.ShowGrid=true;
+    o.GridColor=UiColor{0,0,1,1};
+    pixels=paint();
+    Check(at(55,15,2)>60,"grid has its own color");
+    ui.PushGraphSamples(id,10,std::array{-.6,2.},true).Value();
+    o.ShowGrid=false;
+    o.Overlays[0].Visible=true;
+    pixels=paint();
+    Check(at(155,55)==0&&at(155,5,1)==0,"a replacement row breaks every series at the same point");
+    MatchesFull(ui,"multiseries styling agrees with a complete repaint",420,220,2);
+    o.Kind=o.Overlays[0].Kind=UiGraphKind::Bars;
+    o.BarWidth=12;
+    ui.SetRuntimeGraph(id,o).Value();
+    ui.PushGraphSamples(id,0,std::array{1.,-1.}).Value();
+    ui.PushGraphSamples(id,.01,std::array{-.8,.8}).Value();
+    ui.PushGraphSamples(id,10,std::array{1.,-1.}).Value();
+    pixels=paint();
+    Check(at(9,20)>200&&at(9,90)>200&&at(21,20,1)>200&&at(21,90,1)>200,
+          "dense grouped bars retain both extrema of each channel");
+    panel.Layout={1,1,1,1};
+    ui.Set(id,panel).Value();
+    MatchesFull(ui,"a compact chart also fits a one-pixel panel",8,8,.25f);
+}
+void GraphCurves() {
+    UiCanvas ui;
+    const auto id=ui.Add(Panel(0,0,210,110,{0,0,0,0})).Value();
+    UiGraphOptions o{"","",10,{1,0,0,1},false};
+    o.ShowLatest=o.ShowGrid=false;
+    o.YRange=UiGraphRange{-1,1};
+    o.Kind=UiGraphKind::Curve;
+    o.Overlays={{"Opposite",{0,1,0,1},UiGraphKind::Curve}};
+    ui.SetRuntimeGraph(id,o).Value();
+    const auto add=[&](double time,double value,bool gap=false) {
+        ui.PushGraphSamples(id,time,std::array{value,-value},gap).Value();
+    };
+    // The steep rise, plateau and reversal must stay inside the measured
+    // range even when the two middle samples are separated by only 2 px.
+    add(0,-.6);add(3,.4);add(3.1,.6);add(5,.6);add(10,-.6);
+    const auto pixels=ui.Rasterize(210,110).Value();
+    bool bounded=true;
+    for (int y=0;y<110;++y) if (y<23||y>=87)
+        for (int x=0;x<210;++x) bounded&=pixels[(y*210+x)*4+3]==0;
+    const auto at=[&](int x,int y,int channel) {return pixels[(y*210+x)*4+channel];};
+    Check(bounded&&at(85,25,0)>180&&at(85,85,1)>180,"irregular curves preserve extrema and flat spans");
+    Check(at(155,47,0)>170&&at(155,62,1)>170,"each channel uses its own tangents");
+    o.Kind=UiGraphKind::CurveArea;
+    ui.SetRuntimeGraph(id,o).Value();
+    add(0,-.6);add(2,.6);add(5,-.4,true);add(10,.4);
+    const auto pairs=ui.Rasterize(210,110).Value();
+    bool clear=true;
+    for (int y=0;y<110;++y) clear&=pairs[(y*210+75)*4+3]==0;
+    o.Kind=UiGraphKind::Area;
+    o.Overlays.front().Kind=UiGraphKind::Line;
+    ui.UpdateGraphOptions(id,o).Value();
+    Check(clear&&pairs==ui.Rasterize(210,110).Value(),"breaks isolate tangents, strokes and fills of both pairs");
+    o.Kind=o.Overlays.front().Kind=UiGraphKind::Curve;
+    ui.SetRuntimeGraph(id,o).Value();
+    add(0,.6);add(5,-.4);add(10,.4);
+    ui.Rasterize(210,110).Value();
+    o.WindowSeconds=5;
+    ui.UpdateGraphOptions(id,o).Value();
+    add(10,-.2);
+    const auto zoom=ui.Rasterize(210,110).Value();
+    ui.SetRuntimeGraph(id,o).Value();
+    add(5,-.4);add(10,-.2);
+    Check(zoom==ui.Rasterize(210,110).Value(),"same-time correction repaints using only visible samples");
+    add(10.000000001,.8);add(11,.3);
+    MatchesFull(ui,"near-coincident samples survive a scaled curve repaint",420,220,2);
 }
 void DamageAndStacking() {
     UiCanvas ui;
@@ -178,7 +373,7 @@ void DifferentialUpdates() {
 }
 }
 int main() {
-    try {DamageAndStacking();AncestorsAndViewport();InputAndText();DifferentialUpdates();}
+    try {GraphPixels();GraphStyles();GraphCurves();DamageAndStacking();AncestorsAndViewport();InputAndText();DifferentialUpdates();}
     catch (const std::exception& error) {Check(false,error.what());}
     return Finish();
 }

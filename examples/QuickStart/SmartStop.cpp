@@ -102,8 +102,10 @@ int main(int argc,char** argv) try {
     if (high) options.Quality=quality;
     Viewer viewer(options);
     auto& scene=viewer.GetScene();
+    studio::LiveGraph graph(viewer.GetUi(),stop::TemperatureGraphOptions(),3);
     stop::Station station(scene);
     const auto title=Label(viewer,false),help=Label(viewer,true);
+    if (!measure) stop::BindTemperatureGraph(station,graph);
     auto appearance=[&](Look look) {
         station.Appearance(look,pack);
         if (!station.city->lookError.empty()) {
@@ -126,6 +128,7 @@ int main(int argc,char** argv) try {
     std::optional<stop::Reading> pending;
     auto source=[&](bool follow) {
         station.Open(follow?stream:recording,follow);
+        graph.Reset();
         live=follow;
         pending.reset();
         start=Clock::now();
@@ -145,6 +148,7 @@ int main(int argc,char** argv) try {
         std::string guide="1 - 4   Appearance";
         if (stepped) guide="Simulated time     /     1 second per submitted frame";
         else if (audit.empty()) guide+=stream.empty()?"          R   Restart recording":"          R   Replay          L   Live";
+        if (!stepped && !measure) guide+="          G   Graph";
         if (!station.city->lookError.empty()) guide+="     Pack unavailable";
         if (text!=lastTitle) Require(viewer.GetUi().SetRuntimeText(title,lastTitle=text));
         if (guide!=lastHelp) Require(viewer.GetUi().SetRuntimeText(help,lastHelp=guide));
@@ -160,6 +164,8 @@ int main(int argc,char** argv) try {
             appearance(Look(int(key)-int(ViewerKey::Digit1)));
         else if (key==ViewerKey::R && audit.empty()) source(false);
         else if (key==ViewerKey::L && !stream.empty() && audit.empty()) source(true);
+        else if (key==ViewerKey::G && !event.Shortcut) graph.ToggleVisibility();
+        else if (!event.Shortcut && graph.Key(key)) return true;
         else if (key==ViewerKey::Escape) viewer.RequestClose();
         else return false;
         return true;
@@ -176,6 +182,8 @@ int main(int argc,char** argv) try {
     };
     unsigned frames=0;
     run.OnFrame=[&](auto&,const ViewerFrameInfo& info) {
+        if (!measure&&!stepped)
+            for (const auto id:Require(viewer.GetUi().PollActivations())) graph.Activate(id);
         auto now=Clock::now();
         double time=std::chrono::duration<double>(now-start).count();
         double dt=std::min(.25,double(info.DeltaTimeSeconds));
@@ -201,6 +209,18 @@ int main(int argc,char** argv) try {
             }
             if (frames==7 || frames==10) press(ViewerKey::R);
             if (frames==9) press(ViewerKey::L);
+            if (frames==1 || frames==3) press(ViewerKey::G);
+            Check(graph.Visible()==(frames!=1 && frames!=2),"Graph visibility mismatch.");
+            if (frames==3) {
+                press(ViewerKey::T);
+                press(ViewerKey::S);
+                press(ViewerKey::A);
+                press(ViewerKey::P);
+                press(ViewerKey::W);
+            }
+            if (frames>=3) Check(graph.Options().Kind==UiGraphKind::Curve && graph.Options().CurveStrength==.75f &&
+                graph.Options().Overlays[0].Visible && graph.Options().Overlays[0].Kind==UiGraphKind::Curve &&
+                graph.Options().WindowSeconds==30,"Graph control state lost.");
             constexpr double times[]{0,1,2.5,2.55,4.5,6.1,7.1,0,1,0,0};
             time=times[frames];
             dt=.15;

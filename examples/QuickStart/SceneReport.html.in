@@ -81,9 +81,14 @@ const names = {camera:'카메라',robot:'로봇 작업대',skin:'커넥터',surv
   geometry:'냉각 모듈',
   datacenter:'데이터센터',
   site:'태양광과 전력 관리',
-  junction:'도시 버스와 보행자',thermal:'온도장',
+  junction:'도시 버스와 보행자',thermal:'온도장',smartstop:'스마트 정류장',
   vehicle:'차량',car:'쿠페 · 프리뷰',bike:'모터사이클 · 프리뷰',route:'경로 탐색',physics:'물리 실험'};
 const poses = {
+  'stop-graph-hot':'온도 그래프 · 고온','stop-graph-normal':'온도 그래프 · 정상','stop-graph-recovered':'온도 그래프 · 수신 재개',
+  'stop-graph-curve':'곡선 · 100%','stop-graph-curve-half':'곡선 · 50%','stop-graph-curve-area':'곡선 영역',
+  'stop-graph-curve-average':'곡선 영역 · 5초 표시와 이동평균',
+  'stop-graph-step':'계단형','stop-graph-bars':'30°C 기준 막대','stop-graph-points':'관측점','stop-graph-line':'선형',
+  'stop-graph-average':'5초 표시 · 3개 표본 이동평균','stop-graph-restored':'기본 표시 복원',
   'rack-ready':'2번 베이 · 냉각 한도','rack-placed':'3번 베이 · 정상','rack-failover':'급전 한 회선 차단',
   'geometry-ready':'정격 운전','geometry-stall':'펌프 정지 8초','geometry-recovery':'재기동 16초',
   'dc-idle':'정상 · 0초','dc-peak':'과열 · 4초','dc-recovery':'회복 · 8초','dc-rewind':'역탐색 · 4초','dc-dense':'고밀도 배기 · 4초',
@@ -103,6 +108,9 @@ const poses = {
   'studio-car':'정차','studio-bike':'정차','car-chase':'주행 1초','bike-chase':'주행 1초'
 };
 const labels = {
+  graphUpdate:'온도 변화 시 그래프 갱신',graphReconnect:'수신 재개 시 그래프 갱신',
+  graphStyles:'표시 방식별 최소 변화',graphRestore:'설정 복원 후 차이',
+  graphCurve:'직선과 곡선의 최소 차이',graphCurveStrength:'곡선 강도 100%와 50%의 차이',
   rackTravel:'격자에 맞춘 이동 거리',centralBlades:'중앙 베이 가동 수',fullBlades:'정상 가동 수',failedFeedBlades:'회선 차단 후 가동 수',
   leftFeedBlades:'왼쪽 베이 가동 수',misalignedBlocked:'정렬 오류 차단',faultPixels:'회선 차단 전후 변화',
   signalHeads:'차량 신호기',outerVehicles:'주변 도로 차량',outerCrossings:'주변 정지선 통과',gridMargin:'도시 전경 여백',

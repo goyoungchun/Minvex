@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -14,6 +15,43 @@ namespace lv {
 using UiId = std::uint64_t;
 inline constexpr UiId NoUi = 0;
 using UiColor = std::array<float,4>; // Straight sRGB + linear alpha, [0,1].
+inline constexpr std::size_t MaxUiGraphSamples = 4096;
+inline constexpr std::size_t MaxUiGraphSeries = 4; // Primary plus three overlays.
+enum class UiGraphKind { Line, Area, Step, Bars, Points, Curve, CurveArea };
+struct UiGraphSeries {
+    std::string Name; // Legend, up to 64 UTF-8 bytes.
+    UiColor Color{1,.73f,.29f,1};
+    UiGraphKind Kind=UiGraphKind::Line;
+    bool Visible=true; // Hidden channels still receive samples.
+    bool operator==(const UiGraphSeries&) const = default;
+};
+struct UiGraphRange {
+    double Minimum=0,Maximum=1;
+    bool operator==(const UiGraphRange&) const = default;
+};
+struct UiGraphReference {
+    double Value=0;
+    UiColor Color{1,.61f,.3f,.9f};
+    bool operator==(const UiGraphReference&) const = default;
+};
+struct UiGraphOptions {
+    std::string Title, Unit; // Single-line UTF-8, up to 128 and 32 bytes.
+    double WindowSeconds = 10; // Positive, ending at the most recent sample.
+    UiColor Line{.25f,.92f,.81f,1};
+    bool ShowLabels = true; // Native title, latest value and axes at 240x120 or larger.
+    UiGraphKind Kind=UiGraphKind::Area;
+    float LineWidth=2.2f, MarkerRadius=0, BarWidth=14; // .5..12, 0..10, 1..128 logical pixels.
+    float FillOpacity=.2f; // Area and CurveArea gradient.
+    double BarBaseline=0;
+    bool ShowGrid=true, ShowLatest=true;
+    std::optional<UiColor> GridColor; // Defaults to subdued panel text.
+    std::optional<UiGraphRange> YRange; // Otherwise auto-scale all visible series.
+    std::optional<UiGraphReference> Reference; // Dashed horizontal guide.
+    std::optional<unsigned> Decimals; // 0..6, otherwise five significant digits.
+    std::vector<UiGraphSeries> Overlays; // Same timestamps, units and Y axis.
+    float CurveStrength=1; // 0 = straight, 1 = shape-preserving cubic through the samples.
+    bool operator==(const UiGraphOptions&) const = default;
+};
 enum class UiKind { Text, Button, Panel, NumberInput };
 enum class UiAlign { Start, Center, End };
 struct UiRect { float X=0,Y=0,Width=0,Height=0; bool operator==(const UiRect&) const = default; };
@@ -132,6 +170,16 @@ public:
     // Plain display text for Text/Button, including an empty string. Pass nullopt
     // to restore authored Text/Runs. Excluded from Get, save and edit history.
     Result<void> SetRuntimeText(UiId id,std::optional<std::string_view> text);
+    // Start an empty, auto-scaled time series on a Panel. nullopt removes it.
+    // The canvas owns the options and samples, outside document and edit history.
+    Result<void> SetRuntimeGraph(UiId id,const std::optional<UiGraphOptions>& options);
+    // Restyle or zoom within the last MaxUiGraphSamples rows. Keep channel order and count.
+    Result<void> UpdateGraphOptions(UiId id,const UiGraphOptions& options);
+    // Nonnegative, nondecreasing seconds and finite values. Equal times replace
+    // the newest sample. Use breakBefore after missing readings or a reconnect.
+    Result<void> PushGraphSample(UiId id,double timeSeconds,double value,bool breakBefore=false);
+    // One complete row. Supply the primary value followed by each overlay in order.
+    Result<void> PushGraphSamples(UiId id,double timeSeconds,std::span<const double> values,bool breakBefore=false);
     Result<UiNumberValue> GetNumberInput(UiId id) const;
     // Updates the runtime buffer. nullopt clears it; invalid numbers leave it unchanged.
     Result<void> SetNumberInputValue(UiId id,std::optional<double> value);

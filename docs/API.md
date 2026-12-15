@@ -1,6 +1,6 @@
 # Minvex API
 
-**Minvex 2.2.0 · C++20 · 네임스페이스 `lv`**
+**Minvex 2.2.1 · C++20 · 네임스페이스 `lv`**
 
 **[첫 실행](../README.md) · [AI 스킬](#ai-스킬) · [에디터 템플릿](#예시-프로젝트로-시작하기) · [장면 설계와 검증](#장면-설계와-검증) · [작업별 예제](#작업별-예제-찾기) · [공개 헤더 색인](#모듈별-주요-api)**
 
@@ -105,19 +105,21 @@ cmake --build --preset windows-release --target minvex_scene_check
 
 화면 검사는 선형 RGB8의 한 채널이라도 16 이상 차이 나는 픽셀을 셉니다. 각 PNG는 왼쪽 위 픽셀과 다른 영역이 2% 이상이어야 합니다. `changedPixels`는 첫 상태와 지정한 비교 상태의 차이입니다. 경로 탐색에서는 우회가 시작된 `route-detour`, 물리 실험에서는 기본 중력으로 2초가 지난 `physics-stop`, 나머지 장면에서는 마지막 상태를 비교합니다. 카메라의 `finishPixels`는 같은 분해 자세에서 색상만 바꾼 두 화면의 차이입니다. `frameMargin`은 조립·분해 두 자세의 제품 정점을 투영해 얻은 최소 가장자리 여백입니다. PNG는 sRGB로 저장됩니다. 렌더 품질은 이미지로 확인하고 FPS는 [프레임 제어](#프레임-제어) 기준으로 따로 측정하세요.
 
+스마트 정류장의 `stop-graph-*` 캡처에는 [온도 그래프](#실시간-그래프)가 포함됩니다. 그래프 안에서 녹색 채널이 64 이상 달라진 픽셀을 셉니다. `graphUpdate`와 `graphReconnect`는 표본 갱신과 재연결 전후, `graphStyles`는 같은 표본을 계단·막대·점·선으로 바꿔 비교한 최소 변화량, `graphRestore`는 원래 표시로 돌아왔을 때의 차이입니다.
+
 ## SDK 연결
 
 ```cmake
 cmake_minimum_required(VERSION 3.24)
 project(MyViewer LANGUAGES CXX)
-find_package(Minvex 2.2.0 CONFIG REQUIRED COMPONENTS viewer graphics)
+find_package(Minvex 2.2.1 CONFIG REQUIRED COMPONENTS viewer graphics)
 include("${Minvex_DIR}/MinvexMSVCDependencies.cmake" OPTIONAL)
 add_executable(my_viewer main.cpp)
 target_compile_features(my_viewer PRIVATE cxx_std_20)
 target_link_libraries(my_viewer PRIVATE minvex::viewer)
 ```
 
-`CMAKE_PREFIX_PATH`에 SDK 루트를 지정하세요. CMake는 주 버전이 같고 요청한 버전 이상인 패키지를 선택합니다. 2.2.0만 허용하려면 `2.2.0 EXACT`를 사용하세요. SDK를 교체할 때는 같은 빌드의 헤더와 정적 라이브러리를 함께 사용하고, 새 빌드 폴더에서 앱과 관련 모듈을 다시 빌드하세요. [파일 형식 호환성](#저장-형식과-호환성)
+`CMAKE_PREFIX_PATH`에 SDK 루트를 지정하세요. CMake는 주 버전이 같고 요청한 버전 이상인 패키지를 선택합니다. 2.2.1만 허용하려면 `2.2.1 EXACT`를 사용하세요. SDK를 교체할 때는 같은 빌드의 헤더와 정적 라이브러리를 함께 사용하고, 새 빌드 폴더에서 앱과 관련 모듈을 다시 빌드하세요. [파일 형식 호환성](#저장-형식과-호환성)
 
 **2.0·2.1 앱을 2.2로 옮길 때** 기존 컴포넌트만 사용하는 앱은 `find_package(Minvex 2.0 CONFIG REQUIRED ...)`의 버전 조건을 유지할 수 있습니다. `2.0.0 EXACT`로 고정한 경우에는 버전 조건을 변경하세요. 버전이 다른 바이너리의 혼용은 지원하지 않습니다. 장면과 UI를 옮길 때는 외부 모델과 글꼴 폴더의 상대 위치를 유지하세요.
 
@@ -149,7 +151,7 @@ target_link_libraries(my_viewer PRIVATE minvex::viewer)
 
 ### 설치된 플러그인과 실행 예제
 
-플러그인 예제에는 **Minvex 2.2.0 이상**이 필요합니다. 2.0 SDK에는 플러그인 컴포넌트가 없습니다. `Minvex_PLUGIN_COMPONENTS`가 비어 있으면 `MINVEX_BUILD_PLUGINS=ON`으로 빌드한 SDK를 선택하세요. 사용할 모듈은 `find_package(Minvex 2.2.0 CONFIG REQUIRED COMPONENTS ...)`로 요청합니다. 동역학 어댑터는 MuJoCo가 설치되어 있어야 합니다.
+플러그인 예제에는 **Minvex 2.2.1 이상**이 필요합니다. 2.0 SDK에는 플러그인 컴포넌트가 없습니다. `Minvex_PLUGIN_COMPONENTS`가 비어 있으면 `MINVEX_BUILD_PLUGINS=ON`으로 빌드한 SDK를 선택하세요. 사용할 모듈은 `find_package(Minvex 2.2.1 CONFIG REQUIRED COMPONENTS ...)`로 요청합니다. 동역학 어댑터는 MuJoCo가 설치되어 있어야 합니다.
 
 `sdk-manifest.json`의 `pluginCatalog`는 플러그인을 제외한 빌드에서는 `null`입니다. 카탈로그 형식 `version`과 C++ 콜백 `apiVersion`은 각각 1입니다. `modules`의 키 앞에 `minvex::`를 붙이면 링크할 타깃 이름이 됩니다. 각 항목의 `headers`는 include 경로이고 `settings`는 C++ 설정 타입 또는 생성 함수입니다. `schemas`는 `examples/SdkConsumer` 기준의 JSON Schema 목록입니다. 빈 배열이면 C++ 설정이나 해당 모듈의 입력 형식을 사용하세요. `capability`, `limits`, `check`에서 지원 기능, 제약, 예제의 판정 기준을 확인할 수 있습니다.
 
@@ -196,7 +198,7 @@ python share/minvex/benchmarks/Minvex/PluginScenes.py compare windows-results ma
 python share/minvex/benchmarks/Minvex/PluginScenes.py assess verdict.json windows-results macos-results --pair --repeats 3 --require-baseline
 ```
 
-`assess`는 한 환경의 결과 또는 `--pair`로 지정한 Windows x64·macOS arm64 결과를 원본 측정 파일과 캡처까지 다시 대조합니다. `--version 2.2.0`과 `--repeats 3`으로 기대하는 SDK 버전과 반복 횟수를 지정할 수 있습니다. 결과 파일은 새 경로를 사용하세요.
+`assess`는 한 환경의 결과 또는 `--pair`로 지정한 Windows x64·macOS arm64 결과를 원본 측정 파일과 캡처까지 다시 대조합니다. `--version 2.2.1`과 `--repeats 3`으로 기대하는 SDK 버전과 반복 횟수를 지정할 수 있습니다. 결과 파일은 새 경로를 사용하세요.
 
 | `status` | 의미 |
 |---|---|
@@ -212,7 +214,7 @@ python share/minvex/benchmarks/Minvex/PluginScenes.py assess verdict.json window
 `MINVEX_BUILD_PLUGINS`의 기본값은 ON입니다. 설치 SDK의 `components`에 해당 모듈이 있어야 합니다. 앱에서 직접 등록하며 DLL 검색이나 런타임 코드 로드는 지원하지 않습니다. CPU 전용 SDK에서도 동작합니다.
 
 ```cmake
-find_package(Minvex 2.2.0 CONFIG REQUIRED COMPONENTS plugins data_binding)
+find_package(Minvex 2.2.1 CONFIG REQUIRED COMPONENTS plugins data_binding)
 include("${Minvex_DIR}/MinvexMSVCDependencies.cmake" OPTIONAL)
 target_link_libraries(my_viewer PRIVATE minvex::data_binding)
 ```
@@ -369,7 +371,7 @@ viewer.clearPlugins();
 [ReviewPlugins.h](../include/minvex/ReviewPlugins.h)는 로봇 기록 재생과 의상 검사를 [PluginRegistry](../include/minvex/Plugin.h)에 연결합니다. `MINVEX_BUILD_PLUGINS=ON`인 CPU와 네이티브 SDK에서 사용할 수 있습니다. 기존 C++20 타깃에 다음과 같이 연결하세요.
 
 ```cmake
-find_package(Minvex 2.2.0 CONFIG REQUIRED COMPONENTS review_plugins)
+find_package(Minvex 2.2.1 CONFIG REQUIRED COMPONENTS review_plugins)
 include("${Minvex_DIR}/MinvexMSVCDependencies.cmake" OPTIONAL)
 target_link_libraries(my_app PRIVATE minvex::review_plugins)
 ```
@@ -499,7 +501,7 @@ tool.Redo();
 [Geometry.h](../include/minvex/Geometry.h)는 치수, 단면, 경로를 삼각형 메시로 바꿉니다. `MINVEX_BUILD_PLUGINS=ON`으로 빌드한 C++ SDK에서 사용합니다. CPU만으로 생성할 수 있고 플러그인 등록은 필요 없습니다.
 
 ```cmake
-find_package(Minvex 2.2.0 CONFIG REQUIRED COMPONENTS geometry)
+find_package(Minvex 2.2.1 CONFIG REQUIRED COMPONENTS geometry)
 include("${Minvex_DIR}/MinvexMSVCDependencies.cmake" OPTIONAL)
 target_link_libraries(my_app PRIVATE minvex::geometry)
 ```
@@ -546,10 +548,12 @@ void AddCoolingParts(lv::Scene& scene) {
 
 ## 데이터 시각화
 
+[실시간 그래프](#실시간-그래프)는 네이티브 C++ 뷰어의 화면 UI에 표시합니다. 아래의 메시 생성 모듈과 별도로 사용할 수 있습니다.
+
 [Visualization.h](../include/minvex/Visualization.h)의 `minvex::visualization`은 `minvex::geometry`를 포함합니다. 시간 제어가 필요하면 `minvex::timeline`도 연결하세요. 두 컴포넌트는 `MINVEX_BUILD_PLUGINS=ON`인 CPU 및 네이티브 C++ SDK에서 사용할 수 있습니다.
 
 ```cmake
-find_package(Minvex 2.2.0 CONFIG REQUIRED COMPONENTS visualization timeline)
+find_package(Minvex 2.2.1 CONFIG REQUIRED COMPONENTS visualization timeline)
 include("${Minvex_DIR}/MinvexMSVCDependencies.cmake" OPTIONAL)
 target_link_libraries(my_app PRIVATE minvex::visualization minvex::timeline)
 ```
@@ -591,6 +595,98 @@ void AddSamples(lv::Scene& scene) {
 
 입력 배열을 가리키는 `std::span`은 빌드 중 유효해야 합니다. 결과는 호출자가 소유하며 독립 입력으로 병렬 생성할 수 있습니다. 그릴 면이 없는 막대·벡터·등치면은 `std::nullopt`, 등고선은 빈 벡터를 반환합니다. 잘못된 차원, 무한대, 퇴화 형상과 메시당 정점 1,000,000개 한도 초과는 `std::invalid_argument`입니다.
 
+### 실시간 그래프
+
+이 소스에서 빌드한 `minvex_quickstart`와 `minvex_standalone`에서 **G**로 [프레임 간격 그래프](../examples/QuickStart/LiveGraph.h)를 켜고 끕니다. 카메라 장면에서는 하단의 **Graph** 버튼도 사용할 수 있습니다. `minvex_standalone --graph`는 그래프를 열고 시작합니다. 세로축은 연속된 `OnSubmitted` 호출 사이의 시간(ms)으로, 프레임 대기 시간이 포함됩니다. 그래프를 켜면 정지한 장면도 계속 그립니다. 닫았다가 열면 새로 측정합니다.
+
+그래프 아래 버튼을 클릭하거나 다음 키를 누르세요. 표시 설정을 바꿔도 쌓인 표본은 유지됩니다. 그래프 위에서는 카메라를 조작할 수 있습니다.
+
+| 키 | 동작 |
+|---|---|
+| `T` | 영역(Area) → 곡선(Curve) → 채운 곡선(Curve+) → 계단(Step) → 막대(Bars) → 점(Points) → 직선(Line) 순으로 바꿉니다. 곡선 모드에서는 이동평균도 곡선으로 표시합니다. |
+| `S` | Curve와 Curve+에서만 사용할 수 있습니다. 곡선 강도를 100% → 75% → 50% → 25% 순으로 바꿉니다. |
+| `W` | 10초 → 30초 → 5초 순으로 시간 범위를 바꿉니다. 프레임 간격 그래프에는 5초 다음에 0.5초 확대 보기가 있습니다. |
+| `A` | 프레임 간격은 최근 12개, 정류장 온도는 최근 3개 표본의 이동평균을 겹쳐 봅니다. 표본이 적으면 확보한 값만 평균합니다. |
+| `P` | 민트(Mint) → 보라(Iris) → 밝은 배경(Paper) 순으로 바꿉니다. |
+
+[Ui.h](../include/minvex/Ui.h)의 `UiCanvas`에 패널을 만들면 센서나 시뮬레이션 값도 표시할 수 있습니다. `minvex::viewer`의 `Viewer::GetUi()` 또는 `minvex::embedded`의 `EmbeddedRenderer::GetUi()`를 사용하세요. 플러그인을 설치할 필요가 없습니다. 그래프 API를 포함한 동일 빌드의 헤더와 라이브러리를 함께 사용하세요.
+
+다음 함수는 모델을 추가한 뷰어에 두 합성 전압을 겹쳐 그립니다. **T**로 주 신호만 채운 곡선과 점 사이에서 전환합니다. 실제 수신값을 쓰려면 `OnFrame`에서 도착한 각 표본의 수신 시각과 측정값을 순서대로 넘기세요.
+
+```cpp
+#include <minvex/Viewer.h>
+#include <cmath>
+#include <stdexcept>
+
+lv::Result<void> ShowWave(lv::Viewer& viewer) {
+    auto& ui = viewer.GetUi();
+    lv::UiElement panel;
+    panel.Kind = lv::UiKind::Panel;
+    panel.Layout = {-20, 20, 352, 162, 1, 0, 1, 0};
+    panel.Normal.Fill.fill({.025f, .065f, .11f, .95f});
+    panel.BlocksInput = false;
+    auto added = ui.Add(panel);
+    if (!added) return lv::Result<void>::Failure(added.Error());
+    const auto id = added.Value();
+    lv::UiGraphOptions graph{"Signal", "V", 10};
+    graph.Kind = lv::UiGraphKind::CurveArea;
+    graph.CurveStrength = .75f;
+    graph.LineWidth = 2.5f;
+    graph.YRange = lv::UiGraphRange{-2.5, 2.5};
+    graph.Reference = lv::UiGraphReference{1.5};
+    graph.Decimals = 2;
+    graph.Overlays = {{"Target", {1, .75f, .3f, 1}, lv::UiGraphKind::Curve}};
+    auto setup = ui.SetRuntimeGraph(id, graph);
+    if (!setup) return setup;
+
+    lv::ViewerRunOptions run;
+    run.OnInput = [&](lv::Viewer&, const lv::ViewerInputEvent& e) {
+        if (e.Type != lv::ViewerInputType::KeyDown || e.Key != lv::ViewerKey::T ||
+            e.Repeat || e.Shortcut) return false;
+        graph.Kind = graph.Kind == lv::UiGraphKind::CurveArea
+            ? lv::UiGraphKind::Points : lv::UiGraphKind::CurveArea;
+        auto updated = ui.UpdateGraphOptions(id, graph);
+        if (!updated) throw std::runtime_error(updated.Error().Message);
+        return true;
+    };
+    run.OnFrame = [id, t = 0.0](lv::Viewer& v, const lv::ViewerFrameInfo& frame) mutable {
+        t += frame.DeltaTimeSeconds;
+        const std::array values{2.0 * std::sin(3.0 * t), std::sin(3.0 * t + .4)};
+        auto result = v.GetUi().PushGraphSamples(id, t, values);
+        if (!result) throw std::runtime_error(result.Error().Message);
+    };
+    return viewer.Run(run);
+}
+```
+
+| 항목 | 동작과 한도 |
+|---|---|
+| `SetRuntimeGraph(id, options)` | 패널 한 개에 주 신호와 추가 신호 최대 3개를 설정합니다. 다시 호출하면 표본을 초기화합니다. `std::nullopt`는 패널을 유지하고 그래프만 제거합니다. |
+| `UpdateGraphOptions(id, options)` | 표본을 유지하며 표시 설정을 바꿉니다. 계열은 배열 위치로 구분합니다. 개수 변경은 거부하며 순서를 바꾸면 기존 데이터도 같은 위치의 새 이름과 스타일로 나타납니다. |
+| `UiGraphOptions` | `Title`과 `Unit`은 NUL·CR·LF가 없는 UTF-8로 각각 최대 128·32바이트입니다. `Line`은 0~1 범위의 sRGB RGBA입니다. `ShowLabels`의 기본값은 `true`이며 패널이 240×120 논리 픽셀보다 작으면 글자를 생략합니다. 긴 문구는 영역에서 잘립니다. |
+| `WindowSeconds` | 양의 유한한 초이며 기본값은 10입니다. 오른쪽 0초는 마지막 표본의 시각입니다. 양 끝을 포함한 시간 구간만 그립니다. 표시 구간 밖의 값도 최근 `MaxUiGraphSamples`(4,096행)까지 보관하므로 범위를 다시 넓힐 수 있습니다. |
+| `Overlays` | `UiGraphSeries{Name, Color, Kind, Visible}`의 배열입니다. 이름은 NUL·CR·LF가 없는 UTF-8 1~64바이트입니다. 주 신호와 시간축·세로축·단위를 공유합니다. 숨겨진 계열도 값을 받으며 자동 범위 계산에서는 제외합니다. |
+| `PushGraphSample(id, timeSeconds, value, breakBefore = false)` | 주 신호만 있을 때 사용합니다. 시각은 0 이상의 유한한 초, 측정값은 유한한 실수입니다. 같은 시각은 마지막 값과 연결 여부를 교체합니다. 이전 시각은 거부합니다. `breakBefore=true`는 직전 표본과 선을 잇지 않습니다. |
+| `PushGraphSamples(id, timeSeconds, values, breakBefore = false)` | 같은 시각 규칙을 따릅니다. 한 시점의 주 신호와 추가 신호를 순서대로 `std::span<const double>`에 담습니다. 숨긴 계열까지 포함해 개수가 맞고 모두 유한해야 한 행을 갱신합니다. 연결 여부는 모든 계열에 적용됩니다. |
+
+**표현 설정**은 `UiGraphOptions`에서 지정합니다. 패널 위치·크기·배경색·글자색은 [화면 UI](#화면-ui)의 `UiLayout`과 `UiStyle`로 설정합니다.
+
+| 설정 | 동작과 범위 |
+|---|---|
+| `Kind` | `UiGraphKind::Line`은 직선, `Curve`는 측정점을 지나는 곡선입니다. `Area`(기본값)와 `CurveArea`는 각각 직선과 곡선 아래를 그라데이션으로 채웁니다. `Step`은 다음 시각까지 직전 값 유지, `Bars`는 기준값에서 뻗는 막대, `Points`는 개별 관측점입니다. |
+| `CurveStrength` | 패널의 모든 `Curve`와 `CurveArea`에 적용합니다. 0은 직선, 1(기본값)은 구간별 단조 3차 보간이며 사이 값은 두 모양을 섞습니다. 0~1의 유한한 값만 받습니다. |
+| `LineWidth`, `MarkerRadius`, `FillOpacity` | 선 굵기 0.5~12, 점 반경 0~10 논리 픽셀, 영역 채움 강도 0~1입니다. 반경 0은 일반 표본의 점을 생략하며 `Points`에서는 반경 3을 사용합니다. `ShowLatest`로 마지막 점 강조를 켜고 끕니다. |
+| `BarWidth`, `BarBaseline` | 막대의 최대 폭은 1~128 논리 픽셀입니다. 기준값은 유한한 수이며 기본값은 0입니다. 같은 시각의 여러 막대는 나란히 표시하고 촘촘한 표본은 묶음 안의 양쪽 극값을 보존합니다. |
+| `YRange` | 기본은 표시 중인 값과 기준선, 막대 기준값에 맞춘 자동 범위입니다. 일정한 값은 중앙에 표시합니다. `UiGraphRange{최솟값, 최댓값}`으로 고정하면 범위를 벗어난 점은 경계에 표시하고 최신 수치는 실제 값을 사용합니다. 두 값은 유한하고 최솟값이 더 작아야 합니다. |
+| `Reference`, `ShowGrid`, `GridColor` | `UiGraphReference{값, 색상}`은 범위 안의 유한한 기준값을 수평 점선으로 그립니다. 격자는 기본으로 표시하며 색상을 생략하면 패널 글자색을 흐리게 사용합니다. |
+| `Decimals` | 소수점 아래 0~6자리입니다. 생략하거나 고정 소수점 결과가 12자를 넘으면 유효숫자 5자리로 표시합니다. |
+
+곡선은 표본 사이의 시간 간격을 반영하며 이웃한 두 표시값의 범위를 벗어나지 않습니다. 한 점은 점으로, 연결된 두 점만 있으면 직선으로 표시합니다. `breakBefore`로 끊은 구간과 표시 시간 범위 밖의 표본은 곡선 기울기에 영향을 주지 않습니다. 새 표본이 들어오면 직전 구간의 곡선 모양이 달라질 수 있습니다. 원래 값은 유지됩니다.
+
+설정과 표본은 캔버스가 복사합니다. 생성 스레드에서 호출하고 다른 스레드의 수신값은 큐로 전달하세요. 그래프는 저장·실행 취소·문서 수정 상태에서 제외됩니다. 같은 패널을 숨겨도 입력을 받습니다. 패널을 삭제하거나 종류를 변경하면 표본을 버립니다. UI 파일을 다시 열 때는 새 ID에 그래프를 설정하세요.
+
+네 함수는 `Result<void>`를 반환합니다. 다른 스레드에서 호출하면 `WrongThread`, 없는 ID는 `InvalidHandle`, 패널이 아닌 요소에 설정하거나 잘못된 옵션·표본을 전달하면 `InvalidArgument`입니다. 그래프를 설정하지 않은 요소에 표본을 보내거나 설정을 갱신하면 `InvalidState`입니다. 잘못된 입력은 기존 표본과 설정을 유지합니다.
+
 ## 시간 제어
 
 [Timeline.h](../include/minvex/Timeline.h)의 `Timeline`은 키와 입력 기록을 소유하며 0초에서 멈춘 상태로 시작합니다. `AddTrack`은 채널마다 시간이 엄격히 증가하는 `TimelineKey{Time, Value}` 배열을 받습니다. 시간은 0 이상의 유한한 초, 값은 유한한 실수입니다. 채널 이름은 중복 없이 UTF-8 1~128바이트이며 `time`은 예약어입니다. 최대 64채널, 채널당 65,536키, 전체 524,288키입니다.
@@ -620,7 +716,7 @@ void AddSamples(lv::Scene& scene) {
 `MINVEX_BUILD_PLUGINS=ON`인 CPU 및 네이티브 SDK에서 세 컴포넌트를 각각 선택할 수 있습니다. 다음 예제는 기존 C++20 타깃 `my_app`에 연결합니다.
 
 ```cmake
-find_package(Minvex 2.2.0 CONFIG REQUIRED COMPONENTS architecture gis exchange)
+find_package(Minvex 2.2.1 CONFIG REQUIRED COMPONENTS architecture gis exchange)
 include("${Minvex_DIR}/MinvexMSVCDependencies.cmake" OPTIONAL)
 target_link_libraries(my_app PRIVATE minvex::architecture minvex::gis minvex::exchange)
 ```
@@ -699,7 +795,7 @@ minvex_site --model part.json
 C++20 타깃 `my_app`에서 필요한 컴포넌트만 선택할 수 있습니다. `crowd`는 Simulation이 필요합니다. 나머지 네 컴포넌트는 Simulation 없이도 사용할 수 있습니다.
 
 ```cmake
-find_package(Minvex 2.2.0 CONFIG REQUIRED COMPONENTS traffic crowd volume field audio)
+find_package(Minvex 2.2.1 CONFIG REQUIRED COMPONENTS traffic crowd volume field audio)
 include("${Minvex_DIR}/MinvexMSVCDependencies.cmake" OPTIONAL)
 target_link_libraries(my_app PRIVATE minvex::traffic minvex::crowd minvex::volume minvex::field minvex::audio)
 ```
@@ -757,6 +853,7 @@ void RunLab() {
 | 동작 | 사용 방법 |
 |---|---|
 | 외형 전환 | `1`은 경량 A, `2`는 도로·보도 재질 B, `3`은 모델을 교체한 C, `4`는 조명과 하늘 노출을 조정한 D입니다. 시작할 때 `--look D`처럼 지정할 수 있습니다. |
+| [온도 그래프](#실시간-그래프) | 오른쪽 위에 온도와 30°C 기준선을 표시합니다. 막대도 30°C에서 시작합니다. `G`로 숨긴 동안에도 표본은 쌓입니다. 세션이 바뀌거나 표본 간격이 3초 이상이면 선을 끊고 이동평균 계산을 다시 시작합니다. 입력을 다시 열면 표본만 초기화합니다. `--benchmark`에서는 그래프를 끕니다. |
 | 패키지 선택 | 실행 파일 옆 `stop/surfaces.glb`를 쓰거나 `--pack 경로`로 지정합니다. [생성 도구](../examples/QuickStart/stop/make-surfaces.mjs)로 만든 미터 단위, +Y 위쪽, 교차로 중심 원점의 전용 묶음입니다. 검사를 통과하지 못하면 원인을 출력하고 A로 돌아갑니다. |
 | 재생과 실시간 전환 | `--replay 기록.csv`와 `--live 수신.csv`를 함께 주면 마지막에 지정한 쪽으로 시작합니다. `R`은 지정한 기록 또는 동봉 기록을 처음부터 재생하고 `L`은 지정한 실시간 파일을 따라갑니다. `Esc`로 종료합니다. |
 | 품질과 성능 | 기본은 Low 1280×720입니다. `--high`로 High를 요청합니다. `--benchmark 결과.json`은 고정 시계로 기록을 재생해 텔레메트리를 저장하고 장면 구성 시간, 첫 제출 시간, 프로세스 최대 상주 메모리를 출력합니다. |
@@ -837,7 +934,8 @@ Windows에서는 SDK와 같은 MSVC x64 Developer PowerShell에서 실행하고 
 
 | 하고 싶은 일 | 빌드 타깃과 소스 | 첫 공개 헤더 · 추가 타깃 | 실행 입력 |
 |---|---|---|---|
-| 카메라 제품 분해·색상 변경 또는 모델 열기 | `minvex_quickstart` · [Main.cpp](../examples/QuickStart/Main.cpp) | [Viewer.h](../include/minvex/Viewer.h) | 기본 장면에서 `E`·`C`. 외부 모델은 첫 인자로 경로 지정. `--frames 3`으로 자동 종료 |
+| 카메라 제품 분해·색상 변경 또는 모델 열기 | `minvex_quickstart` · [Main.cpp](../examples/QuickStart/Main.cpp) | [Viewer.h](../include/minvex/Viewer.h) | 기본 장면에서 `E`·`C`. 외부 모델은 첫 인자로 경로 지정. `G`로 [프레임 간격](#실시간-그래프) 확인. `--frames 3`으로 자동 종료 |
+| 온도 센서 기록 재생과 실시간 그래프 | `minvex_smart_stop` · [SmartStop.cpp](../examples/QuickStart/SmartStop.cpp) | [Ui.h](../include/minvex/Ui.h) · `minvex::rules` · `minvex::data_binding` · 교통·군중·온도장 모듈 | 기본은 동봉 기록 재생. `--live 수신.csv`로 실시간 입력, `G`로 그래프 전환. [연결 방법](#스마트-정류장과-온도-입력) |
 | 로봇 암 수동 회전·자동 이송 | `minvex_quickstart_procedural` · [작업대](../examples/QuickStart/ProceduralScene.h) · [입력](../examples/QuickStart/Procedural.cpp) | [Scene.h](../include/minvex/Scene.h) · [Ui.h](../include/minvex/Ui.h) | `←`·`→`로 관절 회전, `G`로 이송. 물리 기반 제어는 [로봇 동역학](#로봇팔-작업-셀-시뮬레이션) 참조 |
 | 두 본과 정점 가중치로 커넥터 변형 | `minvex_quickstart_skinning` · [스키닝](../examples/QuickStart/SkinningScene.h) · [재생](../examples/QuickStart/Skinning.cpp) | [Animation.h](../include/minvex/Animation.h) · [가중치와 클립](#파일-없이-스켈레탈-메시-만들기) | `0`·`1`·`2`로 0°·45°·90° 고정, `W`로 가중치 표시 |
 | 야외 지형 만들기·두 점 측량 | `minvex_survey` · [Survey.cpp](../examples/QuickStart/Survey.cpp) | [Terrain.h](../include/minvex/Terrain.h) · [Environment.h](../include/minvex/Environment.h) | 인자 없이 고산 지형, 수치 확인은 `SurveySlope.csv --exercise` |
@@ -932,7 +1030,7 @@ Windows에서는 SDK와 같은 MSVC x64 Developer PowerShell에서 실행하고 
 
 | 모듈 / 헤더 | 주요 타입·함수 |
 |---|---|
-| **ui** · [Ui.h](../include/minvex/Ui.h) | `UiCanvas`, `UiElement`, `UiLayout/UiContainer/UiLayoutBox`, `UiStyle`, `UiTextStyle/UiTextRun`, `UiNumberInput/UiNumberValue`, `UiHistoryState`, `UiInput`, `UiFont`. `Add/Set/Get/SetRuntimeText`, `GetNumberInput/SetNumberInputValue`, `ResolveLayout/SetScroll`, `BeginEdit/CommitEdit/CancelEdit`, `Undo/Redo/History`, `ProcessInput/PollActivations`, `Fonts`, `SetFontDirectory`, `Save/Load`, `Rasterize` |
+| **ui** · [Ui.h](../include/minvex/Ui.h) | `UiCanvas`, `UiElement`, `UiLayout/UiContainer/UiLayoutBox`, `UiStyle`, `UiTextStyle/UiTextRun`, `UiNumberInput/UiNumberValue`, `UiGraphOptions`, `UiHistoryState`, `UiInput`, `UiFont`. `Add/Set/Get/SetRuntimeText`, [`SetRuntimeGraph/UpdateGraphOptions/PushGraphSample/PushGraphSamples`](#실시간-그래프), `GetNumberInput/SetNumberInputValue`, `ResolveLayout/SetScroll`, `BeginEdit/CommitEdit/CancelEdit`, `Undo/Redo/History`, `ProcessInput/PollActivations`, `Fonts`, `SetFontDirectory`, `Save/Load`, `Rasterize` |
 | **core** · [Math.h](../include/minvex/Math.h), [Mesh.h](../include/minvex/Mesh.h) | `Vec3`, `Quaternion`, `Mat4`, `Transform`, `Bounds`, `MeshData`, `MakeCube()`, `DecomposeTRS()`. 생성 헤더 `Version.h`의 `Version`, `BuildInfo`, `GetBuildInfo()` |
 | **assets** · [Asset.h](../include/minvex/Asset.h), [AssetLoading.h](../include/minvex/AssetLoading.h) | `ModelHandle`, `MorphTarget`, `MaterialAsset`, `ShadingModel`, `ImportSettings`, `ImporterRegistry`, `AssetRegistry::LoadModel/PrepareModel/ReimportModel`, `InspectModel()`, `ValidateModel()`, `CopyModelToProject()`, `AssetLoader`, `AssetHotReload` |
 | **assets** · [Human.h](../include/minvex/Human.h) | `HumanPreset`, `HumanMeasurements`, `HumanBody`, `MakeHumanModel()`. `Scene::SetHumanMeasurements()`로 개별 인스턴스 갱신 |
@@ -2431,7 +2529,7 @@ CPython 3.12에서 `import minvex as mvx`로 C++ 엔진을 사용합니다. 아�
 
 ```sh
 python -m pip wheel . --wheel-dir out/wheels
-python -m pip install --no-index --find-links out/wheels --force-reinstall minvex==2.2.0
+python -m pip install --no-index --find-links out/wheels --force-reinstall minvex==2.2.1
 python python/examples/viewer.py examples/assets/MorphRibbon.gltf --frames 60
 ```
 
@@ -2747,7 +2845,7 @@ macOS Metal 경로는 macOS 14.0 이상·Apple Silicon arm64를 대상으로 함
 
 ## 저장 형식과 호환성
 
-SDK 버전과 파일 형식 버전은 독립적입니다. **Minvex 2.2.0은 Scene v1–v31을 읽습니다.** 저장할 때는 사용하는 기능에 필요한 버전 중 가장 높은 버전을 기록합니다. 다른 앱과 장면을 교환할 때는 해당 앱이 파일에 기록된 버전을 읽을 수 있는지 확인하세요.
+SDK 버전과 파일 형식 버전은 독립적입니다. **Minvex 2.2.1은 Scene v1–v31을 읽습니다.** 저장할 때는 사용하는 기능에 필요한 버전 중 가장 높은 버전을 기록합니다. 다른 앱과 장면을 교환할 때는 해당 앱이 파일에 기록된 버전을 읽을 수 있는지 확인하세요.
 
 | 형식 | 읽기 | 저장 기준 |
 |---|---|---|

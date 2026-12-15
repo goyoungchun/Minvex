@@ -84,6 +84,37 @@ int RunUiPixels() {
         auto& ui=renderer.GetUi();frame.UiScale=1;lv::UiElement row;row.Kind=lv::UiKind::Panel;row.Layout={20,20,300,120};row.Container.Flow=lv::UiFlow::Row;row.Container.Padding.fill(10);row.Container.GapX=10;row.Container.Overflow=lv::UiOverflow::Clip;const auto parent=ui.Add(row).Value();lv::UiElement cell;cell.Kind=lv::UiKind::Panel;cell.Parent=parent;cell.Layout={0,0,80,80};cell.Normal.Fill.fill({1,0,0,1});ui.Add(cell).Value();cell.Layout.WidthSizing=lv::UiSizing::Fill;cell.Normal.Fill.fill({0,1,0,1});const auto green=ui.Add(cell).Value();renderer.Render(scene,output,frame).Value();pixels=read();Check(pixels[(40*W+40)*4]>240&&pixels[(40*W+130)*4+1]>240,"GPU composition uses resolved row positions and fill size");
         cell.Normal.Fill.fill({0,0,1,1});ui.Set(green,cell).Value();renderer.Render(scene,output,frame).Value();pixels=read();Check(pixels[(40*W+130)*4+2]>240,"layout edit updates cached composite");ui.Undo().Value();renderer.Render(scene,output,frame).Value();pixels=read();Check(pixels[(40*W+130)*4+1]>240&&pixels[(40*W+130)*4+2]<10,"undo invalidates GPU bitmap and restores pixels");ui.Redo().Value();renderer.Render(scene,output,frame).Value();pixels=read();Check(pixels[(40*W+130)*4+2]>240,"redo restores GPU pixels");
         ui.Clear().Value();lv::UiElement rich;rich.Layout={20,20,500,100};rich.Typography.Padding.fill(0);rich.Typography.Vertical=lv::UiAlign::Start;lv::UiTextRun r;r.Text="MMMM ";r.Color=lv::UiColor{1,0,0,1};r.Size=32.0f;lv::UiTextRun b;b.Text="MMMM";b.Color=lv::UiColor{0,0,1,1};b.Size=32.0f;rich.Runs={r,b};ui.Add(rich).Value();renderer.Render(scene,output,frame).Value();pixels=read();int redText=0,blueText=0;for (std::size_t i=0;i<pixels.size();i+=4) {redText+=pixels[i]>80&&pixels[i+1]<10&&pixels[i+2]<10;blueText+=pixels[i+2]>80&&pixels[i]<10&&pixels[i+1]<10;}Check(redText>80&&blueText>80,"per-run colors survive native raster and GPU sRGB composition");
+        ui.Clear().Value();
+        lv::UiElement graph;
+        graph.Kind=lv::UiKind::Panel;
+        graph.Layout={20,20,210,110};
+        graph.Normal.Text={0,0,0,0};
+        graph.BlocksInput=false;
+        const auto plot=ui.Add(graph).Value();
+        ui.SetRuntimeGraph(plot,lv::UiGraphOptions{"","",5,{0,1,0,1},false}).Value();
+        ui.PushGraphSample(plot,0,1).Value();
+        renderer.Render(scene,output,frame).Value();
+        Check(!renderer.Render(scene,output,frame).Value().SceneRendered,"unchanged graph allows on-demand reuse");
+        ui.PushGraphSample(plot,5,2).Value();
+        Check(renderer.Render(scene,output,frame).Value().SceneRendered,"a reading wakes on-demand rendering");
+        const auto uploaded=renderer.GetRenderDebugInfo().Value().Ui.UploadedBytes;
+        const auto line=read();
+        Check(line[(75*W+125)*4+1]>200&&uploaded>0&&uploaded<dirty.UploadedBytes/4,
+              "a graph update uploads only the panel and composites the line");
+        lv::UiGraphOptions style{"","",5,{0,1,0,1},false};
+        style.Kind=lv::UiGraphKind::Step;
+        ui.UpdateGraphOptions(plot,style).Value();
+        renderer.Render(scene,output,frame).Value();
+        const auto step=read();
+        Check(step[(75*W+125)*4+1]<10&&step[(125*W+125)*4+1]>200,
+              "changing style replaces the diagonal with a step without resending data");
+        style.Kind=lv::UiGraphKind::Area;
+        ui.UpdateGraphOptions(plot,style).Value();
+        renderer.Render(scene,output,frame).Value();
+        Check(line==read(),"restoring graph options restores the exact image");
+        ui.PushGraphSample(plot,5,2,true).Value();
+        renderer.Render(scene,output,frame).Value();
+        Check(read()[(75*W+125)*4+1]<10,"a gap clears the old segment on the GPU");
         renderer.Shutdown().Value();Check(!renderer.IsInitialized(),"UI resources release with graphics session");
     }catch (const std::exception& e) {Check(false,e.what());}return Finish();
 }

@@ -8,7 +8,7 @@ on:
         description: Release version to rehearse, verify or publish
         type: string
         required: true
-        default: v2.2.0
+        default: v2.2.1
       dry_run:
         description: Rehearse without a tag or release writes. Disable only to publish an existing tag.
         type: boolean

@@ -1,4 +1,5 @@
 #include "CameraScene.h"
+#include "LiveGraph.h"
 
 #include <charconv>
 #include <cstdio>
@@ -21,12 +22,18 @@ void ShowModel(const std::filesystem::path& path,lv::ViewerRunOptions run) {
     const auto [low,high]=viewer.GetScene().GetModelBounds(object);
     const lv::Vec3 pivot{std::midpoint(low.X,high.X),std::midpoint(low.Y,high.Y),std::midpoint(low.Z,high.Z)};
     bool moving=true;
+    studio::FrameGraph graph(viewer);
+    run.OnSubmitted=[&] {graph.Submitted();};
     run.OnInput=[&](lv::Viewer&,const lv::ViewerInputEvent& e) {
-        if (e.Type!=lv::ViewerInputType::KeyDown || e.Key!=lv::ViewerKey::Space || e.Repeat) { return false; }
+        if (e.Type!=lv::ViewerInputType::KeyDown || e.Repeat) { return false; }
+        if (e.Key==lv::ViewerKey::G && !e.Shortcut) {graph.Toggle();return true;}
+        if (!e.Shortcut&&graph.Key(e.Key)) return true;
+        if (e.Key!=lv::ViewerKey::Space) {return false;}
         moving=!moving;
         return true;
     };
     run.OnFrame=[&,angle=0.0](lv::Viewer& v,const lv::ViewerFrameInfo& frame) mutable {
+        for (auto id:Require(v.GetUi().PollActivations())) graph.Activate(id);
         if (!moving) { return; }
         angle=std::fmod(angle+frame.DeltaTimeSeconds*.28,2*std::numbers::pi);
         const auto yaw=studio::Rotate({0,1,0},static_cast<float>(angle));
@@ -72,15 +79,23 @@ void ShowCamera(lv::ViewerRunOptions run,bool exercise) {
         b.Hover->Fill.fill(accent ? lv::UiColor{.65f,1,.94f,1} : lv::UiColor{.12f,.27f,.32f,1});
         return Require(ui.Add(b));
     };
-    const auto spin=button(-228,126,"Space   Pause");
-    const auto explode=button(-94,123,"E   Explode",true);
-    const auto finish=button(37,96,"C   Finish");
-    const auto reset=button(141,87,"R   Reset");
+    studio::FrameGraph graph(viewer);
+    run.OnSubmitted=[&] {graph.Submitted();};
+    const auto spin=button(-282,126,"Space   Pause");
+    const auto explode=button(-148,123,"E   Explode",true);
+    const auto finish=button(-17,96,"C   Finish");
+    const auto reset=button(87,87,"R   Reset");
+    const auto chart=button(182,100,"G   Graph");
     const auto activate=[&](lv::UiId id) {
+        if (graph.Activate(id)) return;
         if (id==spin) { camera.ToggleMotion(); }
         if (id==explode) { camera.Explode(); }
         if (id==finish) { camera.Finish(scene); }
         if (id==reset) { camera.Reset(scene); }
+        if (id==chart) {
+            graph.Toggle();
+            Require(ui.SetRuntimeText(chart,graph.Visible()?"G   Hide":"G   Graph"));
+        }
         Require(ui.SetRuntimeText(spin,camera.Running()?"Space   Pause":"Space   Spin"));
         Require(ui.SetRuntimeText(explode,camera.Exploded()?"E   Assemble":"E   Explode"));
     };
@@ -91,7 +106,8 @@ void ShowCamera(lv::ViewerRunOptions run,bool exercise) {
             case lv::ViewerKey::E: activate(explode); break;
             case lv::ViewerKey::C: activate(finish); break;
             case lv::ViewerKey::R: activate(reset); break;
-            default: return false;
+            case lv::ViewerKey::G: if (e.Shortcut) return false; activate(chart); break;
+            default: return !e.Shortcut&&graph.Key(e.Key);
         }
         return true;
     };
@@ -101,10 +117,24 @@ void ShowCamera(lv::ViewerRunOptions run,bool exercise) {
             constexpr lv::ViewerKey keys[]{lv::ViewerKey::Space,lv::ViewerKey::E,lv::ViewerKey::C,lv::ViewerKey::R};
             lv::ViewerInputEvent event;
             event.Type=lv::ViewerInputType::KeyDown;
+            if (frame.FrameNumber==0 || frame.FrameNumber==3) {
+                event.Key=lv::ViewerKey::G;
+                Require(active.ProcessInput(event));
+            }
+            if (frame.FrameNumber==1) {
+                event.Key=lv::ViewerKey::T;
+                Require(active.ProcessInput(event));
+                Require(active.ProcessInput(event));
+                event.Key=lv::ViewerKey::W;
+                for (int i=0;i<3;++i) Require(active.ProcessInput(event));
+                if (graph.Options().Kind!=lv::UiGraphKind::CurveArea||graph.Options().WindowSeconds!=.5)
+                    throw std::runtime_error("Expected a half-second view of the filled frame curve.");
+            }
             event.Key=keys[frame.FrameNumber];
             Require(active.ProcessInput(event));
             const bool amber=scene.GetMaterial(scene.FindObjectByUserKey("camera.jacket"),0).BaseColor==product::Ochre;
-            if (camera.Running()!=(frame.FrameNumber==3) || amber!=(frame.FrameNumber==2) ||
+            if (graph.Visible()!=(frame.FrameNumber!=3) ||
+                camera.Running()!=(frame.FrameNumber==3) || amber!=(frame.FrameNumber==2) ||
                 camera.Exploded()!=(frame.FrameNumber==1 || frame.FrameNumber==2)) {
                 throw std::runtime_error("Unexpected product control state.");
             }

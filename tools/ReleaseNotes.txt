@@ -1,12 +1,11 @@
 Minvex is a lightweight C++20 graphics SDK for Windows x64 / D3D11 and macOS 14+ / Apple Silicon arm64 / Metal.
 
-## New in 2.2.0
+## New in 2.2.1
 
-- Switch between project profiles in a single C++ application. Register factories with the host, validate project inputs and apply unit conversions, expiry and threshold rules with the `project_profile`, `signals` and `rules` components.
-- Run `bin/minvex_smart_stop` with the bundled temperature recording. Add `--look D` for the detailed street scene. The display shows **! HIGH** at 30 °C and above, and changes to dashes after three seconds without a new sample.
-- For external data, see `PiTemperature.py`, `TemperatureBridge.mjs` and `AuditTemperature.mjs` in `share/minvex/examples/SdkConsumer`. The Linux sensor collector is a separate example. Hardware compatibility and sustained latency depend on your setup.
-- Compare four scene variants, from the lightweight stop to detailed surfaces, vehicles, pedestrians and lighting. Quality profiles can now select screen-space ambient occlusion (SSAO). Explicit SSAO settings require profile format v4.
-- Use the viewer's `OnSubmitted` callback to record submission time. It runs after frame submission and does not measure GPU completion or display time.
+- Plot live data over a 3D scene. Press **G** in `bin/minvex_quickstart` to see frame submission intervals, or run `bin/minvex_smart_stop --look D` to watch the bundled temperature recording.
+- Use **T** to switch between area, curve, filled curve, step, bar, point and line charts. In Curve and Curve+ modes, **S** adjusts curvature. The curves pass through samples without overshooting or bridging marked gaps.
+- Use **W** for the time window, **A** for a moving average and **P** for the color theme. The frame monitor includes a half-second close-up.
+- Add a graph to a C++ `Viewer` or `EmbeddedRenderer` with `UiCanvas::SetRuntimeGraph`. Push samples for up to four synchronized series and change styles, axis limits or a reference line with `UpdateGraphOptions` while retaining up to 4,096 readings per series. See the example in `docs/API.md`.
 
 ## Using the SDK
 
@@ -26,7 +25,7 @@ The Windows archive filename includes the required MSVC compiler major.minor (fo
 - Explore the rack, data center, geometry, site and traffic examples in `bin`. Use Window → Plugins in the Editor to configure replay and behavior.
 - Check `pluginCatalog` in `share/minvex/sdk-manifest.json` for installed components, example targets and settings. The plugin callback API and catalog format are both version 1.
 
-For data replay, request `find_package(Minvex 2.2.0 CONFIG REQUIRED COMPONENTS plugins data_binding)` and link `minvex::data_binding`. Use headers and static libraries from the same SDK and rebuild your application.
+For data replay, request `find_package(Minvex 2.2.1 CONFIG REQUIRED COMPONENTS plugins data_binding)` and link `minvex::data_binding`. Use headers and static libraries from the same SDK and rebuild your application.
 
 The native archives include the optional robotics and vehicle C++ components. To use them, point MINVEX_MUJOCO_ROOT at the separately downloaded MuJoCo 4.1.0 SDK for your platform. See the API guide for build settings and sample controls.
 

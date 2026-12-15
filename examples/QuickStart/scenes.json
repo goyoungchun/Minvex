@@ -2,7 +2,7 @@
   "format": "MinvexSceneChecks",
   "version": 1,
   "viewport": [1280, 720],
-  "measurement": "Compare the first and last specified poses without UI. A pixel changes when any linear RGB8 channel differs by at least 16. Limits are inclusive.",
+  "measurement": "Compare poses without UI except for dedicated graph captures. A pixel changes when any linear RGB8 channel differs by at least 16. Graph checks use a green-channel difference of at least 64 in the plot. Limits are inclusive.",
   "scenes": [
     {
       "id": "camera",
@@ -14,6 +14,9 @@
         "Space": "Pause or resume rotation",
         "E": "Explode or assemble",
         "C": "Change enamel",
+        "G": "Toggle frame interval graph",
+        "T / W / A / P": "Chart type, time window (10, 30, 5 or 0.5 s), 12-sample average, palette",
+        "S": "Curve strength in Curve and Curve+ modes",
         "R": "Reset"
       },
       "states": [
@@ -414,9 +417,17 @@
       "intent":"Compare the same platform at 2.5 and 4.5 seconds, then watch the thermometer lose and regain its feed.",
       "target":"minvex_smart_stop","component":"rules","source":"SmartStop.h","entry":"stop::Station",
       "requires":["traffic","crowd","field","rules","data_binding"],
-      "controls":{"1–4":"Original, surfaces, detail, lighting","R":"Restart recording","L":"Follow live file if specified"},
-      "states":["stop-A-hot","stop-A-normal","stop-A-late","stop-A-recovered","stop-B-hot","stop-B-normal","stop-B-late","stop-B-recovered","stop-C-hot","stop-C-normal","stop-C-late","stop-C-recovered","stop-D-hot","stop-D-normal","stop-D-late","stop-D-recovered"],
+      "controls":{"1–4":"Original, surfaces, detail, lighting","R":"Restart recording","L":"Follow live file if specified","G":"Toggle temperature graph","T / W / A / P":"Chart type, time window, 3-sample average, palette","S":"Curve strength in Curve and Curve+ modes"},
+      "states":["stop-A-hot","stop-A-normal","stop-A-late","stop-A-recovered","stop-B-hot","stop-B-normal","stop-B-late","stop-B-recovered","stop-C-hot","stop-C-normal","stop-C-late","stop-C-recovered","stop-D-hot","stop-D-normal","stop-D-late","stop-D-recovered","stop-graph-hot","stop-graph-normal",
+        "stop-graph-curve","stop-graph-curve-half","stop-graph-curve-area","stop-graph-curve-average",
+        "stop-graph-step","stop-graph-bars","stop-graph-points","stop-graph-line","stop-graph-average","stop-graph-restored","stop-graph-recovered"],
       "measurements":{
+        "graphUpdate":{"unit":"pixels","min":120,"max":30000},
+        "graphStyles":{"unit":"pixels","min":60,"max":30000},
+        "graphCurve":{"unit":"pixels","min":60,"max":30000},
+        "graphCurveStrength":{"unit":"pixels","min":30,"max":30000},
+        "graphRestore":{"unit":"pixels","min":0,"max":0},
+        "graphReconnect":{"unit":"pixels","min":120,"max":30000},
         "lightPackLoads":{"unit":"count","min":0,"max":0},
         "packLoads":{"unit":"count","min":3,"max":3},
         "matchedStates":{"unit":"count","min":28,"max":28},

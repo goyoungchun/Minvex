@@ -6,6 +6,121 @@
 using namespace test;
 using namespace lv;
 
+void TestRuntimeGraph() {
+    UiCanvas ui;
+    UiElement panel;
+    panel.Kind=UiKind::Panel;
+    panel.BlocksInput=false;
+    const auto id=ui.Add(panel).Value();
+    const auto other=ui.Add(UiElement{}).Value();
+    TemporaryDirectory temp;
+    const auto file=temp.File("graph.mvxui.json");
+    ui.Save(file).Value();
+    const auto original=Read(file);
+    ui.ClearHistory().Value();
+    UiGraphOptions options{"온도","°C",5};
+    Check(ui.SetRuntimeGraph(NoUi,options).Error().Code==ErrorCode::InvalidHandle &&
+          ui.SetRuntimeGraph(other,options).Error().Code==ErrorCode::InvalidArgument &&
+          ui.PushGraphSample(id,1,1).Error().Code==ErrorCode::InvalidState,"graphs require a configured panel");
+    ui.SetRuntimeGraph(id,options).Value();
+    ui.PushGraphSample(id,1,-2).Value();
+    const auto version=ui.Revision();
+    ui.PushGraphSample(id,1,-2).Value();
+    const auto inf=std::numeric_limits<double>::infinity();
+    Check(!ui.PushGraphSample(id,0,1)&&!ui.PushGraphSample(id,inf,0)&&
+          !ui.PushGraphSample(id,2,std::numeric_limits<double>::quiet_NaN())&&
+          !ui.PushGraphSample(id,2,-inf),"reject out-of-order or nonfinite graph samples");
+    for (auto window:{-1.,0.,inf}) {
+        options.WindowSeconds=window;
+        Check(!ui.SetRuntimeGraph(id,options),"reject invalid graph window");
+    }
+    options.WindowSeconds=5;
+    options.Line[0]=2;
+    Check(!ui.SetRuntimeGraph(id,options),"validate graph color");
+    Check(!ui.SetRuntimeGraph(id,UiGraphOptions{"\xc0\x80"})&&
+          !ui.SetRuntimeGraph(id,UiGraphOptions{"Temperature","C\n"})&&
+          !ui.SetRuntimeGraph(id,UiGraphOptions{std::string(129,'x')}),"validate graph labels");
+    bool wrong=false;
+    std::thread worker([&] {
+        wrong=ui.PushGraphSample(id,2,1).Error().Code==ErrorCode::WrongThread &&
+              ui.UpdateGraphOptions(id,options).Error().Code==ErrorCode::WrongThread &&
+              ui.PushGraphSamples(id,2,std::array{1.,2.}).Error().Code==ErrorCode::WrongThread &&
+              ui.SetRuntimeGraph(id,std::nullopt).Error().Code==ErrorCode::WrongThread;
+    });
+    worker.join();
+    Check(wrong&&ui.Revision()==version&&!ui.PushGraphSample(id,.5,1),
+          "duplicate and rejected updates preserve the series and its revision");
+    ui.PushGraphSample(id,1,7).Value();
+    Check(ui.Revision()!=version&&!ui.History().Value().Dirty&&!ui.History().Value().CanUndo,
+          "a corrected reading updates rendering without authoring an edit");
+    ui.Save(file).Value();
+    Check(Read(file)==original,"graph configuration and readings are transient");
+    panel.Visible=false;
+    ui.Set(id,panel).Value();
+    ui.PushGraphSample(id,2,3).Value();
+    ui.Undo().Value();
+    Check(!ui.PushGraphSample(id,1,0),"hidden panels and undo keep the running graph");
+    ui.Set(id,UiElement{}).Value();
+    ui.Undo().Value();
+    Check(!ui.PushGraphSample(id,3,0),"changing kind drops the series even after undo");
+    ui.SetRuntimeGraph(id,UiGraphOptions{}).Value();
+    ui.Remove(id).Value();
+    ui.Undo().Value();
+    Check(!ui.PushGraphSample(id,3,0),"removal releases the series");
+    ui.SetRuntimeGraph(id,UiGraphOptions{}).Value();
+    ui.Load(file).Value();
+    Check(ui.PushGraphSample(id,3,0).Error().Code==ErrorCode::InvalidHandle&&
+          !ui.PushGraphSample(ui.Elements().Value().front().Id,3,0),"load restores a plain panel with fresh IDs");
+}
+
+void TestGraphOptions() {
+    UiCanvas ui;
+    UiElement panel;
+    panel.Kind=UiKind::Panel;
+    const auto id=ui.Add(panel).Value();
+    UiGraphOptions options{"Load","W"};
+    Check(ui.UpdateGraphOptions(NoUi,options).Error().Code==ErrorCode::InvalidHandle &&
+          ui.UpdateGraphOptions(id,options).Error().Code==ErrorCode::InvalidState,"restyling requires an attached graph");
+    options.Overlays={{"Mean"},{"Minimum"},{"Maximum"}};
+    ui.SetRuntimeGraph(id,options).Value();
+    const std::array row{8.,6.,2.,9.};
+    ui.PushGraphSamples(id,1,row).Value();
+    const auto revision=ui.Revision();
+    ui.PushGraphSamples(id,1,row).Value();
+    ui.UpdateGraphOptions(id,options).Value();
+    Check(!ui.PushGraphSample(id,2,1)&&!ui.PushGraphSamples(id,2,std::array{2.,3.})&&
+          !ui.PushGraphSamples(id,2,std::array{1.,2.,3.,std::numeric_limits<double>::infinity()}),
+          "partial and nonfinite rows are rejected as a unit");
+    const auto invalid=[&](auto change) {
+        auto bad=options;
+        change(bad);
+        Check(ui.UpdateGraphOptions(id,bad).Error().Code==ErrorCode::InvalidArgument,"invalid graph update");
+    };
+    invalid([](auto& o){o.Overlays.pop_back();});
+    invalid([](auto& o){o.Overlays[0].Name="bad\nlabel";});
+    invalid([](auto& o){o.Overlays[1].Kind=UiGraphKind(99);});
+    invalid([](auto& o){o.Overlays[2].Color[3]=2;});
+    invalid([](auto& o){o.YRange=UiGraphRange{5,5};});
+    invalid([](auto& o){o.Reference=UiGraphReference{std::numeric_limits<double>::quiet_NaN()};});
+    invalid([](auto& o){o.Decimals=7;});
+    invalid([](auto& o){o.MarkerRadius=-1;});
+    invalid([](auto& o){o.LineWidth=0;});
+    invalid([](auto& o){o.BarWidth=129;});
+    invalid([](auto& o){o.FillOpacity=1.1f;});
+    invalid([](auto& o){o.CurveStrength=-.1f;});
+    invalid([](auto& o){o.CurveStrength=1.1f;});
+    invalid([](auto& o){o.CurveStrength=std::numeric_limits<float>::quiet_NaN();});
+    auto extra=options;
+    extra.Overlays.push_back({"Overflow"});
+    Check(!ui.SetRuntimeGraph(id,extra)&&ui.Revision()==revision,"failed edits and unchanged rows keep the revision");
+    ui.PushGraphSamples(id,1.5,row).Value();
+    options.Kind=UiGraphKind::Bars;
+    options.Overlays[2].Visible=false;
+    ui.UpdateGraphOptions(id,options).Value();
+    Check(!ui.PushGraphSamples(id,1,row)&&ui.History().Value().UndoCount==1,
+          "restyling preserves time order and creates no authoring edit");
+}
+
 void TestNumberInput() {
     Viewer viewer;
     auto& ui=viewer.GetUi();
@@ -114,6 +229,8 @@ void TestBindingKeys() {
 
 int main() {
     try {
+        TestRuntimeGraph();
+        TestGraphOptions();
         TestNumberInput();
         TestBindingKeys();
         UiCanvas ui;UiElement e;e.Kind=UiKind::Button;e.Text="Minvex 한글";e.Layout={10,10,180,56};e.Normal.Fill.fill({.2f,.4f,.8f,1});e.Normal.Radius.fill(12);

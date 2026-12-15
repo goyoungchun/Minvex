@@ -1,6 +1,7 @@
 #include <minvex/Ui.h>
 #include "NativeText.h"
 #include "UiLayout.h"
+#include "UiPaint.h"
 #include "core/JsonFile.h"
 #include "core/ParseDecimal.h"
 #include <algorithm>
@@ -50,6 +51,40 @@ bool Utf8(std::string_view s) {
 }
 void Range(float value,float low,float high) {Require(std::isfinite(value)&&value>=low&&value<=high,"UI number is outside its finite supported range.");}
 void Color(const UiColor& color) {for (auto c:color) {Range(c,0,1);}}
+void ValidateGraph(const UiGraphOptions& o) {
+    const auto label=[](const std::string& s,std::size_t limit) {
+        return s.size()<=limit&&Utf8(s)&&s.find_first_of("\r\n")==std::string::npos;
+    };
+    const auto kind=[](UiGraphKind k) {
+        Require(k>=UiGraphKind::Line&&k<=UiGraphKind::CurveArea,"Unknown graph kind.");
+    };
+    Require(std::isfinite(o.WindowSeconds)&&o.WindowSeconds>0,"Expected a positive, finite graph window.");
+    Require(label(o.Title,128)&&label(o.Unit,32),"Graph title and unit must be single-line UTF-8 of at most 128 and 32 bytes.");
+    kind(o.Kind);
+    Color(o.Line);
+    Range(o.LineWidth,.5f,12);
+    Range(o.MarkerRadius,0,10);
+    Range(o.BarWidth,1,128);
+    Range(o.FillOpacity,0,1);
+    Range(o.CurveStrength,0,1);
+    Require(std::isfinite(o.BarBaseline),"Expected a finite bar baseline.");
+    if (o.GridColor) Color(*o.GridColor);
+    if (o.Reference) {
+        Require(std::isfinite(o.Reference->Value),"Expected a finite graph reference.");
+        Color(o.Reference->Color);
+    }
+    if (o.YRange) {
+        const auto [low,high]=*o.YRange;
+        Require(std::isfinite(low)&&std::isfinite(high)&&low<high,"Expected an increasing, finite Y range.");
+    }
+    Require(!o.Decimals||*o.Decimals<=6,"Graph precision must be 0..6.");
+    Require(o.Overlays.size()<MaxUiGraphSeries,"A graph supports up to three overlay series.");
+    for (const auto& overlay:o.Overlays) {
+        Require(!overlay.Name.empty()&&label(overlay.Name,64),"Provide a single-line UTF-8 series name of 1..64 bytes.");
+        Color(overlay.Color);
+        kind(overlay.Kind);
+    }
+}
 void ValidateStyle(const UiStyle& s) {
     Color(s.Text);Color(s.Border);Color(s.Shadow);for (const auto& c:s.Fill) {Color(c);}for (auto r:s.Radius) {Range(r,0,4096);}
     Range(s.BorderWidth,0,1024);Range(s.ShadowX,-1024,1024);Range(s.ShadowY,-1024,1024);Range(s.ShadowBlur,0,128);Range(s.Opacity,0,1);
@@ -96,9 +131,7 @@ float Distance(float x,float y,float w,float h,const std::array<float,4>& radii)
     const float qx=std::abs(x-w*.5f)-w*.5f+r,qy=std::abs(y-h*.5f)-h*.5f+r;
     return std::sqrt(std::max(qx,0.0f)*std::max(qx,0.0f)+std::max(qy,0.0f)*std::max(qy,0.0f))+std::min(std::max(qx,qy),0.0f)-r;
 }
-void Blend(std::uint8_t* pixel,const UiColor& c,float coverage) {
-    const float a=std::clamp(c[3]*coverage,0.0f,1.0f);for (int k=0;k<3;++k) {pixel[k]=static_cast<std::uint8_t>(std::lround(c[k]*a*255+pixel[k]*(1-a)));}pixel[3]=static_cast<std::uint8_t>(std::lround(a*255+pixel[3]*(1-a)));
-}
+using detail::Blend;
 void Composite(std::uint8_t* target,const std::uint8_t* source,float opacity) {
     if (opacity==1 && (source[3]==255 || !(target[0]|target[1]|target[2]|target[3]))) {
         std::memcpy(target,source,4);
@@ -129,14 +162,18 @@ struct PaintItem {
     std::vector<PaintClip> Clips;
     PixelRect Bounds, TextBounds;
     float Width=0, Height=0;
+    std::uint64_t GraphRevision=0;
     std::shared_ptr<const std::vector<std::uint8_t>> Glyphs;
     bool Visible=false;
     bool SameGeometry(const PaintItem& other) const {
         return Element.Id==other.Element.Id&&Transform==other.Transform&&Width==other.Width&&
             Height==other.Height&&Clips==other.Clips&&Visible==other.Visible;
     }
-    bool SameText(const PaintItem& other) const {
-        return Element.Kind==other.Element.Kind&&Element.Typography==other.Element.Typography&&
+    bool HasContent() const {
+        return GraphRevision||(Element.Kind!=UiKind::Panel&&detail::HasText(Element));
+    }
+    bool SameContent(const PaintItem& other) const {
+        return GraphRevision==other.GraphRevision&&Element.Kind==other.Element.Kind&&Element.Typography==other.Element.Typography&&
             Element.Text==other.Element.Text&&Element.Runs==other.Element.Runs&&Style.Text==other.Style.Text;
     }
 };
@@ -279,6 +316,7 @@ struct UiCanvas::Impl {
     detail::UiScrollMap Scroll;
     detail::UiRuntimeTextMap RuntimeText;
     detail::UiRuntimeTextMap NumberText;
+    std::unordered_map<UiId,detail::UiGraph> Graphs;
     bool NumberSelected=false;
     struct Snapshot {std::vector<UiElement> Items;std::filesystem::path Directory;std::uint64_t State;};
     std::deque<Snapshot> Past,Future;
@@ -297,7 +335,11 @@ struct UiCanvas::Impl {
     static std::size_t Bytes(const Snapshot& s) {std::size_t n=sizeof(s)+s.Directory.native().size()*sizeof(std::filesystem::path::value_type);for (const auto& e:s.Items) {n+=ElementBytes(e);}return n;}
     void Trim() {std::size_t bytes=Group ? Bytes(*Group):0;for (const auto& s:Past) {bytes+=Bytes(s);}for (const auto& s:Future) {bytes+=Bytes(s);}while (Past.size()+Future.size()>128||bytes>32*1024*1024) {if (!Past.empty()) {bytes-=Bytes(Past.front());Past.pop_front();}else if (!Future.empty()) {bytes-=Bytes(Future.front());Future.pop_front();}else {break;}}}
     void ResetInput() {Events.clear();Hover=Capture=Focus=KeyCapture=0;NumberSelected=false;Scroll.clear();}
-    void PruneRuntimeText() {
+    void PruneRuntime() {
+        std::erase_if(Graphs,[&](const auto& entry) {
+            const auto item=Find(entry.first);
+            return item==Items.end() || item->Kind!=UiKind::Panel;
+        });
         std::erase_if(RuntimeText,[&](const auto& entry) {
             const auto item=Find(entry.first);
             return item==Items.end() || (item->Kind!=UiKind::Text&&item->Kind!=UiKind::Button);
@@ -363,14 +405,14 @@ struct UiCanvas::Impl {
         if (!Group) {Past.push_back(CaptureState());Future.clear();}
         if (Directory!=next.Directory||next.Items.empty()) {TextContext.reset();}
         Items=std::move(next.Items);Directory=std::move(next.Directory);State=++Serial;++Version;++LayoutEpoch;
-        PruneRuntimeText();
+        PruneRuntime();
         if (Items.empty()) {Raster.reset();}
         if (!Active(Hover)) {Hover=0;}if (!Active(Capture)) {Capture=0;}if (!Focusable(Focus)) {Focus=0;}
         if (!Focus||!Find(Focus)->Number) {NumberSelected=false;}
         if (!Button(KeyCapture)) {KeyCapture=0;}
         std::erase_if(Events,[&](UiId id){return !Button(id);});std::erase_if(Scroll,[&](const auto& pair){return Find(pair.first)==Items.end();});Trim();return true;
     }
-    void Restore(Snapshot state) {if (Directory!=state.Directory||state.Items.empty()) {TextContext.reset();}Items=std::move(state.Items);Directory=std::move(state.Directory);State=state.State;ResetInput();PruneRuntimeText();++Version;++LayoutEpoch;}
+    void Restore(Snapshot state) {if (Directory!=state.Directory||state.Items.empty()) {TextContext.reset();}Items=std::move(state.Items);Directory=std::move(state.Directory);State=state.State;ResetInput();PruneRuntime();++Version;++LayoutEpoch;}
     bool Ready() const {return Owner==std::this_thread::get_id();}
     const UiStyle& Style(const UiElement& e) const {
         if (!e.Enabled&&e.Disabled) {return *e.Disabled;}if ((Capture==e.Id||KeyCapture==e.Id)&&e.Pressed) {return *e.Pressed;}if (Hover==e.Id&&e.Hover) {return *e.Hover;}if (Focus==e.Id&&e.Focused) {return *e.Focused;}return e.Normal;
@@ -404,6 +446,73 @@ Result<void> UiCanvas::SetRuntimeText(UiId id,std::optional<std::string_view> te
         } else if (!p.RuntimeText.erase(id)) {return Result<void>::Success();}
         ++p.Version;
         if (item->Layout.WidthSizing==UiSizing::Hug||item->Layout.HeightSizing==UiSizing::Hug) {++p.LayoutEpoch;}
+        return Result<void>::Success();
+    } catch (...) {return Result<void>::Failure(ErrorFromException());}
+}
+Result<void> UiCanvas::SetRuntimeGraph(UiId id,const std::optional<UiGraphOptions>& options) {
+    auto& p=*impl_;
+    if (!p.Ready()) return Fail<void>(ErrorCode::WrongThread,"UI accessed from another thread.");
+    const auto item=p.Find(id);
+    if (item==p.Items.end()) return Fail<void>(ErrorCode::InvalidHandle,"Unknown UI ID.");
+    if (item->Kind!=UiKind::Panel) return Fail<void>(ErrorCode::InvalidArgument,"A graph requires a Panel.");
+    try {
+        if (options) {
+            ValidateGraph(*options);
+            p.Graphs.insert_or_assign(id,detail::UiGraph{*options,{},p.Version+1});
+        } else if (!p.Graphs.erase(id)) return Result<void>::Success();
+        ++p.Version;
+        return Result<void>::Success();
+    } catch (...) {return Result<void>::Failure(ErrorFromException());}
+}
+Result<void> UiCanvas::UpdateGraphOptions(UiId id,const UiGraphOptions& options) {
+    auto& p=*impl_;
+    if (!p.Ready()) return Fail<void>(ErrorCode::WrongThread,"UI accessed from another thread.");
+    const auto it=p.Graphs.find(id);
+    if (it==p.Graphs.end()) {
+        if (p.Find(id)==p.Items.end()) return Fail<void>(ErrorCode::InvalidHandle,"Unknown UI ID.");
+        return Fail<void>(ErrorCode::InvalidState,"Call SetRuntimeGraph before updating options.");
+    }
+    auto& graph=it->second;
+    if (options.Overlays.size()!=graph.Options.Overlays.size())
+        return Fail<void>(ErrorCode::InvalidArgument,"Use SetRuntimeGraph to change the channel count.");
+    if (options==graph.Options) return Result<void>::Success();
+    try {
+        ValidateGraph(options);
+        graph.Options=UiGraphOptions(options);
+        graph.Revision=++p.Version;
+        return Result<void>::Success();
+    } catch (...) {return Result<void>::Failure(ErrorFromException());}
+}
+Result<void> UiCanvas::PushGraphSample(UiId id,double time,double value,bool breakBefore) {
+    return PushGraphSamples(id,time,std::span<const double>(&value,1),breakBefore);
+}
+Result<void> UiCanvas::PushGraphSamples(UiId id,double time,std::span<const double> values,bool breakBefore) {
+    auto& p=*impl_;
+    if (!p.Ready()) return Fail<void>(ErrorCode::WrongThread,"UI accessed from another thread.");
+    const auto it=p.Graphs.find(id);
+    if (it==p.Graphs.end()) {
+        if (p.Find(id)==p.Items.end()) return Fail<void>(ErrorCode::InvalidHandle,"Unknown UI ID.");
+        return Fail<void>(ErrorCode::InvalidState,"Call SetRuntimeGraph before pushing samples.");
+    }
+    auto& graph=it->second;
+    auto& samples=graph.Samples;
+    if (values.size()!=1+graph.Options.Overlays.size())
+        return Fail<void>(ErrorCode::InvalidArgument,"Provide the primary value and one value per overlay.");
+    if (!std::isfinite(time)||time<0||(!samples.empty()&&time<samples.back().Time)||
+        !std::ranges::all_of(values,[](double v){return std::isfinite(v);}))
+        return Fail<void>(ErrorCode::InvalidArgument,"Expected finite graph values and nondecreasing, nonnegative time.");
+    detail::UiGraphSample row{time,{},breakBefore};
+    std::copy(values.begin(),values.end(),row.Values.begin());
+    try {
+        if (!samples.empty()&&time==samples.back().Time) {
+            if (samples.back().Values==row.Values&&samples.back().BreakBefore==breakBefore) return Result<void>::Success();
+            samples.back()=row;
+        } else {
+            // Zooming back out can reveal older samples, up to the fixed row cap.
+            samples.push_back(row);
+            if (samples.size()>MaxUiGraphSamples) samples.pop_front();
+        }
+        graph.Revision=++p.Version;
         return Result<void>::Success();
     } catch (...) {return Result<void>::Failure(ErrorFromException());}
 }
@@ -565,6 +674,12 @@ Result<std::vector<UiCanvas::RasterRegion>> UiCanvas::RasterizeRegions(int width
         };
         if (!reuse) {markDamage({0,0,width,height});}
         std::size_t cacheBytes=sizeof(RasterCache)+static_cast<std::size_t>(width)*height*4+directory.native().size()*sizeof(std::filesystem::path::value_type);
+        // Graph and text bitmaps share the same cache, transform, clipping and opacity.
+        const auto rasterContent=[&](const PaintItem& item,int w,int h) {
+            if (item.GraphRevision)
+                return detail::RasterGraph(p.Graphs.at(item.Element.Id),w,h,scale,item.Style.Text,&p.TextContext);
+            return detail::NativeText(item.Element,p.Directory,w,h,scale,item.Style.Text,&p.TextContext);
+        };
         for (std::size_t index=0;index<resolved.size();++index) {
             const auto& r=resolved[index];
             PaintItem item;
@@ -575,6 +690,8 @@ Result<std::vector<UiCanvas::RasterRegion>> UiCanvas::RasterizeRegions(int width
                 item.Element.Runs.clear();
             }
             item.Style=p.Style(item.Element);
+            if (const auto graph=p.Graphs.find(item.Element.Id);graph!=p.Graphs.end())
+                item.GraphRevision=graph->second.Revision;
             item.Transform=r.Box.Transform;
             item.Width=r.Box.Width;
             item.Height=r.Box.Height;
@@ -583,27 +700,27 @@ Result<std::vector<UiCanvas::RasterRegion>> UiCanvas::RasterizeRegions(int width
             if (item.Visible) {item.Bounds=PaintBounds(geometry,item.Style,width,height,scale);item.Clips=PaintClips(resolved,index);}
             const auto* before=reuse&&index<p.Raster->Items.size() ? &p.Raster->Items[index]:nullptr;
             const bool sameGeometry=before&&item.SameGeometry(*before);
-            const bool sameText=before&&item.SameText(*before);
+            const bool sameContent=before&&item.SameContent(*before);
             const bool sameDecoration=sameGeometry&&item.Style==before->Style;
-            const bool different=!sameDecoration||!sameText;
+            const bool different=!sameDecoration||!sameContent;
             bool comparedGlyphs=false;
             cacheBytes+=sizeof(PaintItem)-sizeof(UiElement)+ElementBytes(item.Element)+item.Clips.capacity()*sizeof(PaintClip);
             if (item.Visible) {
                 const int tw=std::max(1,static_cast<int>(std::ceil(item.Width*scale)));
                 const int th=std::max(1,static_cast<int>(std::ceil(item.Height*scale)));
                 Require(tw<=4096&&th<=4096,"Text bitmap exceeds 4096 pixels; reduce element size or DPI.");
-                if (item.Element.Kind!=UiKind::Panel&&detail::HasText(item.Element)) {
+                if (item.HasContent()) {
                     const auto bytes=static_cast<std::size_t>(tw)*th*4;
                     if (cacheBytes+bytes<=RasterCacheBudget) {
-                        if (sameText&&item.Width==before->Width&&item.Height==before->Height&&before->Glyphs) {
+                        if (sameContent&&item.Width==before->Width&&item.Height==before->Height&&before->Glyphs) {
                             item.Glyphs=before->Glyphs;
                         } else {
-                            item.Glyphs=std::make_shared<const std::vector<std::uint8_t>>(
-                                detail::NativeText(item.Element,p.Directory,tw,th,scale,item.Style.Text,&p.TextContext));
+                            item.Glyphs=std::make_shared<const std::vector<std::uint8_t>>(rasterContent(item,tw,th));
                         }
                         cacheBytes+=item.Glyphs->size();
-                        comparedGlyphs=sameDecoration&&before->Glyphs&&before->Glyphs->size()==item.Glyphs->size();
-                        item.TextBounds=sameGeometry&&item.Glyphs==before->Glyphs ? before->TextBounds:
+                        comparedGlyphs=!item.GraphRevision&&sameDecoration&&before->Glyphs&&before->Glyphs->size()==item.Glyphs->size();
+                        item.TextBounds=item.GraphRevision ? item.Bounds:
+                            sameGeometry&&item.Glyphs==before->Glyphs ? before->TextBounds:
                             GlyphBounds(geometry,*item.Glyphs,tw,th,scale,item.Bounds,
                                         comparedGlyphs?before->Glyphs.get():nullptr,markDamage);
                     } else {item.TextBounds=item.Bounds;}
@@ -626,17 +743,17 @@ Result<std::vector<UiCanvas::RasterRegion>> UiCanvas::RasterizeRegions(int width
         }
         for (std::size_t index=0;index<resolved.size();++index) {
             const auto& item=items[index];if (!item.Visible) {continue;}
-            const auto& r=resolved[index];const auto& e=item.Element;const auto& s=item.Style;const Geometry g(r.Box);
+            const auto& r=resolved[index];const auto& s=item.Style;const Geometry g(r.Box);
             const int tw=std::max(1,static_cast<int>(std::ceil(g.W*scale))),th=std::max(1,static_cast<int>(std::ceil(g.H*scale)));
             Require(tw<=4096&&th<=4096,"Text bitmap exceeds 4096 pixels; reduce element size or DPI.");
             // Changed offscreen text still validates its font and bitmap limits,
             // matching an uncached raster. Unchanged distant elements are free.
             if (!changed[index]&&std::ranges::none_of(damage,[&](PixelRect rect) {return !Intersect(item.Bounds,rect).Empty();})) {continue;}
 #if !defined(_WIN32) && !defined(__APPLE__)
-            if (e.Kind!=UiKind::Panel&&detail::HasText(e)) {return Fail<std::vector<RasterRegion>>(ErrorCode::UnsupportedFeature,"Native text requires Windows or macOS.");}
+            if (!item.GraphRevision&&item.HasContent()) {return Fail<std::vector<RasterRegion>>(ErrorCode::UnsupportedFeature,"Native text requires Windows or macOS.");}
 #endif
-            const auto uncached=!item.Glyphs&&e.Kind!=UiKind::Panel&&detail::HasText(e)
-                ? detail::NativeText(e,p.Directory,tw,th,scale,s.Text,&p.TextContext):std::vector<std::uint8_t>{};
+            const auto uncached=!item.Glyphs&&item.HasContent()
+                ? rasterContent(item,tw,th):std::vector<std::uint8_t>{};
             const auto& text=item.Glyphs ? *item.Glyphs:uncached;
             const bool fill=std::ranges::any_of(s.Fill,[](const UiColor& color){return color[3]>0;});
             const bool border=s.BorderWidth>0&&s.Border[3]>0;
