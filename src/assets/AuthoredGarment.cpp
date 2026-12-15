@@ -1436,6 +1436,19 @@ MeshData FitAuthoredGarment(const GarmentSpec& spec,const GarmentFigure& figure,
             }
         }
         RelaxFabric(result,stitched,trim,panelWeights);
+        // The two relaxation passes can pull the inside of a graded pleat
+        // back through a thigh. Restore clearance on the relaxed shape,
+        // including duplicate seam vertices, before rebuilding the normals.
+        if (bodySurface && spec.Style==GarmentStyle::PleatedSkirt && !close && spec.Fit.Size<0) {
+            const float gradeWeight=std::clamp(-spec.Fit.Size,0.f,1.f);
+            constexpr float foldMargin=.0038f; // two passes of at most 1.9 mm
+            for (auto& vertex:result.Vertices) {
+                const auto p=Point(vertex);
+                const auto safe=FitClearance(p,bodyMesh,posedBody,*bodySurface,clearance+foldMargin);
+                const auto q=AddVector(p,ScaleVector(SubtractVector(safe,p),gradeWeight));
+                vertex.Position={q.X,q.Y,q.Z};
+            }
+        }
         // An authored drop sleeve can straddle the front and rear of the same
         // armhole. Rebind the relaxed patch to prevent a jump when the arm lowers.
         for (std::size_t i=0;i<panelWeights.size();++i) {

@@ -181,7 +181,25 @@ int main(int argc, char* argv[]) {
     options.FrameLimit = 3;
 #if defined(_WIN32)
     // Allow for coarse Windows sleep granularity on the input producer.
-    if (pointer) {options.FrameLimit=6;}
+    if (pointer) {
+        options.FrameLimit=6;
+        // Exercise the 5 FPS wait after swapchain startup, not the first
+        // DXGI Present, which runs outside Minvex's message pump.
+        options.OnSubmitted=[&] {
+            if (callbacks!=2) {return;}
+            const auto window=static_cast<HWND>(const_cast<void*>(sapp_win32_get_hwnd()));
+            messages=std::jthread([window,&delivered,&sent] {
+                std::this_thread::sleep_for(std::chrono::milliseconds(40));
+                const auto start=Clock::now();
+                sent.store(start);
+                for (;delivered<messageCount;++delivered) {
+                    // Do not accumulate coarse Windows timer rounding on every move.
+                    std::this_thread::sleep_until(start+std::chrono::milliseconds(3*delivered));
+                    if (!PostMessageW(window,WM_MOUSEMOVE,0,MAKELPARAM(100+delivered,80))) {break;}
+                }
+            });
+        };
+    }
 #endif
     if (mode == "telemetry") {options.FrameLimit=80;}
     options.AdvanceAnimations = mode != "animation-manual";
@@ -209,17 +227,7 @@ int main(int argc, char* argv[]) {
         if (pacing && info.FrameNumber == 0) {
             Check(sg_add_commit_listener({[](void* data) {++*static_cast<std::uint64_t*>(data);},&commits}),
                 "watch D3D11 swapchain submissions across FPS-capped callbacks");
-            if (pointer) {
-                const auto window=static_cast<HWND>(const_cast<void*>(sapp_win32_get_hwnd()));
-                messages=std::jthread([window,&delivered,&sent] {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(40));
-                    sent.store(Clock::now());
-                    for (;delivered<messageCount;++delivered) {
-                        if (!PostMessageW(window,WM_MOUSEMOVE,0,MAKELPARAM(100+delivered,80))) {break;}
-                        std::this_thread::sleep_for(std::chrono::milliseconds(3));
-                    }
-                });
-            } else if (mode == "pacing") {
+            if (mode == "pacing") {
                 // Synchronous window queries must not each submit a cached frame.
                 const auto window = static_cast<HWND>(const_cast<void*>(sapp_win32_get_hwnd()));
                 messages = std::jthread([window,&delivered] {
