@@ -139,8 +139,7 @@ try {
           check(changed(initial, pixels()) === 0, 'A new Viewer inherited the previous C++ scene');
           viewer.dispose();
         });
-        // Bound software rendering cost on CI. The example's 24px side
-        // margins give a 320x180 canvas with both controls in view.
+        // Keep both controls visible while bounding software rendering cost on CI.
         await page.setViewportSize({width:368,height:480});
         await page.goto(`${url}/procedural.html`);
         const turn = page.getByRole('button', {name: 'Turn right'});
@@ -149,16 +148,21 @@ try {
           document.querySelector('[role="alert"]').textContent);
         assert.equal(await alert.textContent(), '');
         await page.evaluate(installPixelChecks);
+        const turnStart = performance.now();
         const before = await page.evaluateHandle(() => readCanvas());
         await turn.click();
         // The click handler renders the first step synchronously. Read the
         // preserved drawing buffer once, without waiting for another rAF.
         assert.equal(await alert.textContent(), '');
         assert.equal(errors.length,0,errors.join('\n'));
-        const turnPixels = await page.evaluate(initial => changed(initial, readCanvas()), before);
+        const {width, height, turnPixels} = await page.evaluate(initial => {
+          const {width, height} = document.querySelector('canvas');
+          return {width, height, turnPixels: changed(initial, readCanvas())};
+        }, before);
+        const turnMs = Math.round(performance.now() - turnStart);
         await before.dispose();
-        assert.ok(turnPixels > 100, `Turn right changed only ${turnPixels} pixels`);
-        console.log(JSON.stringify({browser:name,cppScene:true,contextRestored:true,disposed:true,turnPixels}));
+        assert.ok(turnPixels > 100, `Turn right changed only ${turnPixels} pixels at ${width}x${height} in ${turnMs}ms`);
+        console.log(JSON.stringify({browser:name,cppScene:true,contextRestored:true,disposed:true,width,height,turnPixels,turnMs}));
         continue;
       }
       const rack = {};
