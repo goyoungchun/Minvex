@@ -282,6 +282,10 @@ void Frame(void* user) noexcept {
         if (!submitted) {SkipSceneFrame(runtime,std::chrono::milliseconds(8));return;}
         Present(runtime);
         ++runtime.Frames;
+        if (runtime.Options.OnSubmitted) {
+            try { runtime.Options.OnSubmitted(); }
+            catch (...) { runtime.Capture(ErrorCode::CallbackFailure,"Handle exceptions inside OnSubmitted."); }
+        }
         if (runtime.Options.FrameLimit && runtime.Frames >= runtime.Options.FrameLimit) { runtime.State.CloseRequested.store(true); }
         if (runtime.Stop()) { sapp_quit(); }
     } catch (...) {

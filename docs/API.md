@@ -1,6 +1,6 @@
 # Minvex API
 
-**Minvex 2.1.0 · C++20 · 네임스페이스 `lv`**
+**Minvex 2.2.0 · C++20 · 네임스페이스 `lv`**
 
 **[첫 실행](../README.md) · [AI 스킬](#ai-스킬) · [에디터 템플릿](#예시-프로젝트로-시작하기) · [장면 설계와 검증](#장면-설계와-검증) · [작업별 예제](#작업별-예제-찾기) · [공개 헤더 색인](#모듈별-주요-api)**
 
@@ -50,7 +50,7 @@ AI에 `minvex-quickstart-validation` 스킬을 지정하세요. 스킬 이름을
 
 ## 장면 설계와 검증
 
-**대표 예제 8개**는 동봉 자산으로 실행됩니다. 차량의 쿠페와 바이크를 따로 검사하면 9개 변형입니다. 현재 소스의 플러그인 예제 [서버 랙 배치](#서버-랙-배치), [냉각 모듈](#절차적-형상), [데이터센터](#데이터센터), [건축과 지도](#건축과-지도), [교차로와 온도장](#교차로와-온도장) 두 장면까지 포함하면 15개입니다. 아래 이미지에서 장면을 고른 뒤 [빌드 타깃과 입력 코드](#작업별-예제-찾기)로 이동하세요. 이미지는 첫 화면 또는 지정한 시점에 UI를 제외하고 렌더링했습니다.
+**대표 예제 8개**는 동봉 자산으로 실행됩니다. 차량의 쿠페와 바이크를 따로 검사하면 9개 변형입니다. 플러그인 예제 [서버 랙 용량](#서버-랙-배치), [냉각 회로](#절차적-형상), [데이터센터 배기 온도](#데이터센터), [건물 에너지](#건축과-지도), [도시 교통과 온도장](#교차로와-온도장), [스마트 정류장](#스마트-정류장과-온도-입력)까지 포함하면 16개입니다. 아래 이미지에서 장면을 고른 뒤 [빌드 타깃과 입력 코드](#작업별-예제-찾기)로 이동하세요. 이미지는 첫 화면 또는 지정한 시점에 UI를 제외하고 렌더링했습니다.
 
 | [카메라 분해](../examples/QuickStart/CameraScene.h) · `minvex_quickstart` | [로봇 작업대](../examples/QuickStart/ProceduralScene.h) · `minvex_quickstart_procedural` |
 |---|---|
@@ -110,16 +110,16 @@ cmake --build --preset windows-release --target minvex_scene_check
 ```cmake
 cmake_minimum_required(VERSION 3.24)
 project(MyViewer LANGUAGES CXX)
-find_package(Minvex 2.1.0 CONFIG REQUIRED COMPONENTS viewer graphics)
+find_package(Minvex 2.2.0 CONFIG REQUIRED COMPONENTS viewer graphics)
 include("${Minvex_DIR}/MinvexMSVCDependencies.cmake" OPTIONAL)
 add_executable(my_viewer main.cpp)
 target_compile_features(my_viewer PRIVATE cxx_std_20)
 target_link_libraries(my_viewer PRIVATE minvex::viewer)
 ```
 
-`CMAKE_PREFIX_PATH`에 SDK 루트를 지정하세요. CMake는 주 버전이 같고 요청한 버전 이상인 패키지를 선택합니다. 2.1.0만 허용하려면 `2.1.0 EXACT`를 사용하세요. SDK를 교체할 때는 같은 빌드의 헤더와 정적 라이브러리를 함께 사용하고, 새 빌드 폴더에서 앱과 관련 모듈을 다시 빌드하세요. [파일 형식 호환성](#저장-형식과-호환성)
+`CMAKE_PREFIX_PATH`에 SDK 루트를 지정하세요. CMake는 주 버전이 같고 요청한 버전 이상인 패키지를 선택합니다. 2.2.0만 허용하려면 `2.2.0 EXACT`를 사용하세요. SDK를 교체할 때는 같은 빌드의 헤더와 정적 라이브러리를 함께 사용하고, 새 빌드 폴더에서 앱과 관련 모듈을 다시 빌드하세요. [파일 형식 호환성](#저장-형식과-호환성)
 
-**2.0 앱을 2.1로 옮길 때** 기존 컴포넌트만 사용하는 앱은 `find_package(Minvex 2.0 CONFIG REQUIRED ...)`의 버전 조건을 유지할 수 있습니다. `2.0.0 EXACT`로 고정한 경우에는 버전 조건을 변경하세요. 2.0과 2.1의 바이너리 혼용은 지원하지 않습니다. 장면과 UI를 옮길 때는 외부 모델과 글꼴 폴더의 상대 위치를 유지하세요.
+**2.0·2.1 앱을 2.2로 옮길 때** 기존 컴포넌트만 사용하는 앱은 `find_package(Minvex 2.0 CONFIG REQUIRED ...)`의 버전 조건을 유지할 수 있습니다. `2.0.0 EXACT`로 고정한 경우에는 버전 조건을 변경하세요. 버전이 다른 바이너리의 혼용은 지원하지 않습니다. 장면과 UI를 옮길 때는 외부 모델과 글꼴 폴더의 상대 위치를 유지하세요.
 
 | 통합 목적 | 요청할 컴포넌트 | 관련 예제 |
 |---|---|---|
@@ -147,7 +147,7 @@ target_link_libraries(my_viewer PRIVATE minvex::viewer)
 
 ### 설치된 플러그인과 실행 예제
 
-플러그인 예제에는 **Minvex 2.1.0 이상**이 필요합니다. 2.0 SDK에는 플러그인 컴포넌트가 없습니다. `Minvex_PLUGIN_COMPONENTS`가 비어 있으면 `MINVEX_BUILD_PLUGINS=ON`으로 빌드한 SDK를 선택하세요. 사용할 모듈은 `find_package(Minvex 2.1.0 CONFIG REQUIRED COMPONENTS ...)`로 요청합니다. 동역학 어댑터는 MuJoCo가 설치되어 있어야 합니다.
+플러그인 예제에는 **Minvex 2.2.0 이상**이 필요합니다. 2.0 SDK에는 플러그인 컴포넌트가 없습니다. `Minvex_PLUGIN_COMPONENTS`가 비어 있으면 `MINVEX_BUILD_PLUGINS=ON`으로 빌드한 SDK를 선택하세요. 사용할 모듈은 `find_package(Minvex 2.2.0 CONFIG REQUIRED COMPONENTS ...)`로 요청합니다. 동역학 어댑터는 MuJoCo가 설치되어 있어야 합니다.
 
 `sdk-manifest.json`의 `pluginCatalog`는 플러그인을 제외한 빌드에서는 `null`입니다. 카탈로그 형식 `version`과 C++ 콜백 `apiVersion`은 각각 1입니다. `modules`의 키 앞에 `minvex::`를 붙이면 링크할 타깃 이름이 됩니다. 각 항목의 `headers`는 include 경로이고 `settings`는 C++ 설정 타입 또는 생성 함수입니다. `schemas`는 `examples/SdkConsumer` 기준의 JSON Schema 목록입니다. 빈 배열이면 C++ 설정이나 해당 모듈의 입력 형식을 사용하세요. `capability`, `limits`, `check`에서 지원 기능, 제약, 예제의 판정 기준을 확인할 수 있습니다.
 
@@ -172,7 +172,18 @@ python share/minvex/benchmarks/Minvex/PluginScenes.py run bin measurements --rep
 python share/minvex/benchmarks/Minvex/PluginScenes.py verify measurements
 ```
 
-장면 캡처와 입력 검사를 마친 뒤 랙 이동, 냉각 모듈, 데이터센터, 점군 포함 데이터센터, 부지, 교차로, 온도장을 순서대로 측정합니다. 각 실행은 Low 1280×720, 목표 60 FPS입니다. 30프레임을 예열한 뒤 마지막 240개 제출 시점 사이의 239개 간격을 사용합니다. 랙은 조작 핸들을 포함하고 온도장은 미리 계산한 데이터를 그립니다. 교차로의 측정 모드는 프레임마다 1/60초씩 진행합니다. 일반 재생은 실제 경과 시간을 사용합니다.
+장면 캡처와 각 뷰어의 `--exercise` 입력 검사를 마친 뒤 아래 순서로 측정합니다. 각 실행은 Low 1280×720, 목표 60 FPS입니다. 30프레임을 예열한 뒤 마지막 240개 제출 시점 사이의 239개 간격을 사용합니다. 한 장면만 측정하려면 실행 파일 뒤에 표의 옵션과 출력 경로를 붙이세요. 예를 들어 `minvex_site --benchmark site.json`으로 건물의 낮과 밤을 측정합니다.
+
+| 장면 | 실행 파일과 옵션 | 측정 중 동작 |
+|---|---|---|
+| 랙 용량 | `minvex_rack --benchmark` | 조작 핸들을 켜고 2번과 3번 베이 사이를 2초 주기로 왕복하며 가동 상태 갱신 |
+| 냉각 회로 | `minvex_geometry_viewer --benchmark` | 프레임당 1/15초씩 진행. 시뮬레이션 2초에 펌프 정지, 10초에 재가동, 15초에 32 kW로 전환 |
+| 데이터센터 | `minvex_datacenter --benchmark` | 프레임당 1/60초씩 탐색해 4초의 온도 정점을 통과. 랙당 배기 점 336개 |
+| 고밀도 배기 | `minvex_datacenter --cloud-benchmark` | 같은 기록을 재생하며 배기구 6곳에 점 65,536개를 나눠 표시 |
+| 건물 에너지 | `minvex_site --benchmark` | 08시부터 프레임당 3분씩 발전·저장·소비와 조명 갱신 |
+| 도시 교통 | `minvex_lab --benchmark` | 환승 지점을 내려다보며 프레임당 1/60초씩 차량과 보행자 이동 |
+| 온도장 | `minvex_lab --benchmark-thermal` | 미리 계산한 복셀과 Z축 투영 표시 |
+| 스마트 정류장 | `minvex_smart_stop --benchmark` | 경량 A에서 정류장 승하차와 온도 표시를 갱신합니다. 상세 D의 비교 측정은 `--look D`를 함께 지정하세요. |
 
 `index.html`과 `results.json`은 장면 판정과 이미지를, `summary.csv`와 `summary.json`은 실행별 측정값을 제공합니다. 프로세스 상주 메모리, GPU 메모리, 엔진의 논리적 할당 추정치는 합산하지 마세요. GPU 수치는 Windows에서 DXGI 로컬 세그먼트 사용량, macOS에서 Metal 장치 할당량입니다. 관측할 수 없는 값은 비워 둡니다.
 
@@ -183,7 +194,7 @@ python share/minvex/benchmarks/Minvex/PluginScenes.py compare windows-results ma
 python share/minvex/benchmarks/Minvex/PluginScenes.py assess verdict.json windows-results macos-results --pair --repeats 3 --require-baseline
 ```
 
-`assess`는 한 환경의 결과 또는 `--pair`로 지정한 Windows x64·macOS arm64 결과를 원본 측정 파일과 캡처까지 다시 대조합니다. `--version 2.1.0`과 `--repeats 3`으로 기대하는 SDK 버전과 반복 횟수를 지정할 수 있습니다. 결과 파일은 새 경로를 사용하세요.
+`assess`는 한 환경의 결과 또는 `--pair`로 지정한 Windows x64·macOS arm64 결과를 원본 측정 파일과 캡처까지 다시 대조합니다. `--version 2.2.0`과 `--repeats 3`으로 기대하는 SDK 버전과 반복 횟수를 지정할 수 있습니다. 결과 파일은 새 경로를 사용하세요.
 
 | `status` | 의미 |
 |---|---|
@@ -199,10 +210,46 @@ python share/minvex/benchmarks/Minvex/PluginScenes.py assess verdict.json window
 `MINVEX_BUILD_PLUGINS`의 기본값은 ON입니다. 설치 SDK의 `components`에 해당 모듈이 있어야 합니다. 앱에서 직접 등록하며 DLL 검색이나 런타임 코드 로드는 지원하지 않습니다. CPU 전용 SDK에서도 동작합니다.
 
 ```cmake
-find_package(Minvex 2.1.0 CONFIG REQUIRED COMPONENTS plugins data_binding)
+find_package(Minvex 2.2.0 CONFIG REQUIRED COMPONENTS plugins data_binding)
 include("${Minvex_DIR}/MinvexMSVCDependencies.cmake" OPTIONAL)
 target_link_libraries(my_viewer PRIVATE minvex::data_binding)
 ```
+
+### 같은 앱에서 프로젝트 전환
+
+[`ProjectProfile.h`](../include/minvex/ProjectProfile.h)의 `lv::ProjectSession`은 `minvex::project_profile`에 연결합니다. [설치 SDK 예제](../examples/SdkConsumer/ProjectProfiles.cpp)에서 `minvex_sdk_profiles <Profiles 폴더>`를 실행하면 [랙](../examples/SdkConsumer/Profiles/rack/minvex.profile.json), [전시관](../examples/SdkConsumer/Profiles/gallery/minvex.profile.json), [정류장](../examples/SdkConsumer/Profiles/stop/minvex.profile.json)을 차례로 엽니다. 대신 프로필 파일을 여러 개 지정하면 입력 순서대로 열고 첫 틱을 실행합니다. 전시관의 [건물 전력 계산](../examples/SdkConsumer/ProjectPower.h)은 앱이 직접 등록한 예입니다.
+
+1. `lv::LoadProjectProfile(path)`은 `MinvexProjectProfile` v1을 읽어 `Result<ProjectProfile>`을 반환합니다. 실행 코드를 호출하지 않습니다. `scene.file`, `settings`, `input`은 프로필 폴더 안에 있는 파일을 가리켜야 합니다. 구분자는 `/`이며 절대 경로와 `..`를 거부합니다. 경로 한도는 UTF-8 4,096바이트입니다. 해당 파일 안의 추가 참조는 앱 로더가 검사합니다.
+2. `lv::ProjectFactories`의 `Scenes`에 장면 생성 함수 또는 `LoadScene`에 파일 로더를 지정합니다. `Components[컴포넌트명][생성 함수명]`에 `(const lv::Scene&, const lv::ProjectInstance&) -> lv::Result<lv::Plugin>` 함수를 등록합니다. `session.Prepare(path, factories)`는 임시 장면에서 선언된 쓰기 대상과 의존성을 검사합니다. 빠진 선택 기능은 `Warnings()`에 표시하며 필수 기능이 의존하면 준비에 실패합니다.
+3. 각 `Result`가 성공한 뒤에만 `Start()`로 전환하고 `Post(event)`와 `Tick(deltaSeconds)`으로 구동합니다. 준비나 시작에 실패하면 현재 장면과 등록이 유지됩니다. 시작한 콜백의 외부 부작용은 복원하지 않습니다. 틱 콜백 오류는 레지스트리를 정지시키며 `Inspect()`로 등록 상태를 확인할 수 있습니다. `Stop()`은 현재 장면과 준비한 후보를 모두 해제합니다.
+
+선택 항목 `appearance`는 앱이 해석하는 외형 묶음 ID입니다. 지정할 때는 UTF-8 1~128바이트로 씁니다. 정류장 예제는 경량 외형 `"A"`를 지정합니다. 항목을 생략하면 `ProjectProfile::Appearance`가 빈 문자열이므로 앱의 기본 외형을 사용하세요. 프로필 로더는 ID만 읽으며 에셋 로드는 앱이 담당합니다.
+
+세션의 생성·사용·소멸은 장면 소유 스레드에서 합니다. `World()`와 `Current()`가 반환한 포인터는 다음 전환 성공 또는 `Stop()`까지만 유효합니다. 콜백이 빌린 자원은 세션보다 오래 유지하세요. 오류는 `Error().SourcePath`, `Message`, `Hint`로 확인합니다.
+
+### 시간과 단위가 있는 숫자 채널
+
+[Signals.h](../include/minvex/Signals.h)의 `minvex::signals`는 파일과 센서, 앱에서 만든 숫자를 같은 `lv::Signal`로 받습니다. `Name`은 규칙이 찾는 채널명이고 `ObjectKey`는 값의 출처인 장면 키입니다. `SignalUnit`은 `Number`, `Watt`, `Kilowatt`, `Celsius`를 구별합니다. `Time`과 `Lifetime`은 음수가 아닌 초 단위이며 `now`와 같은 단조 시계를 사용합니다.
+
+`ReadSignal(signal, unit, now)`과 `SumSignals(span, unit, now)`, `MaxSignal(span, unit, now)`은 `Result<Signal>`을 반환합니다. 입력 배열은 호출 중에만 참조합니다. W와 kW 사이에서만 단위가 바뀝니다. 호환되지 않는 단위, 비어 있는 집계 입력, 미래 표본, 유한하지 않은 값과 오버플로는 `InvalidArgument`입니다. `Lifetime`이 0이면 만료되지 않으며 양수이면 `now >= Time + Lifetime`에서 만료됩니다. 값이 0이어도 `State`가 `Valid`이면 유효합니다. 집계에 `Missing`이 있으면 결측, 그 외에 `Expired`가 있으면 만료입니다. 이때 집계 숫자는 사용하지 마세요. 최댓값이 같으면 첫 번째 입력의 채널명과 키를 반환합니다. 합계에 규칙을 연결할 때는 채널명을 지정합니다.
+
+```cpp
+#include <minvex/Rules.h>
+#include <array>
+
+lv::Result<lv::RuleDecision> update(lv::ThresholdRule& rule, double now, lv::PluginRegistry& registry) {
+    const std::array channels{
+        lv::Signal{"tempC", "rack", lv::SignalUnit::Celsius, 36.5, now, 3}
+    };
+    return rule.Evaluate(channels, now, &registry);
+}
+
+lv::ThresholdRule heat({{"tempC", lv::SignalUnit::Celsius, 36, 34}}, 2, "heat", "rack");
+```
+
+[Rules.h](../include/minvex/Rules.h)의 `minvex::rules`는 `signals`와 `plugins`를 함께 연결합니다. `ThresholdRule` 객체를 틱 사이에 유지하고 장면 소유 스레드에서 호출하세요. 모든 조건의 값이 `Enter` 이상인 상태가 지정한 시간만큼 이어지면 `Warning`입니다. 하나라도 `Release` 이하로 내려가면 `Normal`입니다. 두 기준이 같으면 같은 값에서 경고가 우선합니다. 결측·만료 시 `Unknown`으로 전환하고 유지 시간을 지웁니다. `Reset()`은 시각과 상태를 초기화합니다.
+
+`Evaluate`는 `State`, `Changed`, `Reason`과 판정을 막거나 해제를 일으킨 `Channel`을 돌려줍니다. 같은 이름의 입력이 여럿이거나 시각이 역행하거나 해제 기준이 진입 기준보다 높으면 `InvalidArgument`입니다. 선택 인자로 실행 중인 레지스트리를 주면 상태가 바뀔 때만 `Post`합니다. `PluginEvent::Value`는 판정 불가 −1, 정상 0, 경고 1입니다. 틱 안에서 게시한 이벤트는 다음 틱으로 넘어갑니다. 게시 실패 시 이전 판정이 유지됩니다.
 
 ### 플러그인 JSON 설정 검증
 
@@ -210,6 +257,7 @@ target_link_libraries(my_viewer PRIVATE minvex::data_binding)
 
 | 스키마 | C++ 로더 | 파일 상한 | 주요 한도 |
 |---|---|---|---|
+| [ProjectProfile](../examples/SdkConsumer/ProjectProfile.schema.json) | `lv::LoadProjectProfile` | 1 MiB | 인스턴스 128개, 필수·선택 컴포넌트 각 128개, 인스턴스당 의존 ID 127개, 전체 쓰기 대상 4,096개, 이름·키 128바이트 |
 | [DataBindings](../examples/SdkConsumer/DataBindings.schema.json) | `lv::LoadDataBindings` | 4 MiB | 바인딩 4,096개, 채널·객체 키 128바이트 |
 | [Behavior](../examples/SdkConsumer/Behavior.schema.json) | `lv::LoadBehaviorScript` | 1 MiB | 단계 256개, 단계당 동작 64개, 이름·키 128바이트, 문구 16,384바이트 |
 | [Measurements](../examples/SdkConsumer/Measurements.schema.json) | `lv::LoadMeasurements` | 4 MiB | 측정 1,024개, 라벨 1,024바이트 |
@@ -317,7 +365,7 @@ viewer.clearPlugins();
 [ReviewPlugins.h](../include/minvex/ReviewPlugins.h)는 로봇 기록 재생과 의상 검사를 [PluginRegistry](../include/minvex/Plugin.h)에 연결합니다. `MINVEX_BUILD_PLUGINS=ON`인 CPU와 네이티브 SDK에서 사용할 수 있습니다. 기존 C++20 타깃에 다음과 같이 연결하세요.
 
 ```cmake
-find_package(Minvex 2.1.0 CONFIG REQUIRED COMPONENTS review_plugins)
+find_package(Minvex 2.2.0 CONFIG REQUIRED COMPONENTS review_plugins)
 include("${Minvex_DIR}/MinvexMSVCDependencies.cmake" OPTIONAL)
 target_link_libraries(my_app PRIVATE minvex::review_plugins)
 ```
@@ -399,14 +447,18 @@ node share/minvex/examples/SdkConsumer/LiveData.mjs http://127.0.0.1:8080/rack |
 
 ### 서버 랙 배치
 
-[네이티브 예제](../examples/QuickStart/Rack.cpp)는 `minvex::viewer`, `minvex::behavior`, `minvex::interaction`을 연결합니다. 추가 예제 빌드에서 `minvex_rack`을 선택하고 실행 파일 옆의 [rack.behavior.json](../examples/SdkConsumer/rack.behavior.json)을 함께 배포하세요. 랙을 선택하면 카메라와 안내 문구가 바뀌고 0.75초 뒤 드래그 안내가 나타납니다. 이 예제는 C++ 뷰어에서 실행합니다.
+[네이티브 예제](../examples/QuickStart/Rack.cpp)는 `minvex::viewer`, `minvex::behavior`, `minvex::interaction`을 연결합니다. 추가 예제 빌드에서 `minvex_rack`을 선택하고 실행 파일 옆의 [rack.behavior.json](../examples/SdkConsumer/rack.behavior.json)을 함께 배포하세요. 랙을 선택하면 카메라와 안내 문구가 바뀌고 0.75초 뒤 드래그 안내가 나타납니다.
+
+`P`로 최대 부하를 유지하고 `1`·`2`·`3`을 차례로 눌러 서버 10대 중 몇 대가 켜지는지 비교하세요. [용량 계산](../examples/QuickStart/RackScene.h)은 블레이드 1대당 800 W를 배정하며 각 베이의 전력과 방열 용량 중 작은 쪽을 적용합니다. 1번은 전력 한도로 5대, 2번은 냉각 한도로 7대, 3번은 10대가 가동됩니다. 3번에서 `F`로 두 전원 중 하나를 끊으면 공급 용량이 9.6 kW에서 4.8 kW로 줄어 6대만 켜집니다. 바닥의 빨강·주황·청록은 각각 전력 제한·냉각 제한·요청량 전부 수용을 나타냅니다. 예제는 두 전원이 같은 용량을 공급하고 각 서버가 일정한 전력을 쓴다고 가정합니다.
 
 | 입력 | 동작 |
 |---|---|
-| 랙 클릭 후 색상 축 드래그 | X·Y·Z 축으로 조작하고 중심에서 이동한 거리를 m로 확인 |
-| `W` / `E` / `R` | 이동 / 회전 / 크기 조절 |
+| `1` / `2` / `3` | 왼쪽 / 중앙 / 오른쪽 베이에 맞춰 배치 |
+| `P` / `F` | 12초 주기 부하와 최대 부하 전환 / 전원 한 회선 차단·복구 |
+| 랙 클릭 후 색상 축 드래그 | 이동 거리와 연결 가능 여부 확인. X·Z가 각각 베이 중심에서 7.5 cm 이내이고 바닥 높이, 원래 방향과 크기를 유지해야 연결됩니다. 조건을 벗어나면 놓을 때 이전 배치로 돌아갑니다. |
+| `W` / `E` / `R` | 이동 / 회전 / 크기 조절 미리 보기 |
 | 드래그 중 `Shift` | 0.1 m / 15° / 시작 크기의 10% 단위로 변경 |
-| `Esc` / `Z` / `Y` / `Home` | 드래그 취소(대기 중 종료) / 실행 취소 / 다시 실행 / 배치 초기화 |
+| `Esc` / `Z` / `Y` / `Home` | 드래그 취소(대기 중 종료) / 배치 취소 / 다시 실행 / 배치·부하·전원 초기화 |
 
 **JSON 동작.** `LoadBehaviorScript("layout", path, &ui)`의 반환값을 확인하고 `PluginRegistry::Register`에 전달합니다. [스키마](../examples/SdkConsumer/Behavior.schema.json)의 `MinvexBehavior` v1 파일 한도는 1 MiB입니다. 레지스트리는 실행 계획을 소유하고 선택적으로 받은 `UiCanvas`는 빌립니다. 캔버스를 레지스트리보다 오래 유지하고 Scene 소유 스레드에서 사용하세요.
 
@@ -443,7 +495,7 @@ tool.Redo();
 [Geometry.h](../include/minvex/Geometry.h)는 치수, 단면, 경로를 삼각형 메시로 바꿉니다. `MINVEX_BUILD_PLUGINS=ON`으로 빌드한 C++ SDK에서 사용합니다. CPU만으로 생성할 수 있고 플러그인 등록은 필요 없습니다.
 
 ```cmake
-find_package(Minvex 2.1.0 CONFIG REQUIRED COMPONENTS geometry)
+find_package(Minvex 2.2.0 CONFIG REQUIRED COMPONENTS geometry)
 include("${Minvex_DIR}/MinvexMSVCDependencies.cmake" OPTIONAL)
 target_link_libraries(my_app PRIVATE minvex::geometry)
 ```
@@ -484,14 +536,16 @@ void AddCoolingParts(lv::Scene& scene) {
 
 연산은 입력 크기의 약 100만분의 1을 위치 허용 오차로 사용합니다. 매우 얇은 조각, 거의 겹치는 면, 모서리나 점만 닿는 합집합은 안정적인 결과를 보장하지 않습니다. 열린 경계, 비다양체 연결, 조각 8,192개 초과 또는 경계 결합 후보 비교 예산 6,400만 회 초과는 `std::invalid_argument`입니다. 메시의 자기 교차를 전부 검출하거나 복구하지 않습니다.
 
-**냉각 모듈**  [장면](../examples/QuickStart/GeometryScene.h)과 [뷰어](../examples/QuickStart/GeometryViewer.cpp)는 `minvex::geometry`와 `minvex::viewer`를 사용합니다. 추가 예제에서 `minvex_geometry_viewer`를 빌드하고 `E`로 배관을 분리·조립하거나 `R`로 복귀합니다. `--benchmark output.json`은 Low 1280×720에서 배관을 반복 이동하며 270프레임을 그린 뒤 마지막 240프레임의 통계와 메모리 표본을 저장합니다.
+**냉각 회로**  [장면](../examples/QuickStart/GeometryScene.h)과 [뷰어](../examples/QuickStart/GeometryViewer.cpp)는 `minvex::geometry`와 `minvex::viewer`를 사용합니다. 추가 예제에서 `minvex_geometry_viewer`를 빌드하세요. 펌프를 `E`로 정지하면 유량이 줄고 배관의 화살표가 어두워지며 멈춥니다. 고온부가 52°C에 이르면 경고가 켜지고 67°C부터 열 입력이 차단됩니다. `E`로 재가동해 51°C 미만으로 식으면 열 입력이 복귀합니다. `L`로 18 kW와 32 kW를 전환하고 `Space`로 일시 정지·재개하거나 `R`로 초기화합니다.
+
+고온부와 저온부의 물이 각각 고르게 섞인다고 가정하고 1/120초 간격으로 열 이동과 방열을 계산합니다. 저온부 온도에 따라 팬 속도가 바뀌고 같은 형상을 공유하는 방열판 12개의 색에는 유량과 양쪽 온도 차가 반영됩니다. 변화 과정을 짧게 보여주기 위해 열용량을 작게 설정한 교육용 모델입니다.
 
 ## 데이터 시각화
 
 [Visualization.h](../include/minvex/Visualization.h)의 `minvex::visualization`은 `minvex::geometry`를 포함합니다. 시간 제어가 필요하면 `minvex::timeline`도 연결하세요. 두 컴포넌트는 `MINVEX_BUILD_PLUGINS=ON`인 CPU 및 네이티브 C++ SDK에서 사용할 수 있습니다.
 
 ```cmake
-find_package(Minvex 2.1.0 CONFIG REQUIRED COMPONENTS visualization timeline)
+find_package(Minvex 2.2.0 CONFIG REQUIRED COMPONENTS visualization timeline)
 include("${Minvex_DIR}/MinvexMSVCDependencies.cmake" OPTIONAL)
 target_link_libraries(my_app PRIVATE minvex::visualization minvex::timeline)
 ```
@@ -549,18 +603,20 @@ void AddSamples(lv::Scene& scene) {
 
 ### 데이터센터
 
-[데이터센터 뷰어](../examples/QuickStart/DataCenter.cpp)는 [예시 기록](../examples/QuickStart/DataCenterScene.h)으로 랙 A~F의 전력과 온도를 8초 동안 재생합니다. 랙 전면의 막대 높이는 전력에 비례하고 막대와 상단 띠의 색은 온도입니다. B 랙이 36°C 이상이면 앞쪽 경고등이 켜집니다. 팬은 시각에 따라 회전하며 실제 열 해석에는 사용할 수 없습니다.
+[데이터센터 뷰어](../examples/QuickStart/DataCenter.cpp)는 [예시 기록](../examples/QuickStart/DataCenterScene.h)으로 랙 A~F의 전력과 배기 온도를 8초 동안 재생합니다. 전면 막대의 높이는 전력에 비례합니다. 막대·상단 띠·배기 점군의 색과 점군 높이는 해당 랙의 온도를 따릅니다. 점군은 각 팬의 배기구에 붙어 회전하며, 팬 각도는 재생 시점까지의 누적 전력량을 반영합니다. 합성 데이터를 시각화한 예제라서 실제 공기 흐름이나 장비 온도를 예측할 수 없습니다.
 
-랙을 클릭해 선택하고 `Space`로 재생·정지합니다. 좌우 방향키는 1초씩 탐색하고, 위아래 방향키는 0.25~4배 범위에서 배속을 두 배 또는 절반으로 바꿉니다. `Home`·`End`는 양 끝으로 이동합니다. `R`은 선택 기록을 지우고 처음으로 돌아갑니다.
+처음에 D 랙을 클릭한 뒤 `Space`를 눌러 보세요. 흰색 선택 표시와 상세 수치는 D에 유지되고, 가장 뜨거운 배기구의 조명은 시작 시 E(25°C)에서 4초에 B(42°C, 4.8 kW)로 옮겨 갑니다. 최고 온도가 36°C 이상이면 해당 랙에 빨간 테두리가 켜집니다. 8초에는 B가 26°C로 식어 경고가 사라집니다. 왼쪽 방향키로 4초까지 되돌리면 같은 위치와 온도에서 경고를 다시 볼 수 있습니다.
 
-`minvex_datacenter --record picks.json`은 종료할 때 랙 선택을 새 파일에 저장합니다. `--replay picks.json`은 선택을 불러와 재생합니다. 재생 조작 자체는 기록하지 않습니다. `--benchmark output.json`은 Low 1280×720에서 270프레임을 그려 마지막 240프레임 통계를 저장합니다. `--cloud-benchmark output.json`은 예시 점군 65,536개를 더합니다.
+랙을 클릭해 선택하고 `Space`로 재생·정지합니다. 좌우 방향키는 1초씩 탐색하고, 위아래 방향키는 0.25~4배 범위에서 배속을 두 배 또는 절반으로 바꿉니다. `Home`·`End`는 양 끝으로 이동합니다. 탐색하면 재생이 일시 정지됩니다. `R`은 선택 기록을 지우고 기본 선택 B, 1배속, 0초로 되돌립니다.
+
+`minvex_datacenter --record picks.json`은 종료할 때 랙 선택을 새 파일에 저장합니다. `--replay picks.json`은 선택을 불러와 재생합니다. 재생 조작 자체는 기록하지 않습니다. 배기 점군의 밀도에 따른 비용은 [일반·고밀도 측정](#플러그인-장면의-성능-측정)으로 비교합니다.
 
 ## 건축과 지도
 
 `MINVEX_BUILD_PLUGINS=ON`인 CPU 및 네이티브 SDK에서 세 컴포넌트를 각각 선택할 수 있습니다. 다음 예제는 기존 C++20 타깃 `my_app`에 연결합니다.
 
 ```cmake
-find_package(Minvex 2.1.0 CONFIG REQUIRED COMPONENTS architecture gis exchange)
+find_package(Minvex 2.2.0 CONFIG REQUIRED COMPONENTS architecture gis exchange)
 include("${Minvex_DIR}/MinvexMSVCDependencies.cmake" OPTIONAL)
 target_link_libraries(my_app PRIVATE minvex::architecture minvex::gis minvex::exchange)
 ```
@@ -598,7 +654,9 @@ void AddSite(lv::Scene& scene) {
 
 `TileAt`과 `GetTileBounds`는 [XYZ 타일](https://wiki.openstreetmap.org/wiki/Slippy_map_tilenames)의 줌 0~22에서 타일과 북서·남동 모서리를 구합니다. `MakeMapTile`에는 첫 행이 북쪽인 정사각 RGBA8 `ImageAsset`(한 변 1~4,096픽셀), 비어 있지 않은 출처(UTF-8 최대 1,024바이트), 로컬 Y 높이를 전달합니다. 앱에서 이미지를 준비하고 `MapTile::Model`과 함께 `Attribution`을 화면에 표시하세요. 네트워크 다운로드와 캐시는 제공하지 않습니다.
 
-`minvex_sdk_spatial site.geojson`은 [예시 입력](../examples/SdkConsumer/site.geojson)의 첫 외곽선으로 층을 만듭니다. 네이티브 예제 `minvex_site`는 실행 파일 옆의 같은 입력과 자체 생성한 지도를 사용합니다. `E`로 위층을 2.5 m 들어 올리거나 다시 내리고 `R`로 초기화합니다.
+`minvex_sdk_spatial site.geojson`은 [예시 입력](../examples/SdkConsumer/site.geojson)의 첫 외곽선으로 층을 만듭니다. 네이티브 예제 [`minvex_site`](../examples/QuickStart/Site.cpp)는 실행 파일 옆의 같은 입력과 자체 생성한 지도를 사용합니다. [2층 건물](../examples/QuickStart/SiteScene.h)에서 지붕 패널 14장(합계 5.6 kWp), 배터리(8 kWh, 충·방전 한도 3 kW), 건물 부하와 전기차 충전기의 전력 수지를 1분 단위로 계산합니다. 일사량에 맞춰 차양과 조명이 바뀌며 남는 전력은 배터리에 저장하거나 전력망으로 보냅니다.
+
+08시에 저장량 2 kWh로 시작하고 실제 1초마다 30분씩 진행합니다. `Space`로 멈추고 `N`으로 6시간씩 진행해 오후의 발전과 야간 소비를 비교하세요. `C`로 흐린 날씨를 적용하고 `E`로 3.6 kW 전기차 충전을 켜면 발전량과 전력망에서 받는 전력의 변화를 확인할 수 있습니다. `B`로 배터리 사용을 끄거나 켜고 `R`로 초기화합니다. 날씨와 재실 시간은 예시로 정한 값이며 배터리 손실은 생략합니다. `--model`로 불러온 별도 모델에는 이 에너지 계산을 적용하지 않습니다.
 
 ### IFC와 CAD 변환
 
@@ -624,14 +682,20 @@ minvex_site --model part.json
 
 ## 교차로와 온도장
 
-`minvex_lab`은 `MINVEX_BUILD_PLUGINS=ON`, `MINVEX_BUILD_SIMULATION=ON`인 네이티브 SDK 예제입니다. [교차로와 온도장](../examples/QuickStart/LabScene.h)에서 `V`로 장면을 바꾸면 새 장면이 초기 상태로 시작합니다. 교차로는 `Space`로 재생·정지, `R`로 처음으로 돌아가 정지, `A`로 첫 셔틀의 합성음을 켜거나 끕니다. `minvex_lab --thermal`은 온도장부터 엽니다. 왼쪽은 325 K 이상인 복셀, 오른쪽은 300~400 K 범례를 붙인 Z축 투영입니다. `E`를 누르면 앞쪽 복셀을 걷어내고 오른쪽에 중앙 단면을 표시합니다.
+`minvex_lab`은 `MINVEX_BUILD_PLUGINS=ON`, `MINVEX_BUILD_SIMULATION=ON`인 네이티브 SDK 예제입니다. [도시 교통 장면](../examples/QuickStart/LabScene.h)은 가로·세로 도로 각 3개가 만나는 교차로 9곳을 보여줍니다. [도로와 신호기](../examples/QuickStart/TransitStreet.h)에는 정류장 4곳, 정지선, 횡단보도와 진입 방향별 차량 신호기 36개가 있습니다. 차량 신호는 위에서부터 빨강·노랑·초록입니다. 중앙 교차로의 동쪽과 남쪽 횡단보도는 손바닥으로 정지, 걷는 사람으로 통행을 표시합니다.
 
-[대중교통 예제](../examples/SdkConsumer/Transit.h)는 17초 동안 0.1초 간격으로 교통과 보행을 계산합니다. 뷰어는 매 프레임 두 시점 사이의 차량과 보행자 위치를 보간하고, 신호·승하차·도착은 해당 시점에 반영합니다. 8명이 두 명씩 이동합니다. 주황색과 파란색 무리는 정류장에서 각자 다른 셔틀에 올라 18 m를 타고 하차한 뒤 다시 걷습니다. 보라색과 청록색 무리는 남쪽과 동쪽 횡단보도를 각각 이용합니다. `N`은 2.5·5.5·9.5·12.5·17초 순으로 이동해 멈추고 마지막에는 처음으로 돌아갑니다. 신호, 승하차와 도착 순서는 이 예제에 정해진 노선과 배차 조건을 따릅니다.
+기본 시점은 두 버스가 갈라지면 구역을 넓게 보여 주고, 중앙 교차로로 돌아오면 하차 지점을 가까이 보여 줍니다. `C`를 누를 때마다 환승 지점, 정류장 옆, 구역 전체 순으로 시점이 바뀝니다. 마우스로 시점을 조절하면 자동 이동이 멈춥니다. `C`로 환승 지점에 돌아오거나 기본 시점에서 `R`로 초기화하면 다시 자동으로 움직입니다.
+
+`N`은 다음 주요 시각에서 일시 정지합니다. 2.5초에 승차하고 5.5초에 주황색 버스가 첫 우회전을 합니다. 20초에는 공원 모퉁이, 24.3초에는 시계탑 블록 모퉁이, 40.5초와 44.8초에는 각각의 하차 장면을 볼 수 있습니다. 51초에 한 번 더 누르면 처음으로 돌아갑니다. `Space`는 재생·일시 정지, `R`은 처음으로 이동 후 일시 정지, `A`는 주황색 버스의 합성음 켜기·끄기입니다.
+
+[대중교통 예제](../examples/SdkConsumer/Transit.h)는 0.1초 간격으로 교통과 보행을 계산합니다. 주황색 버스는 서쪽에서 출발해 공원을 반시계 방향으로 돌아 남쪽 정류장까지 약 142 m를 달립니다. 파란색 버스는 북쪽에서 출발해 시계탑 블록을 시계 방향으로 돌아 동쪽 정류장까지 약 128 m를 달립니다. 두 노선 모두 다섯 번 회전하며 승객 두 명씩을 태웁니다. 보라색과 청록색 무리는 각각 남쪽과 동쪽 횡단보도를 이용합니다. 주변 도로에서는 차량 16대가 두 차례 운행하고 인도에서는 24명이 걷습니다. 화면의 승차·도착 수는 중앙의 8명만 집계합니다. 뷰어는 차량과 사람의 위치와 버스의 방향을 프레임 사이에 보간하고 신호·승하차·도착은 계산 시점에 반영합니다. 노선·배차·신호 주기는 이 가상 구역에 맞춰 고정했습니다.
+
+`V`로 장면을 바꾸면 새 장면이 초기 상태로 시작합니다. `minvex_lab --thermal`은 온도장부터 엽니다. 왼쪽은 325 K 이상인 복셀, 오른쪽은 300~400 K 범례를 붙인 Z축 투영입니다. `E`를 누르면 앞쪽 복셀을 걷어내고 오른쪽에 중앙 단면을 표시합니다.
 
 C++20 타깃 `my_app`에서 필요한 컴포넌트만 선택할 수 있습니다. `crowd`는 Simulation이 필요합니다. 나머지 네 컴포넌트는 Simulation 없이도 사용할 수 있습니다.
 
 ```cmake
-find_package(Minvex 2.1.0 CONFIG REQUIRED COMPONENTS traffic crowd volume field audio)
+find_package(Minvex 2.2.0 CONFIG REQUIRED COMPONENTS traffic crowd volume field audio)
 include("${Minvex_DIR}/MinvexMSVCDependencies.cmake" OPTIONAL)
 target_link_libraries(my_app PRIVATE minvex::traffic minvex::crowd minvex::volume minvex::field minvex::audio)
 ```
@@ -681,6 +745,45 @@ void RunLab() {
 [Field.h](../include/minvex/Field.h)의 `LoadField`는 [MinvexField v1 JSON](../examples/SdkConsumer/Field.schema.json) 한 시점(최대 32 MiB)을 읽어 `Result<FieldFrame>`으로 반환합니다. 형식·단위 오류는 `InvalidData`, 입출력 오류는 `SceneIo`입니다. 시간은 초, 위치와 간격은 m입니다. 온도는 `temperature`와 `K`, 농도는 `concentration`과 `kg/m3`로 음수가 아닌 값을 씁니다. 속도는 `velocity`와 `m/s`로 XYZ 세 성분을 씁니다. 스칼라 `Grid()`는 원본 프레임이 소유하는 배열을 참조합니다. 속도는 `FlowVectors`로 축마다 1~512칸 간격으로 추출해 최대 16,384개까지 `MakeVectorField`에 넘깁니다.
 
 `Diffuse`는 교육용 열전도·농도 확산을 일정한 양의 확산계수 D(m²/s)로 한 단계 계산해 새 프레임을 반환합니다. 표본이 하나인 축은 계산에서 빼고, 나머지 축의 양쪽 끝은 고정합니다. 명시적 유한차분의 안정 조건 `0 < D × Δt × Σ(1/간격²) ≤ 0.5`를 벗어나면 거부합니다. 유동장은 외부에서 계산한 결과만 읽습니다. 이류·복사·연성 유동 해석은 포함하지 않습니다.
+
+### 스마트 정류장과 온도 입력
+
+[스마트 정류장](../examples/QuickStart/SmartStop.cpp)은 네이티브 SDK의 `minvex_smart_stop` 타깃입니다. 장치 없이 실행하면 [온도 기록](../examples/SdkConsumer/temperature.csv)을 읽습니다. 30°C 이상이면 전광판 위에 빨간색 `! HIGH` 표지와 왼쪽 경고등이 켜집니다. 정상일 때는 둘 다 꺼집니다. 3초 동안 새 표본이 없으면 숫자가 황색 가로선으로 바뀝니다. 화면 위쪽에 입력 종류, 마지막 온도, 표본 나이, 수신 시각과 세션 번호가 표시됩니다. 시각은 첫 수신을 0으로 한 초 단위입니다. 전광판 숫자의 범위는 반올림 후 −9.9~99.9°C입니다. 범위를 벗어난 수치는 위쪽 정보창에서 확인하세요.
+
+| 동작 | 사용 방법 |
+|---|---|
+| 외형 전환 | `1`은 경량 A, `2`는 도로·보도 재질 B, `3`은 모델을 교체한 C, `4`는 조명과 하늘 노출을 조정한 D입니다. 시작할 때 `--look D`처럼 지정할 수 있습니다. |
+| 패키지 선택 | 실행 파일 옆 `stop/surfaces.glb`를 쓰거나 `--pack 경로`로 지정합니다. [생성 도구](../examples/QuickStart/stop/make-surfaces.mjs)로 만든 미터 단위, +Y 위쪽, 교차로 중심 원점의 전용 묶음입니다. 검사를 통과하지 못하면 원인을 출력하고 A로 돌아갑니다. |
+| 재생과 실시간 전환 | `--replay 기록.csv`와 `--live 수신.csv`를 함께 주면 마지막에 지정한 쪽으로 시작합니다. `R`은 지정한 기록 또는 동봉 기록을 처음부터 재생하고 `L`은 지정한 실시간 파일을 따라갑니다. `Esc`로 종료합니다. |
+| 품질과 성능 | 기본은 Low 1280×720입니다. `--high`로 High를 요청합니다. `--benchmark 결과.json`은 고정 시계로 기록을 재생해 텔레메트리를 저장하고 장면 구성 시간, 첫 제출 시간, 프로세스 최대 상주 메모리를 출력합니다. |
+
+**Raspberry Pi 수집 예제**에서 [PiTemperature.py](../examples/SdkConsumer/PiTemperature.py)는 Linux 드라이버가 제공하는 정수 밀리섭씨 파일 하나를 읽습니다. 보드의 센서 종류와 드라이버에 맞는 파일을 지정하세요. 아래 예시 주소는 보드의 LAN 주소로 교체합니다. 기본 바인딩은 `127.0.0.1`입니다. 수집 예제는 인증이나 암호화를 제공하지 않으므로 신뢰하는 시험망에서만 사용하세요.
+
+```sh
+python3 PiTemperature.py --device stop-1 --sensor /sys/class/hwmon/hwmon0/temp1_input --bind 192.168.1.42
+```
+
+PC의 [TemperatureBridge.mjs](../examples/SdkConsumer/TemperatureBridge.mjs)는 Node.js 24에서 실행합니다. 뷰어를 먼저 열고 다음 줄을 별도 터미널에서 실행합니다. 아래 예시는 뷰어가 실행 경로에 있고 두 터미널의 작업 폴더가 `examples/SdkConsumer`인 경우입니다. 새 파일명을 사용하세요.
+
+```sh
+minvex_smart_stop --live run.csv --audit submitted.csv
+node TemperatureBridge.mjs http://192.168.1.42:8080/temperature stop-1 run.csv --duration 1800
+```
+
+브리지는 1초마다 `GET /temperature`를 요청합니다. 응답은 초 단위 `time`과 섭씨 `tempC`를 담은 JSON 객체입니다. `X-Minvex-Device`, `X-Minvex-Session`, `X-Minvex-Sequence` 헤더로 장치·수집기 시작 세션·순번을 확인합니다. 수집기가 재시작되면 새 세션이 시작됩니다. 중복, 역순, 이전 세션과 다른 장치의 입력은 유효 시간을 갱신하지 않습니다. 이 예제는 단일 장치의 읽기 전용 입력을 다룹니다.
+
+[TemperatureFeed.h](../examples/QuickStart/TemperatureFeed.h)는 PC 수신 경과 초, 세션 세대, 순번, 섭씨, PC 수신 Unix 밀리초 순서의 `time,session,sequence,tempC,receivedUnixMs` CSV를 읽습니다. UTF-8 줄바꿈으로 끝난 행만 사용합니다. 파일은 4 MiB, 표본 65,536개, 세션 4,096개, 온도 −273.15~1,000°C까지입니다. 장치 시각과 수신 실패 원인은 `run.csv.ndjson`에 남습니다. 송신기와 뷰어가 종료된 뒤 아래 명령으로 제출 기록을 대조하거나 장치 없이 재생합니다.
+
+```sh
+node AuditTemperature.mjs run.csv submitted.csv
+minvex_smart_stop --replay run.csv --look D
+```
+
+`--audit`에서는 출처를 고정합니다. [AuditTemperature.mjs](../examples/SdkConsumer/AuditTemperature.mjs)는 수신 표본과 각 표본이 처음 반영된 프레임을 대조합니다. 정상 구간 지연은 최초 표본, 세션 변경 직후와 3초 이상 공백 직후를 제외한 PC 수신부터 제출까지입니다. 두 시각 모두 PC의 시스템 시각을 사용하므로 측정 중 시계 조정은 결과에 영향을 줍니다.
+
+모의 기록은 `receivedUnixMs`가 0입니다. 이 기록에 `--step-replay --seconds N`을 주면 0초부터 시작해 한 프레임에 1초씩 N회 진행합니다. N은 1~65,536입니다. 정수 초마다 최대 한 표본인 입력을 사용하세요. 한 번에 여러 표본이 도착하면 화면에 표시된 마지막 표본만 제출 기록에 남습니다. `--audit`으로 출력한 모의 제출 시각도 0이며 실제 운용 시간과 제출 지연 판정에서 제외됩니다.
+
+`lv::ViewerRunOptions::OnSubmitted`는 새 장면의 그래픽 명령을 제출한 직후 뷰어 스레드에서 실행되는 선택적 `void()` 콜백입니다. 화면 표시와 GPU 작업 완료는 별도 시점입니다. 콜백 예외는 `CallbackFailure`로 실행을 종료합니다. C++ 헤더와 정적 라이브러리는 같은 빌드의 것을 쓰고 앱을 다시 빌드하세요.
 
 ### 공간 음향과 FFT
 
@@ -738,11 +841,11 @@ Windows에서는 SDK와 같은 MSVC x64 Developer PowerShell에서 실행하고 
 | 쿠페·바이크 조향과 추적 시점 | `minvex_vehicle_preview` · [조작](../examples/QuickStart/VehicleDemo.cpp) · [차체와 바퀴](../examples/QuickStart/VehicleModels.h) | [기구학과 카메라](../examples/QuickStart/VehicleScene.h) · `minvex::viewer` | 기본 쿠페, `--bike` 모터사이클. `WASD`·`Space`·`C` |
 | 항만 운반차의 경로 탐색·우회 | `minvex_route` · [항만](../examples/QuickStart/RouteScene.h) · [입력](../examples/QuickStart/Route.cpp) | [Simulation.h](../include/minvex/Simulation.h) · `minvex::simulation` | 클릭으로 도착지 지정, `Space`로 출발, `G`·`B`로 통로 변경. [경로 판정](#항만-경로-탐색) |
 | 낙하·충돌·마찰 실험 | `minvex_physics_lab` · [실험대](../examples/QuickStart/PhysicsLab.h) · [입력](../examples/QuickStart/PhysicsLab.cpp) | [Physics.h](../include/minvex/Physics.h) · `minvex::physics` | `Space`로 시작, `N`으로 한 틱 진행, `G`로 중력 전환. [측정 기준](#물리-실험) |
-| 서버 랙 배치와 복귀 | `minvex_rack` · [장면](../examples/QuickStart/RackScene.h) · [입력](../examples/QuickStart/Rack.cpp) | [TransformGizmo.h](../include/minvex/TransformGizmo.h) · `minvex::interaction` · `minvex::behavior` | 축을 드래그하고 `Z`·`Y`로 취소·다시 실행. [키와 배포 파일](#서버-랙-배치) |
-| 냉각 모듈 생성과 분리 | `minvex_geometry_viewer` · [장면](../examples/QuickStart/GeometryScene.h) · [입력](../examples/QuickStart/GeometryViewer.cpp) | [Geometry.h](../include/minvex/Geometry.h) · `minvex::geometry` | `E`로 상부 배관 분리·조립, `R`로 복귀. [부품 생성](#절차적-형상) |
-| 데이터센터 전력과 온도 | `minvex_datacenter` · [장면](../examples/QuickStart/DataCenterScene.h) · [입력](../examples/QuickStart/DataCenter.cpp) | [Timeline.h](../include/minvex/Timeline.h) · `minvex::timeline` · `minvex::visualization` · `minvex::interaction` · `minvex::behavior` | 클릭으로 상세 보기, `Space`로 재생. [탐색과 입력 기록](#데이터센터) |
-| 지도 위 건물과 층 분리 | `minvex_site` · [장면](../examples/QuickStart/SiteScene.h) · [입력](../examples/QuickStart/Site.cpp) | `minvex::architecture` · `minvex::gis` · `minvex::exchange` | `E`로 층 분리·조립, `R`로 초기화. [건축과 지도](#건축과-지도) |
-| 교차로와 온도장 | `minvex_lab` · [장면](../examples/QuickStart/LabScene.h) · [입력](../examples/QuickStart/Lab.cpp) | `minvex::traffic` · `minvex::crowd` · `minvex::volume` · `minvex::field` · `minvex::audio` | `V`로 장면 전환, `E`로 단면 전환. [조작과 데이터](#교차로와-온도장) |
+| 랙 배치와 전력·냉각 한도 | `minvex_rack` · [장면](../examples/QuickStart/RackScene.h) · [입력](../examples/QuickStart/Rack.cpp) | [TransformGizmo.h](../include/minvex/TransformGizmo.h) · `minvex::interaction` · `minvex::behavior` | `1`·`2`·`3`으로 베이 선택, `P`로 최대 부하, `F`로 전원 한 회선 차단. [키와 배포 파일](#서버-랙-배치) |
+| 냉각 회로 정지와 복구 | `minvex_geometry_viewer` · [장면](../examples/QuickStart/GeometryScene.h) · [입력](../examples/QuickStart/GeometryViewer.cpp) | [Geometry.h](../include/minvex/Geometry.h) · `minvex::geometry` | `E`로 펌프 정지·재가동, `L`로 열 부하 변경. [냉각 회로와 부품 생성](#절차적-형상) |
+| 데이터센터 전력과 배기 온도 | `minvex_datacenter` · [장면](../examples/QuickStart/DataCenterScene.h) · [입력](../examples/QuickStart/DataCenter.cpp) | [Timeline.h](../include/minvex/Timeline.h) · `minvex::timeline` · `minvex::visualization` · `minvex::interaction` · `minvex::behavior` | 랙 선택 후 `Space`로 재생해 선택한 랙과 최고 온도 지점 비교. [탐색과 입력 기록](#데이터센터) |
+| 건물 태양광과 전력 수지 | `minvex_site` · [장면](../examples/QuickStart/SiteScene.h) · [입력](../examples/QuickStart/Site.cpp) | `minvex::architecture` · `minvex::gis` · `minvex::exchange` | `C`로 날씨 변경, `E`로 차량 충전, `B`로 배터리 전환. [건축과 지도](#건축과-지도) |
+| 도시 교통과 온도장 | `minvex_lab` · [장면](../examples/QuickStart/LabScene.h) · [입력](../examples/QuickStart/Lab.cpp) | `minvex::traffic` · `minvex::crowd` · `minvex::volume` · `minvex::field` · `minvex::audio` | `C`로 시점 전환, `N`으로 다음 시각, `V`로 온도장 전환, `E`로 단면 표시. [조작과 데이터](#교차로와-온도장) |
 
 **검증 도구**는 별도 창 없이 동작 전후를 캡처합니다. [`minvex_scene_check`](../examples/QuickStart/SceneCheck.cpp)에 출력 폴더를 지정하면 [PNG와 JSON 보고서](#장면-설계와-검증)를 만듭니다. [EmbeddedRenderer.h](../include/minvex/EmbeddedRenderer.h)와 `minvex::embedded`, `minvex::fit_review`를 사용합니다. `minvex::simulation`이 있으면 경로 탐색을, `minvex::physics`가 있으면 물리 실험을 포함합니다. 소스에서 두 옵션은 각각 `MINVEX_BUILD_SIMULATION`, `MINVEX_BUILD_PHYSICS`입니다. `MINVEX_BUILD_PLUGINS`가 켜져 있으면 서버 랙, 냉각 모듈, 데이터센터와 지도 위 건물도 검사합니다. 플러그인과 Simulation을 모두 켜면 교차로와 온도장을 포함합니다.
 
@@ -1090,15 +1193,17 @@ auto fitted = lv::MakeGarmentModel(body, skirt);
 
 glTF/GLB의 정적 `EXT_texture_webp` 텍스처는 내장 이미지, 데이터 URI 또는 로컬 파일에서 읽습니다. 디코딩한 RGBA 픽셀에는 `ImportSettings`의 이미지 크기와 메모리 한도가 적용됩니다.
 
-`GarmentCatalog()`는 이름, 파일명, 피팅 패턴으로 구성된 기본 제공 GLB 23종의 목록을 반환합니다. 목록의 수명은 프로그램 실행 기간과 같습니다. `FindGarmentSourceDirectory() / entry.Filename`에서 원본을 읽고 `entry.Style`을 지정합니다. 카탈로그의 여러 GLB가 같은 피팅 패턴을 공유할 수 있습니다.
+`GarmentCatalog()`는 기본 제공 GLB 23종의 이름, 파일명, 피팅 패턴과 권장 원단 설정을 반환합니다. 목록의 수명은 프로그램 실행 기간과 같습니다. `FindGarmentSourceDirectory() / entry.Filename`에서 원본을 읽고 `spec.Style = entry.Style`을 지정합니다. 같은 패턴을 공유하는 의상도 권장 설정이 다를 수 있습니다.
+
+새 의상을 체형에 맞출 때는 `spec.Fit.Fabric = entry.DefaultFabric`으로 카탈로그의 권장 설정을 적용할 수 있습니다. 데님 미니스커트는 `BodyHugging`, 나머지는 `Standard`입니다. 직접 만든 `GarmentSpec`의 기본값은 `Standard`이며 저장된 장면은 기존 원단 설정을 유지합니다. Editor에서는 **Garment fitting → Pattern fit → Fit to body**를 선택한 뒤 **Fabric fit**에서 **Standard** 또는 **Body-hugging**을 고르고 **Apply fitting**을 누릅니다.
 
 | 외부 메시 | 패턴 | 착용 시 적용되는 동작 |
 |---|---|---|
 | 반소매 폴로 셔츠 | `CrewNeckTee` | 몸판과 짧은 소매를 분리해 어깨와 위팔에 맞춤 |
 | 긴소매 스웨트셔츠 | `Hoodie` | 팔꿈치에서 위팔과 아래팔의 움직임을 혼합 |
-| 반바지 | `GymShorts` | 좌우 바짓단을 각 다리에 연결 |
-| 긴 바지·조거 | `WideLegJeans` | 좌우 밑단 단면의 중심을 찾아 끝을 막는 얕은 면을 열고 각 다리에 연결 |
-| 미니·맥시 스커트 | `PleatedSkirt` | 원본 높이와 상단·밑단 너비로 길이와 퍼짐을 추정하고 무릎 아래에서 정강이 움직임을 반영 |
+| 반바지 | `GymShorts` | 체형 피팅 시 좌우 허벅지의 폭과 앞뒤 두께를 높이별로 재고 각 바짓단을 해당 다리에 연결 |
+| 긴 바지·조거 | `WideLegJeans` | 밑단을 막는 얕은 면을 열고 양쪽 다리에 각각 연결. 체형 피팅 시 종아리 폭을 기준으로 와이드진은 일자로 내리고 조거는 발목 쪽으로 좁힘 |
+| 미니·맥시 스커트 | `PleatedSkirt` | 원본 비율로 길이와 퍼짐을 추정. 체형 피팅 시 일반 원단은 힙에서 밑단까지 자연스럽게 펼치고 밀착 원단은 두 다리를 감싸는 외곽선을 따름 |
 | 반소매 원피스 | `Dress` | 허리에서 몸판과 치마를 이어 두고, 연속된 치마가 두 다리 바깥을 감싸도록 피팅 |
 | 후드 달린 긴 망토 | `HoodedCloak` | 목둘레 위의 후드는 머리를 따라가고, 망토 자락은 별도 소매 없이 어깨 아래로 늘어짐 |
 | 한 짝의 운동화·워크부츠 | `Sneaker` | 신발 길이에 비례해 높이를 정하고 발목 위에서 발과 정강이의 움직임을 혼합 |
@@ -1222,7 +1327,7 @@ auto stats = scene.GetParticleUpdateStatistics();
 | 기능 | 접근법과 역할 |
 |---|---|
 | 카메라 | `Scene::MainCamera` 또는 `Viewer::SetCamera()`로 perspective/orthographic 카메라를 설정함. `SetCameraView()`로 표준 시점을 선택하고 `FrameScene()`·`FrameObject()`로 장면이나 조립체를 프레이밍함. 기본 마우스 입력은 Orbit·Pan·Zoom을 처리하며 Host 입력은 `ProcessInput()`으로 전달함 |
-| 품질 | `MakeQualityProfile(Low/Medium/High)`와 `Overrides`로 해상도 비율·MSAA·조명·Shadow·FXAA·HDR·압축·LOD·FPS·On-Demand를 지정함. `SetQuality()`로 적용하고 `GetQuality()`로 요청값·적용값·조정을 확인함 |
+| 품질 | `MakeQualityProfile(Low/Medium/High)`와 `Overrides`로 해상도 비율·MSAA·조명·Shadow·FXAA·SSAO·HDR·압축·LOD·FPS·On-Demand를 지정함. `SetQuality()`로 적용하고 `GetQuality()`로 요청값·적용값·조정을 확인함 |
 | 지원 기능 | `GetQualityCapabilities()`는 현재 graphics context의 기능과 한도를 반환함. `ExpandQuality()`는 설정을 확장하고 `ResolveQuality()`는 capability와 출력 크기에 맞춰 해석함. `AllowFallback`으로 대체 허용 여부를 정함. `SaveQuality/LoadQuality`로 프로파일을 저장·복원함 |
 | 하드웨어·시스템 | `SystemInfo::QueryHardware()`로 창 없이 장치를 열거함. `SystemMonitor::Sample(now)`로 프로세스·시스템 사용량을 조회함. `Metric::Status/Value/Source`를 함께 읽으며 미지원·미수집 값을 0으로 해석하지 않음 |
 | 실행 지표 | `Viewer/EmbeddedRenderer::GetTelemetry()`로 현재 장치·Scene 렌더링·자원 비용을 조회함. `FrameMonitor`는 호출자가 제공한 CPU/GPU 시간과 cadence를 집계함. `SaveTelemetry()`는 JSON/CSV를 저장함 |
@@ -1454,7 +1559,7 @@ if (report) {
 
 1. 성별과 체형을 고릅니다. 가슴둘레 80~115, 허리둘레 60~110, 힙 둘레 80~125, 어깨폭 30~46을 cm로 입력하고 **체형 적용**을 누릅니다. 빈칸은 프리셋 기본값을 씁니다. 체형 비율도 인체 생성 범위 안에 있어야 합니다. **B → A 복사**를 누르면 같은 체형과 착장을 양쪽에 입힙니다.
 2. 오른쪽 인물의 아이템을 클릭하거나 **상의·하의·신발·머리·가방** 탭을 선택합니다. 상의 8종, 하의 7종, 신발 4종, 머리 액세서리 3종, 핸드백 1종을 입히거나 **벗기**로 해제합니다. 원피스나 망토를 선택하면 하의를 벗깁니다. 하의 탭에서 다시 조합할 수 있습니다.
-3. 상·하의는 각각 색상과 S~XXL을 지정합니다. 가슴 또는 힙의 목표 여유량을 0~45cm로 입력한 뒤 **가까운 사이즈**를 누릅니다. [선택 코드](../examples/QuickStart/FitStudio.h)는 각 사이즈의 메시를 재고 목표와의 절대 차이가 가장 작은 옷을 고릅니다. 측정 불가인 사이즈는 제외하고 동률이면 작은 쪽을 택합니다.
+3. 상·하의는 각각 색상과 S~XXL을 지정합니다. 가슴과 힙의 목표 여유량은 따로 유지되며 기본값은 가슴 18cm, 힙 8cm입니다. 목표를 0~45cm로 입력한 뒤 **가까운 사이즈**를 누릅니다. [선택 코드](../examples/QuickStart/FitStudio.h)는 각 사이즈의 메시를 재고 목표와의 절대 차이가 가장 작은 옷을 고릅니다. 측정 불가인 사이즈는 제외하고 동률이면 작은 쪽을 택합니다. **데님 스커트**는 체형에 맞춰 폭이 정해집니다. 힙 여유량 추천은 숨겨지고 S~XXL로 길이만 조절합니다.
 4. 하단에서 **서기·걷기·달리기·앉기**를 선택하거나 `0`·`1`·`2`·`3`을 누릅니다. `P`로 일시정지·재개합니다. 걷기와 달리기는 반복하며, 앉기는 마지막 자세를 유지합니다. 정지 후 **다시 재생**을 누르면 처음부터 앉습니다. [동작 처리](../examples/QuickStart/FitMotion.h)는 B에 적용하며 A는 서 있는 기준을 유지합니다.
 5. `V`로 두 착장을 90°씩 돌리고 `C`로 선택한 옷의 색을 바꿉니다. `R`은 초기화합니다. 치수선은 서 있는 자세에서 측정 높이를 표시합니다. 재생 중에도 표는 기준 자세에서 계산한 값입니다. 앞이 열린 망토처럼 가슴둘레를 잴 수 없는 옷은 해당 부위의 자동 추천을 생략합니다.
 
@@ -1747,7 +1852,24 @@ int main() {
 
 상대 해상도의 `ResolutionScale`은 0.5–2입니다. 1보다 큰 값은 `MaxRenderHeight`와 장치 한도 내에서 출력보다 높은 해상도로 장면을 렌더링한 뒤 뷰포트에 맞춰 축소합니다. 1920×1080에서 정확한 2×를 요청하려면 `MaxRenderHeight`를 2160 이상으로 설정합니다. 해상도 두 축을 각각 두 배로 키우면 장면 픽셀이 네 배가 됩니다. MSAA·FXAA·슈퍼샘플링은 함께 사용할 수 있으며 `RenderTargetBytes()`가 버퍼 비용을 반영합니다.
 
-Quality v3는 명시적인 `fxaa` 값이나 100%를 넘는 렌더 배율을 저장합니다. Reader는 v1–v3을 지원합니다. [Quality.h](../include/minvex/Quality.h)
+**접촉 음영(SSAO)**  원근·직교 카메라의 Lit 화면에서 물체가 맞닿은 자리를 어둡게 합니다. 가까운 깊이 차이만 반영하므로 화면 밖의 물체나 깊이를 기록하지 않는 투명 표면은 차폐물로 반영되지 않습니다. 깊이에 따라 최종 장면 색에 적용되며 재질의 차폐 텍스처와 함께 쓸 수 있습니다. 깊이를 기록하지 않은 빈 배경과 나중에 합성하는 UI는 그대로 유지합니다. 정밀한 색 비교에는 끄는 편이 좋습니다.
+
+```cpp
+auto quality = lv::MakeQualityProfile(lv::QualityPreset::High);
+quality.Overrides.Ssao = true;
+quality.AllowFallback = true;
+lv::ViewerOptions options;
+options.Quality = quality;
+lv::Viewer viewer(options);
+```
+
+기본 프리셋은 꺼져 있고, QuickStart의 `studio::Options()`는 켜도록 요청합니다. Editor에서는 **Contact shading (SSAO)**로 설정합니다. Python에서는 `ssao`를 사용합니다. 깊이 읽기에는 `QualityCapabilities::DepthSampling`이 필요하며 MSAA가 켜져 있으면 `MsaaDepthSampling`도 필요합니다. WebGL 2에서는 사용할 수 없습니다. `AllowFallback`을 허용하면 미지원 환경에서 끄고 조정 내용을 보고합니다. 미허용 시 `UnsupportedFeature`를 반환합니다. 메모리 한도를 초과하면 `InsufficientResource`를 반환하거나 허용한 대체 설정을 적용합니다.
+
+색 출력은 FXAA·HDR과 공유하고 깊이 텍스처는 피사계 심도 효과와 공유합니다. 깊이 저장 비용은 `4 × ceil(너비 / 2) × ceil(높이 / 2)`바이트입니다. 별도 후처리 출력이 없었다면 픽셀당 4바이트도 필요합니다. `RenderTargetBytes()`에 포함됩니다. 진단 뷰에서는 SSAO를 생략합니다.
+
+태양광의 PCF는 텍셀 안의 위치에 따라 3×3 비교의 가중치를 조정합니다. 반사광이 좁게 모이는 PBR 표면에서는 기하 법선이 한 픽셀 안에서 크게 변할수록 반사 영역을 넓혀 작은 하이라이트의 깜빡임을 줄입니다.
+
+[Quality.h](../include/minvex/Quality.h)의 품질 파일은 v1–v4를 읽습니다. `fxaa`를 명시하거나 렌더 배율이 100%를 초과하면 v3, `ssao`를 명시하면 켜짐·꺼짐 모두 v4로 저장합니다. v3 이하의 파일은 SSAO를 끈 상태로 엽니다.
 
 ### Quick Start 실행
 
@@ -2303,7 +2425,7 @@ CPython 3.12에서 `import minvex as mvx`로 C++ 엔진을 사용합니다. 아�
 
 ```sh
 python -m pip wheel . --wheel-dir out/wheels
-python -m pip install --no-index --find-links out/wheels --force-reinstall minvex==2.1.0
+python -m pip install --no-index --find-links out/wheels --force-reinstall minvex==2.2.0
 python python/examples/viewer.py examples/assets/MorphRibbon.gltf --frames 60
 ```
 
@@ -2462,8 +2584,12 @@ cmake --build build/macos-release --target minvex_quickstart
 
 | 장면 ID | 실행 방법 | 추가 요구 사항 |
 |---|---|---|
-| `rack` | `minvex_rack --exercise`로 선택·이동·실행 취소·다시 실행 확인 | `behavior`, `interaction`과 실행 파일 옆의 `rack.behavior.json` |
-| `junction` | `minvex_lab`으로 교차로 열기. `--exercise`로 교통과 온도 실험 확인 | `traffic`, `crowd`, `field`, `audio` |
+| `rack` | `minvex_rack --exercise`로 랙 배치와 전원 장애 시 가동 대수 확인 | `behavior`, `interaction`과 실행 파일 옆의 `rack.behavior.json` |
+| `geometry` | `minvex_geometry_viewer --exercise`로 냉각 중단·부하 차단·복귀 확인 | `geometry` |
+| `datacenter` | `minvex_datacenter --exercise`로 랙 선택과 과열 경고 확인 | `behavior`, `interaction`, `visualization`, `timeline` |
+| `site` | `minvex_site --exercise`로 발전·배터리·차량 충전과 조명 확인 | `architecture`, `gis`, `exchange`와 실행 파일 옆의 `site.geojson` |
+| `junction` | `minvex_lab`으로 도시 교통 열기. `--exercise`로 시점·승차·온도장 전환 확인 | `traffic`, `crowd`, `field`, `audio` |
+| `smartstop` | [`minvex_smart_stop`](#스마트-정류장과-온도-입력)으로 온도 기록 재생과 A~D 외형 전환 | `traffic`, `crowd`, `field`, `rules`, `data_binding` |
 | `thermal` | `minvex_lab --thermal`로 온도 실험 열기 | 교차로와 실행 파일을 공유하므로 시뮬레이션을 포함한 동일한 구성이 필요 |
 
 네이티브 SDK 루트에서 [대표 예제의 빌드 타깃](#제품과-동작)을 선택합니다. 아래 명령은 산업용 로봇 암을 열고 대표 예제의 검사 결과를 `scene-results`에 저장합니다. `--target` 뒤의 이름과 실행 파일을 바꾸면 다른 장면을 열 수 있습니다. 경로 탐색은 `minvex_route`, 물리 실험은 `minvex_physics_lab`입니다.
@@ -2563,7 +2689,7 @@ Apple Silicon에서는 `macos-release` 프리셋과 확장자 없는 실행 파�
 
 ### Windows 앱의 시작 시간과 배포 크기
 
-Windows x64에서 Minvex 2.0.0과 2.1.x 네이티브 Release SDK를 각각 압축 해제합니다. 두 SDK의 MSVC 도구 집합과 동봉 모델이 같아야 합니다. D3D11을 사용할 수 있는 대화형 데스크톱에서 CMake, Ninja, Python 3.10 이상, PowerShell 7을 준비하고 Visual Studio x64 개발자 PowerShell을 엽니다. 아래 명령은 2.1 SDK 설치 폴더에서 실행합니다.
+Windows x64에서 Minvex 2.0.0과 2.2.x 네이티브 Release SDK를 각각 압축 해제합니다. 두 SDK의 MSVC 도구 집합과 동봉 모델이 같아야 합니다. D3D11을 사용할 수 있는 대화형 데스크톱에서 CMake, Ninja, Python 3.10 이상, PowerShell 7을 준비하고 Visual Studio x64 개발자 PowerShell을 엽니다. 아래 명령은 2.2 SDK 설치 폴더에서 실행합니다.
 
 ```powershell
 python share/minvex/benchmarks/Minvex/Startup.py --baseline C:/sdk/2.0 --candidate . --output C:/measure/startup
@@ -2615,13 +2741,13 @@ macOS Metal 경로는 macOS 14.0 이상·Apple Silicon arm64를 대상으로 함
 
 ## 저장 형식과 호환성
 
-SDK 버전과 파일 형식 버전은 독립적입니다. **Minvex 2.1.0은 Scene v1–v31을 읽습니다.** 저장할 때는 사용하는 기능에 필요한 버전 중 가장 높은 버전을 기록합니다. 다른 앱과 장면을 교환할 때는 해당 앱이 파일에 기록된 버전을 읽을 수 있는지 확인하세요.
+SDK 버전과 파일 형식 버전은 독립적입니다. **Minvex 2.2.0은 Scene v1–v31을 읽습니다.** 저장할 때는 사용하는 기능에 필요한 버전 중 가장 높은 버전을 기록합니다. 다른 앱과 장면을 교환할 때는 해당 앱이 파일에 기록된 버전을 읽을 수 있는지 확인하세요.
 
 | 형식 | 읽기 | 저장 기준 |
 |---|---|---|
 | **Scene** | v1–v31 | 기본 v13. 기능별 최소 버전은 아래 표에 있습니다. |
 | **Pose** | v1 | v1. 대상 스켈레톤의 서명이 일치해야 합니다. |
-| **Quality** | v1–v3 | 기본 v2. `Fxaa`를 명시하거나 렌더 배율이 100%를 넘으면 v3입니다. |
+| **Quality** | v1–v4 | 기본 v2. `Fxaa`를 명시하거나 렌더 배율이 100%를 넘으면 v3, `Ssao`를 명시하면 v4입니다. |
 | **UI** | v1–v4 | 기본 v2. 숫자 필드는 v3, 바인딩 키는 v4입니다. |
 
 | 장면에 저장하는 기능 | 필요한 Scene 버전 |

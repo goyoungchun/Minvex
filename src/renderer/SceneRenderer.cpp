@@ -334,8 +334,19 @@ auto& bounds=MorphBounds[part.MeshIndex];bounds.resize(primitive.MorphTargets.si
 };
 
 struct SceneRenderer::Batch {
-    std::vector<Mat4> Transforms,Uploaded;sg_buffer Buffer{};bool Drawn=false;
-    ~Batch() {if (Buffer.id && sg_isvalid()) {sg_destroy_buffer(Buffer);}}
+    struct Stream {
+        std::vector<Mat4> Uploaded;
+        sg_buffer Buffer{};
+        ~Stream() {if (Buffer.id && sg_isvalid()) {sg_destroy_buffer(Buffer);}}
+        bool Matches(const std::vector<Mat4>& transforms) const {
+            return Uploaded.size()==transforms.size() &&
+                std::memcmp(Uploaded.data(),transforms.data(),transforms.size()*sizeof(Mat4))==0;
+        }
+    };
+    std::vector<Mat4> Transforms;
+    std::shared_ptr<Stream> Data;
+    const RenderItem* First=nullptr;
+    bool Drawn=false;
 };
 struct SceneRenderer::ClothStream {
     sg_buffer Buffer{};
@@ -390,6 +401,7 @@ unsigned SceneRenderer::Lod(const Camera& c,const Bounds& b,const Mat4& world,st
 void SceneRenderer::PrepareBatches(const Camera& camera) {
     stats_.Optimization={};
     instancingDiagnostics_.clear();
+    coveredByBatch_.clear();
     const bool batchingPass=debug_.View!=DebugView::Wireframe && (viewportKnown_ || !settings_.FrustumCulling);
     using Outcome=InstancingOutcome;
     const auto record=[](ObjectInstancingDebugInfo& info,Outcome result,std::size_t count=1) {
@@ -410,9 +422,11 @@ void SceneRenderer::PrepareBatches(const Camera& camera) {
     }
     for (auto& [key,batch]:batches_) {(void)key;batch->Transforms.clear();batch->Drawn=false;}
     const auto vp=camera.ViewProjection(aspect_);
+    coveredByBatch_.reserve(items_.size());
     std::vector<std::pair<std::size_t,BatchKey>> candidates;
     if (debug_.InspectInstancing) {instancingDiagnostics_.reserve(items_.size());}
     for (const auto& item:items_) {
+        coveredByBatch_.push_back(0);
         const auto index=instancingDiagnostics_.size();
         auto* info=debug_.InspectInstancing ?
             &instancingDiagnostics_.emplace_back(ObjectInstancingDebugInfo{item.Object}):nullptr;
@@ -436,10 +450,13 @@ void SceneRenderer::PrepareBatches(const Camera& camera) {
             const auto transform=item.WorldTransform*part.Transform;
             (void)transform.NormalMatrix();
             const bool visible=!settings_.FrustumCulling || IntersectsFrustum(model.MeshBounds[part.MeshIndex],transform,vp);
+            const bool mirrored=transform.LinearDeterminant()<0;
+            bool covered=visible && item.VisibleParts().size()==1 && debug_.View!=DebugView::ShadowMap;
             for (std::size_t i=0;i<primitives.size();++i) {
                 const auto& primitive=primitives[i];
                 const bool alphaBlend=item.Model->Materials[primitive.MaterialIndex].AlphaBlend;
                 if (primitive.HasSkinning || !primitive.MorphTargets.empty() || alphaBlend) {
+                    covered=false;
                     if (info) {
                         record(*info,primitive.HasSkinning ? Outcome::Skinning:
                                !primitive.MorphTargets.empty() ? Outcome::Morph:Outcome::AlphaBlend);
@@ -447,10 +464,13 @@ void SceneRenderer::PrepareBatches(const Camera& camera) {
                     continue;
                 }
                 auto* mesh=model.Meshes[part.MeshIndex][i].get();
-                const bool mirrored=transform.LinearDeterminant()<0;
                 const auto append=[&](BatchKey key) {
                     auto& group=batches_[key];
                     if (!group) {group=std::make_unique<Batch>();}
+                    if (group->Transforms.empty()) {
+                        group->First=&item;
+                        if (!key.Shadow) {covered=false;}
+                    }
                     group->Transforms.push_back(transform);
                 };
                 if (visible && debug_.View!=DebugView::ShadowMap) {
@@ -462,19 +482,37 @@ void SceneRenderer::PrepareBatches(const Camera& camera) {
                 }
                 if (settings_.Shadow!=ShadowMode::Off) {append({mesh,0,mirrored,true});}
             }
+            // Each primitive will be emitted by a preceding instance. No need
+            // to transform, cull and bind every material again in the main pass.
+            if (covered) {coveredByBatch_.back()=1;}
         }
     }
     std::erase_if(batches_,[](const auto& entry) {return entry.second->Transforms.size()<2;});
     for (const auto& [index,key]:candidates) {
         record(instancingDiagnostics_[index],batches_.contains(key) ? Outcome::Batched:Outcome::NoMatchingInstance);
     }
+    // Consecutive finishes, color and shadow draws often have identical lists.
+    // First is just an index into candidates. Compare every byte before sharing.
+    std::unordered_multimap<const RenderItem*,Batch*> streams;
     for (auto& [key,batch]:batches_) {
-        key.Mesh->PrepareInstances();const auto bytes=batch->Transforms.size()*sizeof(Mat4);
-        if (!batch->Buffer.id||batch->Uploaded.size()!=batch->Transforms.size()||std::memcmp(batch->Uploaded.data(),batch->Transforms.data(),bytes)!=0) {
-            sg_buffer_desc b{};b.data={batch->Transforms.data(),bytes};b.label="static-instance-transforms";const auto candidate=sg_make_buffer(b);
-            if (sg_query_buffer_state(candidate)!=SG_RESOURCESTATE_VALID) {sg_destroy_buffer(candidate);throw std::runtime_error("Cannot upload static instance batch.");}
-            sg_destroy_buffer(batch->Buffer);batch->Buffer=candidate;batch->Uploaded=batch->Transforms;
+        key.Mesh->PrepareInstances();
+        const auto [first,last]=streams.equal_range(batch->First);
+        const auto shared=std::find_if(first,last,[&](const auto& entry) {
+            return entry.second->Data->Matches(batch->Transforms);
+        });
+        if (shared!=last) {batch->Data=shared->second->Data;continue;}
+        const auto bytes=batch->Transforms.size()*sizeof(Mat4);
+        if (!batch->Data || !batch->Data->Matches(batch->Transforms)) {
+            auto stream=std::make_shared<Batch::Stream>();
+            stream->Uploaded=batch->Transforms;
+            sg_buffer_desc desc{};
+            desc.data={stream->Uploaded.data(),bytes};
+            desc.label="static-instance-transforms";
+            stream->Buffer=sg_make_buffer(desc);
+            RequireGpuResource(sg_query_buffer_state(stream->Buffer),stream->Buffer.id,BufferPool,"static instance batch");
+            batch->Data=std::move(stream);
         }
+        streams.emplace(batch->First,batch.get());
         stats_.Optimization.InstanceBufferBytes+=bytes;
     }
 }
@@ -570,7 +608,9 @@ void SceneRenderer::Prepare(const Scene& scene, std::vector<RenderItem> items, c
     for (auto& [key,model]:models_) {(void)key;model->EndMaterials();}
     if (debug_.View == DebugView::Wireframe) {for (auto& [key,model]:models_) {(void)key;for (std::size_t i=0;i<model->Meshes.size();++i) {for (std::size_t p=0;p<model->Meshes[i].size();++p) {model->Meshes[i][p]->PrepareWireframe(model->Asset->Meshes[i].Primitives[p].Geometry);}}}}
     stats_.ResidentModels = models_.size();
-    HashMaterialResources(signature,items_);HashLightAllocations(signature,scene,settings_.Lighting==LightingMode::Advanced,settings_.Shadow!=ShadowMode::Off);stats_.ResidentAssetSignature=signature;
+    HashMaterialResources(signature,items_,settings_,useEnvironment);
+    HashLightAllocations(signature,scene,settings_.Lighting==LightingMode::Advanced,settings_.Shadow!=ShadowMode::Off);
+    stats_.ResidentAssetSignature=signature;
     stats_.ResidentPrimitives = stats_.ResidentImages = 0;
     stats_.MaxResidentTextureSize=0;
     stats_.LogicalTextureBytes=0;
@@ -757,14 +797,14 @@ void SceneRenderer::DrawImpl(const Scene& scene,const Camera& camera,const Mat4&
             if (!lighting.PackedOcclusion) { bindMap(textures.Occlusion,true,lighting.OcclusionTexture,lighting.OcclusionSampler); }
         }
         auto* renderer=model.Meshes.at(part.MeshIndex).at(i).get();const auto level=item.Cloth || part.SkinIndex || !weights.empty() ? 0:Lod(camera,model.MeshBounds[part.MeshIndex],transform,mesh.Primitives[i].Lods.size());lighting.Lod=level;
-        const bool eligible=!batches_.empty() && !material.AlphaBlend && (!item.MaterialOverrides || item.MaterialOverrides->empty()) && !mesh.Primitives[i].HasSkinning && !item.Pose && !item.Cloth;
+        const bool eligible=phase!=SceneColorPhase::Reflection && !batches_.empty() && !material.AlphaBlend && (!item.MaterialOverrides || item.MaterialOverrides->empty()) && !mesh.Primitives[i].HasSkinning && !item.Pose && !item.Cloth;
         std::size_t count=1;Mat4 drawTransform=transform;
         if (eligible) {
             const BatchKey key{renderer,level,transform.LinearDeterminant()<0,false};
             if (const auto group=batches_.find(key); group!=batches_.end()) {
                 auto& batch=*group->second;
                 if (batch.Drawn) {return;}
-                batch.Drawn=true;count=batch.Transforms.size();lighting.Instances=batch.Buffer;lighting.InstanceCount=static_cast<int>(count);lighting.Mirrored=key.Mirrored;drawTransform=Mat4::Identity();
+                batch.Drawn=true;count=batch.Transforms.size();lighting.Instances=batch.Data->Buffer;lighting.InstanceCount=static_cast<int>(count);lighting.Mirrored=key.Mirrored;drawTransform=Mat4::Identity();
                 stats_.Optimization.InstancedObjects+=count;++stats_.Optimization.InstanceDraws;stats_.Optimization.SavedDrawCalls+=count-1;
             }
         }
@@ -772,7 +812,9 @@ void SceneRenderer::DrawImpl(const Scene& scene,const Camera& camera,const Mat4&
         ++stats_.LastDrawCalls;stats_.Optimization.LodDraws[level]+=count;stats_.Optimization.SourceTriangles+=mesh.Primitives[i].Geometry.Indices.size()/3*count;
         if (debug_.View == DebugView::Wireframe) {stats_.LastWireLines+=mesh.Primitives[i].Geometry.Indices.size();}else {const auto triangles=renderer->TriangleCount(level)*count;stats_.LastTriangles+=triangles;stats_.Optimization.SubmittedTriangles+=triangles;}
     };
+    const bool useCoverage=!shadowPass && phase!=SceneColorPhase::Reflection && !coveredByBatch_.empty();
     for (const auto& item : items_) {
+        if (useCoverage && coveredByBatch_[&item-items_.data()]) {continue;}
         const auto found = models_.find(item.Model.get());
         if (found == models_.end()) { throw std::logic_error("Call SceneRenderer::Prepare after changing visible model instances."); }
         const auto& model = *found->second;
@@ -844,7 +886,7 @@ void SceneRenderer::DrawImpl(const Scene& scene,const Camera& camera,const Mat4&
                             if (batch.Drawn) { continue; }
                             batch.Drawn = true;
                             count = batch.Transforms.size();
-                            instances.Instances = batch.Buffer;
+                            instances.Instances = batch.Data->Buffer;
                             instances.InstanceCount = static_cast<int>(count);
                             instances.Mirrored = key.Mirrored;
                             drawTransform = Mat4::Identity();
@@ -884,18 +926,48 @@ void SceneRenderer::DrawImpl(const Scene& scene,const Camera& camera,const Mat4&
 Mat4 SceneRenderer::ShadowViewProjection(const Scene& scene,Vec3* extent) const {
     if (extent) {*extent={1,1,1};}
     Bounds world;bool first=true;
-    const auto add=[&](Vec3 p) {if (first) {world={p,p};first=false;}world.Min={std::min(world.Min.X,p.X),std::min(world.Min.Y,p.Y),std::min(world.Min.Z,p.Z)};world.Max={std::max(world.Max.X,p.X),std::max(world.Max.Y,p.Y),std::max(world.Max.Z,p.Z)};};
+    std::vector<Bounds> unlit;
+    const auto expand=[](Bounds& box,Vec3 p) {
+        box.Min={std::min(box.Min.X,p.X),std::min(box.Min.Y,p.Y),std::min(box.Min.Z,p.Z)};
+        box.Max={std::max(box.Max.X,p.X),std::max(box.Max.Y,p.Y),std::max(box.Max.Z,p.Z)};
+    };
     for (const auto& item:items_) {
         const auto found=models_.find(item.Model.get());if (found == models_.end()) {continue;}
         const auto& pose = item.Pose;
         for (const auto& part:item.VisibleParts()) {
             const auto weights=item.Model->Meshes.at(part.MeshIndex).MorphWeights.empty() ? std::vector<float>{}:item.Animation->EvaluateMorphWeights(part.Node);
             const auto bounds=item.Cloth ? item.Cloth->WorldBounds : found->second->BoundsFor(part.MeshIndex,weights);
-            const auto corners=[&](const Mat4& m) {for (unsigned mask=0;mask<8;++mask) {add(m.TransformPoint({mask&1?bounds.Max.X:bounds.Min.X,mask&2?bounds.Max.Y:bounds.Min.Y,mask&4?bounds.Max.Z:bounds.Min.Z}));}};
+            const auto& primitives=item.Model->Meshes[part.MeshIndex].Primitives;
+            const bool receives=std::any_of(primitives.begin(),primitives.end(),[&](const auto& primitive) {
+                const auto& material=RenderMaterial(item,primitive.MaterialIndex);
+                return !material.Unlit && material.Shading!=ShadingModel::Unlit;
+            });
+            const auto corners=[&](const Mat4& m) {
+                const auto lo=m.TransformPoint(bounds.Min);
+                if (receives && first) {world={lo,lo};first=false;}
+                auto& box=receives ? world : unlit.emplace_back(Bounds{lo,lo});
+                expand(box,lo);
+                for (unsigned mask=1;mask<8;++mask) {
+                    expand(box,m.TransformPoint({mask&1?bounds.Max.X:bounds.Min.X,
+                        mask&2?bounds.Max.Y:bounds.Min.Y,mask&4?bounds.Max.Z:bounds.Min.Z}));
+                }
+            };
             if (item.Cloth) {corners(Mat4::Identity());}
             else if (part.SkinIndex && pose) {const auto& skin=item.Model->Skins.at(*part.SkinIndex);for (std::size_t i=0;i<skin.Joints.size();++i) {corners(item.WorldTransform*pose->Global.at(skin.Joints[i])*skin.InverseBindMatrices.at(i));}}
             else {corners(item.WorldTransform*(pose && part.Node != NoJoint ? pose->Global.at(part.Node):part.Transform));}
         }
+    }
+    // Flat unlit backdrops can be much larger than the subject. A caster
+    // downstream of every receiver cannot shadow one, even off camera.
+    const auto& sun=scene.Sun.Direction;
+    const auto receivers=world;
+    const bool allUnlit=first;
+    for (const auto& box:unlit) {
+        if (!allUnlit && ((sun.X<=0 && box.Max.X<receivers.Min.X) || (sun.X>=0 && box.Min.X>receivers.Max.X) ||
+                         (sun.Y<=0 && box.Max.Y<receivers.Min.Y) || (sun.Y>=0 && box.Min.Y>receivers.Max.Y) ||
+                         (sun.Z<=0 && box.Max.Z<receivers.Min.Z) || (sun.Z>=0 && box.Min.Z>receivers.Max.Z))) {continue;}
+        if (first) {world=box;first=false;}
+        expand(world,box.Min);expand(world,box.Max);
     }
     if (first) {return Mat4::Identity();}
     const Vec3 center{(world.Min.X+world.Max.X)*.5f,(world.Min.Y+world.Max.Y)*.5f,(world.Min.Z+world.Max.Z)*.5f};
@@ -914,6 +986,7 @@ void SceneRenderer::Clear() noexcept {
     environment_.reset();
     items_.clear();
     batches_.clear();
+    coveredByBatch_.clear();
     clothStreams_.clear();
     clothUpload_.clear();
     models_.clear();
@@ -944,9 +1017,12 @@ void SceneRenderer::Inspect(std::vector<DebugResource>& resources) const {
         for (const auto& image : model->Images) { InspectImage(resources, image.Image, "Asset texture (base/normal)"); }
         InspectImage(resources,model->TerrainNormals.Image,"Terrain layer normals");
     }
+    std::unordered_set<unsigned> inspected;
     for (const auto& [key, batch] : batches_) {
         (void)key;
-        InspectBuffer(resources, batch->Buffer, "Static instance transforms");
+        if (batch->Data && inspected.insert(batch->Data->Buffer.id).second) {
+            InspectBuffer(resources, batch->Data->Buffer, "Static instance transforms");
+        }
     }
 }
 

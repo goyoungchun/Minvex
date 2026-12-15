@@ -23,10 +23,12 @@
 
 | 항목 | 사양 |
 |---|---|
-| [C++ 통합](docs/API.md#sdk-연결) | Minvex 2.1.0 · C++20 · CMake 패키지 `Minvex` · 네임스페이스 `lv` |
+| [C++ 통합](docs/API.md#sdk-연결) | Minvex 2.2.0 · C++20 · CMake 패키지 `Minvex` · 네임스페이스 `lv` |
 | 실행 방식 | 독립 창 `minvex::viewer` · 앱 내부 렌더링 `minvex::embedded` · GPU 없이 모델을 검사하고 장면을 저장하는 CPU 전용 SDK |
 | 모델 입력 | [glTF·GLB·OBJ·FBX](docs/API.md#asset-로딩과-scene-구성) · IFC·STEP·IGES는 [오프라인 변환](docs/API.md#ifc와-cad-변환) 필요 |
 | [플러그인](docs/API.md#정적-플러그인과-데이터-연결) | C++ 정적 링크와 콜백 등록 · [Editor·Python·Web](docs/API.md#editor와-python-및-web에서-플러그인-사용)에서 JSON 데이터 재생과 이벤트 동작 지원 |
+| [프로젝트 구성](docs/API.md#같은-앱에서-프로젝트-전환) | C++ 앱에서 등록한 장면·모듈 전환, 단위 변환, 만료 판정과 경고 이벤트 |
+| [스마트 정류장](docs/API.md#스마트-정류장과-온도-입력) | 네이티브 예제에서 온도 기록 재생, 파일을 통한 실시간 입력과 네 가지 외형 비교. Linux 센서 수집 예제는 별도 실행합니다. |
 | [품질과 프레임](docs/API.md#프레임-제어) | Low · Medium · High. C++ 뷰어 예제의 기본 목표는 **60 FPS**이며 실제 속도는 장면과 장치에 따라 달라집니다. |
 
 ## 실행 요구사항
@@ -44,9 +46,11 @@
 
 ## 설치 SDK로 첫 장면 실행
 
-플러그인 예제에는 **Minvex 2.1.0 이상**과 `MINVEX_BUILD_PLUGINS=ON`이 필요합니다. 2.0 SDK에는 플러그인이 없습니다. 배포 목록에 사용 환경에 맞는 버전이 없으면 [소스에서 빌드](#소스에서-빌드-및-실행)하세요.
+이 버전의 플러그인 예제에는 **Minvex 2.2.0 이상**과 `MINVEX_BUILD_PLUGINS=ON`이 필요합니다. 2.1에서 정적 플러그인을 도입했고 2.2에서 프로젝트 프로필, 신호와 규칙을 추가했습니다. 배포 목록에 사용 환경에 맞는 버전이 없으면 [소스에서 빌드](#소스에서-빌드-및-실행)하세요.
 
 네이티브 Release SDK의 압축을 풀고 `bin/minvex_quickstart`(Windows는 `.exe`)를 실행하세요. 카메라 장면에서 `E`로 렌즈를 분해·조립하고 `Space`로 회전을 멈추거나 다시 시작합니다. 다른 모델을 열려면 실행 파일 뒤에 파일 경로를 붙이세요.
+
+온도 입력으로 장면을 제어하려면 `bin/minvex_smart_stop --look D`를 실행하세요. 동봉된 기록을 재생하며 30°C부터 전광판 위에 `! HIGH`가 나타납니다. [외부 센서 연결과 외형 전환](docs/API.md#스마트-정류장과-온도-입력)
 
 실행 파일이 없으면 [설치 SDK에서 직접 빌드](docs/API.md#설치-sdk로-첫-장면-빌드)하세요. 배포본에 포함된 모듈은 `share/minvex/sdk-manifest.json`에서 확인할 수 있습니다.
 

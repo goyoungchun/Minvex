@@ -256,7 +256,7 @@ struct ClothInstance {
     std::vector<Particle> Particles;
     std::vector<Edge> Edges;
     std::vector<std::pair<std::uint32_t,std::uint32_t>> Boundaries;
-    std::vector<std::pair<std::uint32_t,std::uint32_t>> BodyContactEdges;
+    std::vector<std::pair<std::uint32_t,std::uint32_t>> BodyContactEdges,CuffEdges;
     std::vector<Bend> Bends;
     std::vector<Triangle> Triangles;
     std::vector<Vertex> RenderTemplate;
@@ -1124,6 +1124,10 @@ struct ClothInstance {
                                 sleeve ? 1.3*length+.002*scale : 2*length+.015*scale;
                             if (refine && (TailoredUpper || (skirt && CloseFit))) {
                                 StrainEdges.push_back({a,b,moveA,1.45*length+.003*scale});
+                            } else if (refine && skirt && skirt->WaistHold>0) {
+                                // A seated pleat can stretch again during final
+                                // contact resolution, especially on short edges.
+                                StrainEdges.push_back({a,b,moveA,1.7*length+.0005*scale});
                             }
                         }
                         const auto squared=edge.Dot(edge);
@@ -1433,14 +1437,14 @@ struct ClothInstance {
             const auto end=std::min((batch+1)*batchSize,Particles.size());
             for (auto i=batch*batchSize;i<end;++i) {
                 auto& particle=Particles[i];
-                if (particle.InverseMass!=0) { contact(particle); }
+                if (particle.InverseMass!=0) { contact(particle,i); }
             }
         });
     }
 
     void SolvePriorLayers(std::span<const ClothLayer> layers,unsigned remaining) {
         if (layers.empty()) { return; }
-        ForEachContactParticle([&](Particle& particle) {
+        ForEachContactParticle([&](Particle& particle,std::size_t) {
             for (const auto& layer : layers) {
                 if (remaining <= layer.SharedSteps) { continue; }
                 const auto p = ToPoint(particle.Position.Array());
@@ -1453,22 +1457,27 @@ struct ClothInstance {
     }
 
     void PrepareTrouserContacts(const MeshData& mesh,float waist,float height) {
-        // The long crotch/inner-thigh triangles can cross the body between otherwise clear vertices.
-        // Keep the additional samples local so the knee folds and hems still deform freely.
+        // Coarse triangles can cross a bent leg between clear vertices. Authored
+        // garments have a second contact pass on the dense mesh. Generated
+        // patterns need the extra edge samples over the seat and knees as well.
         const float minimumLength = .011f*height;
         for (const auto& edge : Edges) {
             const auto a = ToVector(ToPoint(mesh.Vertices[ParticleVertices[edge.A]].Position));
             const auto b = ToVector(ToPoint(mesh.Vertices[ParticleVertices[edge.B]].Position));
             const auto middle = (a+b)*.5;
             const auto delta = a-b;
-            if (std::abs(middle.X) <= .046f*height && middle.Y >= waist-.21f*height &&
+            if (Jeans && !RenderProxy && middle.Y<waist-.39f*height) {
+                CuffEdges.emplace_back(edge.A,edge.B);
+            }
+            const bool innerThigh=std::abs(middle.X)<=.046f*height && middle.Y>=waist-.21f*height;
+            if ((innerThigh || (!RenderProxy && middle.Y>=waist-.39f*height)) &&
                 delta.Dot(delta) >= minimumLength*minimumLength) {
                 BodyContactEdges.emplace_back(edge.A,edge.B);
             }
         }
     }
 
-    void ProjectBodyVertex(Particle& particle,const GarmentContactSurface& body) const {
+    void ProjectBodyVertex(Particle& particle,const GarmentContactSurface& body,Vector outward={}) const {
         if (particle.InverseMass == 0) { return; }
         const auto point = ToPoint(particle.Position.Array());
         if (const auto contact = body.Penetration(point,.10f,.0005f)) {
@@ -1476,6 +1485,13 @@ struct ClothInstance {
             particle.Position = ToVector(contact->Surface)+normal*Material.Thickness;
             particle.ContactNormal = normal;
             particle.ContactVelocity = {};
+            if (outward.Dot(outward)>0) {
+                const auto delta=JointExit(body,particle.Position,outward);
+                if (delta.Dot(delta)>0) {
+                    particle.Position+=delta;
+                    particle.ContactNormal=outward;
+                }
+            }
         }
     }
 
@@ -1489,16 +1505,46 @@ struct ClothInstance {
                 const auto delta=ToVector(next)-ToVector(point);
                 p.Position+=delta;
                 p.ContactNormal=delta*(1/std::max(delta.Length(),MinLength));
+                p.ContactVelocity={};
+            }
+            // A coarse cuff edge can cross the shoe between clear particles.
+            for (const auto& [i,j]:CuffEdges) {
+                auto& a=Particles[i];
+                auto& b=Particles[j];
+                if (!a.InverseMass || !b.InverseMass) { continue; }
+                const auto mid=ToPoint(((a.Position+b.Position)*.5).Array());
+                const auto next=ProjectOutsideShoes(mid,Material.Thickness,shoes.Feet,body);
+                if (mid.X==next.X && mid.Y==next.Y && mid.Z==next.Z) { continue; }
+                const auto delta=ToVector(next)-ToVector(mid);
+                a.Position+=delta;
+                b.Position+=delta;
+                a.ContactNormal=b.ContactNormal=delta*(1/std::max(delta.Length(),MinLength));
+                a.ContactVelocity=b.ContactVelocity={};
+                if (body) { ProjectBodyVertex(a,*body); ProjectBodyVertex(b,*body); }
             }
         }
     }
 
-    void SolveBody(const GarmentContactSurface& body,const detail::SkirtEnvelope* skirt,bool nearSupport) {
+    // At a bent hip or knee the nearest skin surface can be covered by
+    // the other side of the joint. Look for a local exit along the posed
+    // panel normal instead of alternating between the two surfaces.
+    Vector JointExit(const GarmentContactSurface& body,Vector position,Vector normal) const {
+        const auto point=ToPoint(position.Array());
+        if (!body.ContainsPoint(point)) { return {}; }
+        const auto distance=body.OutermostDistance(point,ToPoint(normal.Array()),.035f,true);
+        if (distance<=0) { return {}; }
+        const auto delta=normal*(distance+Material.Thickness);
+        return body.ContainsPoint(ToPoint((position+delta).Array())) ? Vector{} : delta;
+    }
+
+    void SolveBody(const GarmentContactSurface& body,const detail::SkirtEnvelope* skirt,bool nearSupport,
+                   std::span<const Vector> guideNormals) {
         CorrectedBodyEdges.reset();
+        const bool checkJoints=Jeans && !guideNormals.empty() && !nearSupport;
         if (skirt) {
             // A skirt encloses both legs. Keep each panel outside the whole wearer
             // along its radial direction, including when a knee has passed the panel.
-            ForEachContactParticle([&](Particle& particle) {
+            ForEachContactParticle([&](Particle& particle,std::size_t) {
                 const auto target=ToVector(skirt->Project(ToPoint(particle.Position.Array())));
                 const auto offset=target-particle.Position;
                 const auto length=offset.Length();
@@ -1509,7 +1555,7 @@ struct ClothInstance {
             });
             if (!LongGarment) { return; }
         }
-        ForEachContactParticle([&](Particle& particle) {
+        ForEachContactParticle([&](Particle& particle,std::size_t i) {
             if (RenderProxy && nearSupport) {
                 if (const auto entry=body.FirstEntry(ToPoint(particle.Previous.Array()),ToPoint(particle.Position.Array()))) {
                     const auto normal=ToVector(entry->Normal);
@@ -1520,34 +1566,59 @@ struct ClothInstance {
                     particle.ContactVelocity={};
                 }
             }
-            ProjectBodyVertex(particle,body);
+            ProjectBodyVertex(particle,body,checkJoints ? guideNormals[i] : Vector{});
         });
         // Swept contacts keep the proxy on the body's side of a nearby rigid support.
         // Applying a second proxy edge correction can drive a supported fold into it.
         if (RenderProxy && nearSupport) { return; }
-        for (const auto& [i,j] : BodyContactEdges) {
+        const bool visiblePanels=checkJoints && !RenderProxy;
+        const auto projectEdge=[&](std::uint32_t i,std::uint32_t j) {
             auto& a = Particles[i];
             auto& b = Particles[j];
             const auto inverseMass = a.InverseMass+b.InverseMass;
-            if (inverseMass == 0) { continue; }
+            if (inverseMass == 0) { return; }
             const auto midpoint = (a.Position+b.Position)*.5;
-            if (const auto contact = body.Penetration(ToPoint(midpoint.Array()),.055f,.001f)) {
+            const float tolerance=visiblePanels ? .0005f : .001f;
+            if (const auto contact = body.Penetration(ToPoint(midpoint.Array()),.055f,tolerance)) {
                 if (!CorrectedBodyEdges) {
                     const auto p = ToPoint(midpoint.Array());
                     CorrectedBodyEdges = Bounds{p,p};
                 }
                 const auto normal = (ToVector(contact->Surface)-midpoint)*(1/contact->Depth);
                 const auto correction = normal*(2*std::min<double>(contact->Depth+Material.Thickness,.012)/inverseMass);
-                const auto move = [&](Particle& particle) {
+                const auto move = [&](Particle& particle,std::size_t index) {
                     Include(*CorrectedBodyEdges,ToPoint(particle.Position.Array()));
                     if (particle.InverseMass == 0) { return; }
                     particle.Position += correction*particle.InverseMass;
                     particle.ContactNormal = normal;
-                    ProjectBodyVertex(particle,body);
+                    ProjectBodyVertex(particle,body,checkJoints ? guideNormals[index] : Vector{});
                     Include(*CorrectedBodyEdges,ToPoint(particle.Position.Array()));
                 };
-                move(a);
-                move(b);
+                move(a,i);
+                move(b,j);
+                if (visiblePanels && a.InverseMass && b.InverseMass) {
+                    const auto outward=guideNormals[i]+guideNormals[j];
+                    const auto length=outward.Length();
+                    if (length<MinLength) { return; }
+                    const auto delta=JointExit(body,(a.Position+b.Position)*.5,outward*(1/length));
+                    if (delta.Dot(delta)==0) { return; }
+                    a.Position+=delta;
+                    b.Position+=delta;
+                    a.ContactNormal=b.ContactNormal=outward*(1/length);
+                    a.ContactVelocity=b.ContactVelocity={};
+                    ProjectBodyVertex(a,body,guideNormals[i]);
+                    ProjectBodyVertex(b,body,guideNormals[j]);
+                    Include(*CorrectedBodyEdges,ToPoint(a.Position.Array()));
+                    Include(*CorrectedBodyEdges,ToPoint(b.Position.Array()));
+                }
+            }
+        };
+        for (const auto& [i,j]:BodyContactEdges) { projectEdge(i,j); }
+        if (visiblePanels && CorrectedBodyEdges) {
+            // Revisit only edges that may have moved during the first pass.
+            const auto bounds=Expand(*CorrectedBodyEdges,Material.Thickness);
+            for (const auto& [i,j]:BodyContactEdges) {
+                if (Contains(bounds,Particles[i].Position) || Contains(bounds,Particles[j].Position)) { projectEdge(i,j); }
             }
         }
     }
@@ -2497,7 +2568,7 @@ void Scene::UpdateClothImpl(double deltaSeconds, ClothUpdateTiming* timing, Obje
             if (remaining > update.Steps) { return; }
             if (update.Body) {
                 const ContactTimer measure(timing ? &update.BodyMs : nullptr);
-                update.Cloth->SolveBody(*update.Body,update.Skirt ? &*update.Skirt : nullptr,update.NearSupport);
+                update.Cloth->SolveBody(*update.Body,update.Skirt ? &*update.Skirt : nullptr,update.NearSupport,update.GuideNormals);
             }
             update.Cloth->SolveShoes(update.Body);
         });

@@ -93,6 +93,8 @@ struct ViewerRunOptions {
     bool AdvanceParticles = true; // Advance after OnFrame; disable for manual Scene updates.
     bool AdvanceCameraEffects = true; // Advance before OnFrame.
     bool AdvanceCloth = true; // Advance after OnFrame, using its updated pins and forces.
+    // After submission of a newly rendered frame, before display or GPU completion.
+    std::function<void()> OnSubmitted;
 };
 
 // Synchronous standalone facade. Construct/use on the owning thread, run on the

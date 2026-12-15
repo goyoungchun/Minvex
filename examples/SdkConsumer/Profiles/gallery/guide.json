@@ -1,0 +1,12 @@
+{
+  "format": "MinvexBehavior",
+  "version": 1,
+  "steps": [
+    {"id":"select", "event":"pick", "object":"exhibit", "actions":[
+      {"kind":"show", "object":"label", "visible":true}
+    ]},
+    {"id":"dismiss", "event":"reset", "actions":[
+      {"kind":"show", "object":"label", "visible":false}
+    ]}
+  ]
+}

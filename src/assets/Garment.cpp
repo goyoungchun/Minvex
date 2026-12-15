@@ -67,7 +67,7 @@ std::vector<Vec3> Slice(const MeshData& mesh, float cut, bool arm) {
     }
     return points;
 }
-detail::GarmentSection SectionBounds(std::span<const Vec3> points, bool arm, Vec3 fallback) {
+detail::GarmentSection SectionBounds(std::span<const Vec3> points, bool arm, Vec3 fallback,bool enclose=true) {
     if (points.empty()) { return {arm ? fallback.Y : fallback.X,fallback.Z,.024f,.024f}; }
     float a = std::numeric_limits<float>::max(), b = -a, c = a, d = b;
     for (const auto p : points) {
@@ -76,6 +76,7 @@ detail::GarmentSection SectionBounds(std::span<const Vec3> points, bool arm, Vec
         c = std::min(c,p.Z); d = std::max(d,p.Z);
     }
     detail::GarmentSection s{(a+b)*.5f,(c+d)*.5f,std::max((b-a)*.5f,.008f),std::max((d-c)*.5f,.008f)};
+    if (!enclose) { return s; }
     float expand = 1;
     for (auto p : points) {
         expand = std::max(expand,std::hypot(((arm ? p.Y : p.X)-s.X)/s.Width,(p.Z-s.Z)/s.Depth));
@@ -677,10 +678,10 @@ GarmentFigure::GarmentFigure(const ModelAsset& body)
 Vec3 GarmentFigure::Joint(std::string_view name) const {
     return Pose.Global.at(JointIndex(Skeleton,name)).TransformPoint({});
 }
-std::vector<Vec3> GarmentFigure::SkirtRing(float y,unsigned sides,float gap) const {
+std::vector<Vec3> GarmentFigure::LowerRing(float y,unsigned sides,float gap,float width) const {
     const auto points=Slice(BodyMesh,y,false);
-    const auto section=SectionBounds(points,false,Joint("Pelvis"));
-    // A continuous skirt spans the inner thighs. Offset the convex support
+    const auto section=SectionBounds(points,false,Joint("Pelvis"),false);
+    // Skirts and trouser seats span both thighs. Offset the convex support
     // planes of the measured section, then intersect them with each panel ray.
     struct SupportPlane { float X,Z,Distance; };
     std::vector<SupportPlane> planes;
@@ -690,7 +691,7 @@ std::vector<Vec3> GarmentFigure::SkirtRing(float y,unsigned sides,float gap) con
         const float x=std::sin(angle),z=std::cos(angle);
         float support=0;
         for (const auto p:points) { support=std::max(support,(p.X-section.X)*x+(p.Z-section.Z)*z); }
-        planes.push_back({x,z,support+gap});
+        planes.push_back({x,z,GradedRadius(support,width,gap)});
     }
     std::vector<Vec3> ring;
     ring.reserve(sides);
@@ -705,6 +706,11 @@ std::vector<Vec3> GarmentFigure::SkirtRing(float y,unsigned sides,float gap) con
     return ring;
 }
 
+GarmentSection GarmentFigure::LowerBounds(float y,int side) const {
+    auto points=Slice(BodyMesh,y,false);
+    if (side) { std::erase_if(points,[=](Vec3 p) { return p.X*side<0; }); }
+    return SectionBounds(points,false,Joint(side==0 ? "Pelvis" : side>0 ? "Hip.L" : "Hip.R"),false);
+}
 GarmentSection GarmentFigure::Section(float y, int side) const {
     auto points = Slice(BodyMesh,y,false);
     if (side) {
@@ -750,7 +756,7 @@ std::span<const GarmentCatalogEntry> GarmentCatalog() noexcept {
             GarmentCatalogEntry{"Long maxi skirt","long-maxi-skirt.glb",PleatedSkirt},
             GarmentCatalogEntry{"Blue polo shirt","low-poly-blue-polo-shirt.glb",CrewNeckTee},
             GarmentCatalogEntry{"Crewneck sweatshirt","crewneck-sweatshirt.glb",Hoodie},
-            GarmentCatalogEntry{"Denim mini skirt","denim-mini-skirt.glb",PleatedSkirt},
+            GarmentCatalogEntry{"Denim mini skirt","denim-mini-skirt.glb",PleatedSkirt,GarmentFabric::BodyHugging},
             GarmentCatalogEntry{"Denim shorts","denim-shorts.glb",GymShorts}
         };
         std::array<GarmentCatalogEntry,std::size(Styles)-1+variants.size()> list{};
@@ -894,6 +900,8 @@ ModelHandle MakeGarmentModel(const ModelHandle& body, const GarmentSpec& spec) {
         if (spec.Style!=GarmentStyle::PleatedSkirt) {
             detail::FitCloseFabric(pattern.Mesh,figure.BodyMesh,fabric.Thickness+.003f);
         }
+    } else if (fit.FollowBody && !custom && !authored && region==GarmentRegion::LowerBody) {
+        detail::ClearLowerPanels(pattern.Mesh,figure.BodyMesh);
     }
     data->FittedShoeLengthMm = pattern.ShoeLengthMm;
     auto& fitReport = data->FitReport;

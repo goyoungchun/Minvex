@@ -37,6 +37,7 @@
   "poseVersion": 1,
   "qualityVersion": 2,
   "antialiasingQualityVersion": 3,
+  "ssaoQualityVersion": 4,
   "uiVersion": 3,
   "uiBindingKeysVersion": 4,
   "importVersion": 6,

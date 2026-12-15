@@ -16,7 +16,7 @@ void Check(bool ok,const char* message) {
 }
 UiId Label(Viewer& viewer,bool footer) {
     UiElement item;
-    item.Layout=footer?UiLayout{20,-56,550,36,0,1}:UiLayout{20,20,365,70};
+    item.Layout=footer?UiLayout{20,-56,620,36,0,1}:UiLayout{20,20,366,86};
     item.Typography.Size=footer?14.f:16.f;
     item.Typography.Weight=550;
     item.Normal.Fill.fill({.012f,.023f,.046f,.94f});
@@ -53,6 +53,7 @@ int main(int argc,char** argv) try {
     Viewer viewer(options);
     auto& scene=viewer.GetScene();
     std::optional<lab::Junction> city;
+    using View=lab::Junction::View;
     std::optional<lab::Thermal> heat;
     AudioDevice device;
     bool paused=false,section=false,unavailable=false;
@@ -66,12 +67,15 @@ int main(int argc,char** argv) try {
             text(title,std::string(section?"Z SECTION   /   32 of 64":"VOLUME   /   Z projection")+"\n325 K surface     300 - 400 K");
             text(help,"E   Section / volume            V   Return to junction");
         } else {
-            text(title,std::string("TRANSIT   /   4 pairs     ")+(paused?"Paused":"Live")+
+            const char* views[]={"TRANSFER","CURB","DISTRICT"};
+            const char* phase[]={"STOP","AMBER","GO"};
+            text(title,std::string(views[int(city->view)])+"    /    "+(paused?"Paused":"Live")+
                 "     "+FormatDataLabel(city->tick*.1,"s",1)+"\n"+
                 std::to_string(city->aboard)+" aboard     "+
                 std::to_string(city->arrived)+" arrived     Audio "+
-                (device.IsOpen()?"on":unavailable?"unavailable":"off"));
-            text(help,"Space   Pause/play     N   Next     R   Reset     A   Audio     V   Heat");
+                (device.IsOpen()?"on":unavailable?"unavailable":"off")+"\n"+
+                "Hub   E-W  "+phase[int(city->signals.main[0])]+"      N-S  "+phase[int(city->signals.main[1])]);
+            text(help,"Space   Pause/play     C   View     N   Next     R   Reset     A   Audio     V   Heat");
         }
     };
     auto build=[&] {
@@ -87,15 +91,20 @@ int main(int argc,char** argv) try {
     build();
     ViewerRunOptions run;
     run.OnInput=[&](auto&,const ViewerInputEvent& event) {
+        if (city && (event.Type==ViewerInputType::MouseDown || event.Type==ViewerInputType::Scroll))
+            city->autoFrame=false;
         if (benchmark || event.Type!=ViewerInputType::KeyDown || event.Repeat) return false;
         if (event.Key==ViewerKey::V) {thermal=!thermal; build();}
         else if (thermal && event.Key==ViewerKey::E) {section=!section; heat->Section(scene,section);}
         else if (city && event.Key==ViewerKey::Space) paused=!paused;
+        else if (city && event.Key==ViewerKey::C)
+            city->SetView(scene,city->view==View::Transfer?View::Curb:city->view==View::Curb?View::District:View::Transfer);
         else if (city && event.Key==ViewerKey::N) {
             paused=true;
             city->elapsed=0;
             if (city->tick==lab::Transit::EndTick) city->Reset(scene);
-            else for (unsigned milestone:{25u,55u,95u,125u,lab::Transit::EndTick}) {
+            else for (unsigned milestone:{25u,55u,95u,125u,163u,200u,243u,290u,334u,
+                                          373u,405u,448u,lab::Transit::EndTick}) {
                 if (milestone<=city->tick) continue;
                 while (city->tick<milestone) city->Step(scene);
                 break;
@@ -125,11 +134,27 @@ int main(int argc,char** argv) try {
             if (frames==1) {
                 press(ViewerKey::Space);
                 Check(paused,"Pause failed.");
+                press(ViewerKey::C);
+                Check(city && city->view==View::Curb,"Curb camera failed.");
                 press(ViewerKey::N);
                 press(ViewerKey::N);
                 Check(city && city->aboard==4 && city->tick==55,"Missing passengers.");
             }
-            if (frames==2) { press(ViewerKey::R); Check(city && !city->tick,"Reset failed."); }
+            if (frames==2) {
+                press(ViewerKey::C);
+                Check(city && city->view==View::District,"District camera failed.");
+                press(ViewerKey::C);
+                while (city->tick<lab::Transit::EndTick) {
+                    const auto before=city->tick;
+                    press(ViewerKey::N);
+                    Check(city->tick>before,"Route milestone did not advance.");
+                    if (city->tick==200) Check(city->vehicles[0].X>30,"Park turn failed.");
+                    if (city->tick==243) Check(city->vehicles[1].Z<-28,"Tower turn failed.");
+                }
+                Check(city->arrived==8 && !city->aboard,"Incomplete shuttle journey.");
+                press(ViewerKey::R);
+                Check(city && !city->tick,"Reset failed.");
+            }
             if (frames==3 || frames==6) press(ViewerKey::V);
             if (frames==4 || frames==5) press(ViewerKey::E);
             if (frames==4) Check(heat && section,"Section failed.");

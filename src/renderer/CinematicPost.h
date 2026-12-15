@@ -31,11 +31,11 @@ public:
     CinematicPost(const CinematicPost&) = delete;
     CinematicPost& operator=(const CinematicPost&) = delete;
 
-    bool HasDepthOfField() const noexcept { return bool(depth_); }
+    bool HasDepthTexture() const noexcept { return bool(depth_); }
     sg_view Texture() const noexcept { return output_.Texture; }
     sg_image Image() const noexcept { return output_.Image; }
     sg_image ReducedDepth() const noexcept { return depth_ ? depth_->Image() : sg_image{}; }
-    void Draw(const Camera& camera, float aspect, sg_view color, sg_sampler linear, sg_view sharedOutput, bool fxaa) const;
+    void Draw(const Camera& camera, float aspect, sg_view color, sg_sampler linear, sg_view sharedOutput, bool fxaa, bool dof, bool ssao) const;
 
 private:
     friend class SceneDepthResolve;

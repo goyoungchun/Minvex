@@ -34,11 +34,11 @@ void ApplyStyle() {
     auto* c = s.Colors;
     c[ImGuiCol_Text] = Rgb(0xe5edf6);
     c[ImGuiCol_TextDisabled] = ImGui::ColorConvertU32ToFloat4(Muted);
-    c[ImGuiCol_WindowBg] = Rgb(0x222830);
-    c[ImGuiCol_ChildBg] = Rgb(0x1c222b);
-    c[ImGuiCol_PopupBg] = Rgb(0x282f3a);
-    c[ImGuiCol_TitleBg] = c[ImGuiCol_MenuBarBg] = Rgb(0x161b22);
-    c[ImGuiCol_TitleBgActive] = Rgb(0x293e56);
+    c[ImGuiCol_WindowBg] = Rgb(0x20252d);
+    c[ImGuiCol_ChildBg] = Rgb(0x191e25);
+    c[ImGuiCol_PopupBg] = Rgb(0x272e38);
+    c[ImGuiCol_TitleBg] = c[ImGuiCol_MenuBarBg] = Rgb(0x12161d);
+    c[ImGuiCol_TitleBgActive] = Rgb(0x18202a);
     c[ImGuiCol_Border] = c[ImGuiCol_Separator] = c[ImGuiCol_TreeLines] = Rgb(0x3b4757);
     c[ImGuiCol_FrameBg] = Rgb(0x141b24);
     c[ImGuiCol_FrameBgHovered] = Rgb(0x263f58);
@@ -63,7 +63,8 @@ void ApplyStyle() {
     c[ImGuiCol_DockingPreview] = {.22f,.63f,1,.48f};
     c[ImGuiCol_TextSelectedBg] = {.18f,.55f,.95f,.55f};
     c[ImGuiCol_NavCursor] = Rgb(0x70caff);
-    c[ImGuiCol_TableHeaderBg] = Rgb(0x2b3543);
+    c[ImGuiCol_TableHeaderBg] = Rgb(0x2b3441);
+    c[ImGuiCol_TableRowBgAlt] = Rgb(0x232b35);
     c[ImGuiCol_TableBorderLight] = Rgb(0x343f4e);
     c[ImGuiCol_ModalWindowDimBg] = {.02f,.05f,.09f,.65f};
 }
@@ -137,14 +138,35 @@ void DrawIcon(Icon icon, ImVec2 center, ImU32 color, float size) {
     case Icon::More: for (float x:{4.f,10.f,16.f}) {dot(x,10,1.6f);}break;
     case Icon::Home: path({{1,10},{10,2},{19,10}});path({{4,8},{4,17},{16,17},{16,8}});break;
     case Icon::Magnet: path({{3,2},{3,11},{5,16},{10,18},{15,16},{17,11},{17,2},{13,2},{13,11},{10,14},{7,11},{7,2},{3,2}});line(3,7,7,7);line(13,7,17,7);break;
+    case Icon::Cursor: path({{3,2},{6,18},{10,12},{17,10},{3,2}});line(10,12,15,18);break;
+    case Icon::Rename: path({{2,18},{3,13},{14,2},{18,6},{7,17},{2,18}});line(11,5,15,9);line(11,18,18,18);break;
     }
+}
+
+float ButtonWidth(const char* label, bool dropdown) {
+    if (!label && !dropdown) {return ImGui::GetFrameHeight()+2;}
+    return 34 + (label ? ImGui::CalcTextSize(label).x+6 : 0) + (dropdown ? 15 : 0);
+}
+
+bool BeginButtonPopup(const char* id,float width) {
+    if (!ImGui::IsPopupOpen(id)) {return false;}
+    const auto a=ImGui::GetItemRectMin(),b=ImGui::GetItemRectMax();
+    const auto& vp=*ImGui::GetWindowViewport();
+    const float left=vp.Pos.x+5, right=vp.Pos.x+vp.Size.x-5;
+    width=std::min(width,std::max(1.f,right-left));
+    const float below=vp.Pos.y+vp.Size.y-b.y-8, above=a.y-vp.Pos.y-8;
+    const bool up=below<280 && above>below;
+    ImGui::SetNextWindowPos({std::clamp(a.x,left,std::max(left,right-width)),up ? a.y-3 : b.y+3},
+                            ImGuiCond_Always,{0,up ? 1.f : 0.f});
+    ImGui::SetNextWindowSizeConstraints({width,0},{width,std::max(1.f,up ? above : below)});
+    return ImGui::BeginPopup(id,ImGuiWindowFlags_NoMove);
 }
 
 bool Button(Icon icon, const char* label, const char* help, Tone tone, ImU32 accent, float width, bool dropdown) {
     const float h = ImGui::GetFrameHeight();
-    const float textWidth = label ? ImGui::CalcTextSize(label).x : 0;
-    const float content = 18 + (label ? textWidth+6 : 0) + (dropdown ? 15 : 0);
-    if (width <= 0) {width = label || dropdown ? content+16 : h+2;}
+    const float natural = ButtonWidth(label,dropdown);
+    const float content = label || dropdown ? natural-16 : 18;
+    if (width <= 0) {width = natural;}
     if (tone==Tone::Quiet) {ImGui::PushStyleColor(ImGuiCol_Button,IM_COL32(0,0,0,0));}
     if (tone==Tone::Selected || tone==Tone::Primary || tone==Tone::Danger) {
         const bool danger=tone==Tone::Danger;

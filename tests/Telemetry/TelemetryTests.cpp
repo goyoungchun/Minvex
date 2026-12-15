@@ -33,6 +33,18 @@ void Resources() {
     lv::AssetRegistry assets;const auto model=assets.LoadModel(Fixture("SharedBox.glb"));const auto first=scene.AddModel(model);
     auto one=lv::EstimateQualityResources(p,caps,scene,100,50);scene.AddModel(model);auto shared=lv::EstimateQualityResources(p,caps,scene,100,50);
     Check(one && shared && one.Value().Cost.TotalBytes == shared.Value().Cost.TotalBytes,"instances share logical GPU asset allocations");
+    auto lamp=scene.GetMaterial(first,0);
+    lamp.EmissiveFactor={1,.5f,0};
+    lamp.EmissiveStrength=2;
+    scene.SetMaterial(first,0,lamp);
+    const auto bright=lv::EstimateQualityResources(p,caps,scene,100,50,&shared.Value());
+    lamp.EmissiveStrength=0;
+    scene.SetMaterial(first,0,lamp);
+    const auto dark=lv::EstimateQualityResources(p,caps,scene,100,50,&shared.Value());
+    Check(bright && dark && bright.Value().AssetSignature==shared.Value().AssetSignature &&
+          dark.Value().AssetSignature==shared.Value().AssetSignature && !dark.Value().AdditionalBytes,
+          "animating emission without an active emission texture keeps the same resident resources");
+    scene.ResetMaterial(first,0);
     std::uint64_t expected=0;for (const auto& mesh:model->Meshes) {for (const auto& primitive:mesh.Primitives) {expected+=primitive.Geometry.Vertices.size()*sizeof(lv::Vertex)+primitive.Geometry.Indices.size()*(primitive.Geometry.Vertices.size()<=65536 ? sizeof(std::uint16_t):sizeof(std::uint32_t));}}
     Check(one.Value().Cost.BufferBytes == expected && expected > 0,"vertex and uint32 index buffers included");
     const auto reuse=lv::EstimateQualityResources(p,caps,scene,100,50,&shared.Value());Check(reuse && reuse.Value().AdditionalBytes == 0 && reuse.Value().ReusedBytes == shared.Value().Cost.TotalBytes,"identical quality reuses targets and GPU cache");
@@ -47,6 +59,13 @@ void Resources() {
     lv::Scene imageScene;imageScene.AddModel(imageModel);auto low=lv::EstimateQualityResources(lv::MakeQualityProfile(lv::QualityPreset::Low),caps,imageScene,100,50);auto high=lv::EstimateQualityResources(lv::MakeQualityProfile(lv::QualityPreset::High),caps,imageScene,100,50);
     std::uint64_t lowMip=0;for (int w=512,h=256;;w=std::max(1,w/2),h=std::max(1,h/2)) {lowMip+=std::uint64_t(w)*h*4;if (w == 1 && h == 1) {break;}}
     Check(low && high && low.Value().Cost.TextureBytes == lowMip+8 && high.Value().Cost.TextureBytes > low.Value().Cost.TextureBytes,"texture reduction and complete NPOT mip chain with shared mesh fallbacks");
+    auto unbound=imageScene.GetMaterial(imageScene.ObjectIds()[0],0);
+    unbound.BaseColorTexture.reset();
+    imageScene.SetMaterial(imageScene.ObjectIds()[0],0,unbound);
+    auto changed=lv::EstimateQualityResources(lv::MakeQualityProfile(lv::QualityPreset::Low),caps,imageScene,100,50);
+    Check(changed && changed.Value().AssetSignature!=low.Value().AssetSignature,
+          "removing an active base color texture changes the resource signature");
+    imageScene.ResetMaterial(imageScene.ObjectIds()[0],0);
     Check(imageModel->Images[0].Width == 1024 && imageModel->Images[0].Rgba.size() == 1024*512*4,"estimation does not modify or resample CPU assets");
     auto replacement=std::make_shared<lv::ModelAsset>(*imageModel);lv::Scene replacedScene;replacedScene.AddModel(replacement);
     auto replaced=lv::EstimateQualityResources(lv::MakeQualityProfile(lv::QualityPreset::Low),caps,replacedScene,100,50,&low.Value());

@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Minvex project profile v1",
+  "description": "The loader also checks UTF-8 byte lengths, regular files under the profile directory, component membership, graph validity and at most 4096 non-conflicting writes in total. The host must register the requested factories before preparing the project.",
+  "x-minvex-maxFileBytes": 1048576,
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "version", "scene", "required", "instances"],
+  "properties": {
+    "format": {"const": "MinvexProjectProfile"},
+    "version": {"const": 1},
+    "scene": {
+      "type": "object", "additionalProperties": false,
+      "oneOf": [{"required": ["factory"]}, {"required": ["file"]}],
+      "properties": {
+        "factory": {"$ref": "#/$defs/name"},
+        "file": {"$ref": "#/$defs/file"}
+      }
+    },
+    "appearance": {
+      "$ref": "#/$defs/name",
+      "description": "App-defined appearance bundle ID. Omit for the app default."
+    },
+    "required": {"$ref": "#/$defs/components"},
+    "optional": {"$ref": "#/$defs/components"},
+    "instances": {
+      "type": "array", "maxItems": 128,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "component", "factory"],
+        "properties": {
+          "id": {"$ref": "#/$defs/name"},
+          "component": {"$ref": "#/$defs/name"},
+          "factory": {"$ref": "#/$defs/name"},
+          "dependencies": {
+            "type": "array", "uniqueItems": true, "maxItems": 127,
+            "items": {"$ref": "#/$defs/name"}
+          },
+          "settings": {"$ref": "#/$defs/file"},
+          "input": {"$ref": "#/$defs/file"},
+          "writes": {"type": "array", "maxItems": 4096, "items": {"$ref": "#/$defs/write"}}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "name": {
+      "type": "string", "minLength": 1, "maxLength": 128,
+      "x-minvex-maxUtf8Bytes": 128, "pattern": "^[^\\u0000]+$"
+    },
+    "file": {
+      "type": "string", "minLength": 1, "maxLength": 4096,
+      "x-minvex-maxUtf8Bytes": 4096,
+      "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\u0000:\\\\]+$"
+    },
+    "components": {
+      "type": "array", "maxItems": 128, "uniqueItems": true,
+      "items": {"$ref": "#/$defs/name"}
+    },
+    "write": {
+      "type": "object", "additionalProperties": false,
+      "required": ["object", "property"],
+      "properties": {
+        "object": {"$ref": "#/$defs/name"},
+        "property": {"enum": ["position.x", "position.y", "position.z", "scale.x", "scale.y", "scale.z",
+          "rotation.x", "rotation.y", "rotation.z", "visible", "red", "green", "blue"]},
+        "material": {"type": "integer", "minimum": 0}
+      },
+      "if": {"properties": {"property": {"enum": ["red", "green", "blue"]}}},
+      "else": {"properties": {"material": {"const": 0}}}
+    }
+  }
+}

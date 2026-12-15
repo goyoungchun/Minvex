@@ -179,14 +179,86 @@ int DeviceTest() {
     return 0;
 }
 #ifdef MINVEX_LAB_CROWD
+// Project both footprints onto each vehicle's forward and lateral axes.
+// Parallel traffic on the opposite lane can be closer than a bus length.
+struct Footprint {
+    Vec3 center;
+    float angle,length,width; // Half extents
+    bool Separated(const Footprint& b) const {
+        const auto dx=b.center.X-center.X,dz=b.center.Z-center.Z;
+        const float c=std::abs(std::cos(angle-b.angle)),s=std::abs(std::sin(angle-b.angle));
+        return std::abs(dx*std::cos(angle)+dz*std::sin(angle))>length+c*b.length+s*b.width ||
+               std::abs(dz*std::cos(angle)-dx*std::sin(angle))>width+s*b.length+c*b.width;
+    }
+    void CheckClear(const Footprint& b) const { CHECK(Separated(b) || b.Separated(*this)); }
+};
 void CrowdTest() {
     using Stage=lab::Transit::Stage;
+    using Grid=lab::Boulevards;
     lab::Transit first,replay;
     std::array<bool,4> waited{};
+    std::array<double,2> turning{};
+    unsigned redWait=0;
     for (unsigned tick=1;tick<=lab::Transit::EndTick;++tick) {
+        const std::array heading{first.Heading(0),first.Heading(1)};
         first.Step();
         replay.Step();
         CHECK(!first.Conflicts);
+        const auto cars=first.Outer.Roads.Vehicles();
+        CHECK(cars.size()==Grid::Vehicles && first.Outer.Roads.Tick()==1+(tick-1)%Grid::NextWave);
+        if (tick==Grid::NextWave || tick==first.EndTick) {
+            for (auto car:cars) CHECK(car.ArrivalTick);
+            for (auto c:first.Outer.Roads.Crossings())
+                if (c.Node%5!=4) CHECK(Grid::SignalAt(c).Allows(c.Tick-1));
+        }
+        const auto hub=first.Roads.Vehicles();
+        for (unsigned i=0;i<2;++i) {
+            const float change=std::abs(first.Heading(i)-heading[i]);
+            CHECK(change<.15f);
+            turning[i]+=change;
+            const Footprint bus{hub[i].Position,first.Heading(i),2.16f,1.f};
+            const auto onRoad=[](float x) {
+                return std::abs(x)<=2.6f || std::abs(std::abs(x)-Grid::Block)<=3.25f;
+            };
+            for (float axle:{-1.48f,1.48f}) for (float side:{-.97f,.97f}) {
+                const auto x=bus.center.X+axle*std::cos(bus.angle)-side*std::sin(bus.angle);
+                const auto z=bus.center.Z+axle*std::sin(bus.angle)+side*std::cos(bus.angle);
+                CHECK(onRoad(x) || onRoad(z));
+            }
+            for (unsigned j=i+1;j<hub.size();++j)
+                bus.CheckClear({hub[j].Position,first.Heading(j),j<2?2.16f:1.59f,j<2?1.f:.85f});
+            for (unsigned j=0;j<cars.size();++j) if (!cars[j].ArrivalTick)
+                bus.CheckClear({cars[j].Position,Grid::Vertical(j)?first.Quarter:0,1.59f,.85f});
+        }
+        const auto local=first.Sidewalks.People();
+        CHECK(local.size()==lab::Transit::Locals);
+        for (unsigned i=0;i<local.size();++i) {
+            const auto a=local[i].Position,b=replay.Sidewalks.People()[i].Position;
+            Near(a.X,b.X); Near(a.Z,b.Z);
+            for (float coord:{a.X,a.Z}) {
+                CHECK(std::abs(coord)>2.86f);
+                CHECK(std::abs(std::abs(coord)-Grid::Block)>3.51f);
+            }
+        }
+        for (bool corner:{true,false})
+            CHECK(!(Grid::Signal(true,corner).Allows(tick) && Grid::Signal(false,corner).Allows(tick)));
+        for (unsigned i=0;i<cars.size();++i) {
+            const auto p=cars[i].Position;
+            const auto q=replay.Outer.Roads.Vehicles()[i].Position;
+            Near(p.X,q.X); Near(p.Z,q.Z);
+            if (cars[i].ArrivalTick) continue;
+            const bool vertical=Grid::Vertical(i);
+            const auto along=Grid::Direction(i)*(vertical?p.Z:p.X);
+            if (vertical && std::abs(along+Grid::Block+Grid::Stop)<1e-4 &&
+                !Grid::Signal(true,true).Allows(tick)) ++redWait;
+            for (unsigned j=0;j<i;++j) {
+                if (cars[j].ArrivalTick) continue;
+                const auto other=cars[j].Position;
+                const auto dx=std::abs(p.X-other.X),dz=std::abs(p.Z-other.Z);
+                const bool cross=vertical!=Grid::Vertical(j);
+                CHECK(dx>(cross?2.5f:vertical?1.7f:3.2f) || dz>(cross?2.5f:vertical?3.2f:1.7f));
+            }
+        }
         std::vector<Vec3> all;
         for (int i=0;i<4;++i) {
             auto& g=first.Groups[i];
@@ -205,17 +277,35 @@ void CrowdTest() {
             }
         }
         CHECK(all.size()==8);
-        if (tick==35 || tick==55 || tick==95 || tick==170)
+        if (tick==35 || tick==55 || tick==95 || tick==405 || tick==first.EndTick)
             std::cout<<"Tick "<<tick<<": aboard "<<first.Count(Stage::Riding)
                      <<", crossing "<<first.Count(Stage::Crossing)<<", arrived "<<first.Count(Stage::Done)<<'\n';
-        if (tick==55) CHECK(first.Count(Stage::Riding)==4 && first.Groups[3].Mode==Stage::Crossing);
-        if (tick==95) CHECK(first.Groups[2].Mode==Stage::Crossing && first.Count(Stage::Riding)==2);
+        if (tick==55) CHECK(first.Count(Stage::Riding)==4 && first.Heading(0)>0 && first.Heading(0)<first.Quarter);
+        if (tick==95) CHECK(first.Groups[2].Mode==Stage::Crossing && first.Heading(1)>first.Quarter);
+        if (tick==125) CHECK(first.Groups[3].Mode==Stage::Crossing);
+        if (tick==200) CHECK(hub[0].Position.X>30 && hub[0].Position.Z>30);
+        if (tick==243) CHECK(hub[1].Position.X<-28 && hub[1].Position.Z<-28);
+        if (tick==405) CHECK(first.Groups[0].Mode==Stage::Alighting && first.Count(Stage::Riding)==2);
     }
     CHECK(std::ranges::all_of(waited,[](bool value){return value;}));
     CHECK(first.Count(Stage::Done)==8 && first.Crossed==4 && first.PeakPassengers==4);
-    for (int i=0;i<2;++i) Near(first.Groups[i].MetersRidden,18,1e-4);
+    for (auto angle:turning) Near(angle,5*first.Quarter,1e-4);
+    Near(first.Groups[0].MetersRidden,141.891,.001);
+    Near(first.Groups[1].MetersRidden,128.469,.001);
     for (auto& vehicle:first.Roads.Vehicles()) CHECK(vehicle.ArrivalTick>0);
-    CHECK(first.Roads.Crossings().size()==8);
+    CHECK(first.Passed()==14);
+    for (auto c:first.Roads.Crossings()) {
+        const auto& route=first.Routes();
+        if (std::ranges::find(route.stopLines,c.Node)==route.stopLines.end()) continue;
+        const auto p=route.nodes[c.Node];
+        const bool vertical=std::abs(p.X)<3 || std::abs(std::abs(p.X)-Grid::Block)<3;
+        const bool outer=std::max(std::abs(p.X),std::abs(p.Z))>10;
+        const bool corner=std::min(std::abs(p.X),std::abs(p.Z))>10;
+        if (outer) CHECK(Grid::Signal(vertical,corner).Allows(c.Tick-1+first.DepartureTick));
+        else CHECK((vertical?first.South:first.East).Allows(c.Tick-1));
+    }
+    CHECK(redWait && first.Outer.Passed()==2*3*Grid::Vehicles);
+    CHECK(first.Sidewalks.Stats().Arrived==lab::Transit::Locals);
     for (int count:{8,32,128}) {
         std::vector<Walker> walkers;
         for (int i=0;i<count;++i) {

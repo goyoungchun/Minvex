@@ -1,18 +1,26 @@
 Minvex is a lightweight C++20 graphics SDK for Windows x64 / D3D11 and macOS 14+ / Apple Silicon arm64 / Metal.
 
-Includes model import, scenes, skeletal and morph animation, particles, PBR materials, lighting and shadows, screen UI, Standalone Viewer, Embedded rendering and Editor document APIs.
+## New in 2.2.0
+
+- Switch between project profiles in a single C++ application. Register factories with the host, validate project inputs and apply unit conversions, expiry and threshold rules with the `project_profile`, `signals` and `rules` components.
+- Run `bin/minvex_smart_stop` with the bundled temperature recording. Add `--look D` for the detailed street scene. The display shows **! HIGH** at 30 °C and above, and changes to dashes after three seconds without a new sample.
+- For external data, see `PiTemperature.py`, `TemperatureBridge.mjs` and `AuditTemperature.mjs` in `share/minvex/examples/SdkConsumer`. The Linux sensor collector is a separate example. Hardware compatibility and sustained latency depend on your setup.
+- Compare four scene variants, from the lightweight stop to detailed surfaces, vehicles, pedestrians and lighting. Quality profiles can now select screen-space ambient occlusion (SSAO). Explicit SSAO settings require profile format v4.
+- Use the viewer's `OnSubmitted` callback to record submission time. It runs after frame submission and does not measure GPU completion or display time.
+
+## Using the SDK
 
 Native SDK archives contain static libraries, public headers, CMake package configuration, consumer examples, API documentation and dependency notices. Use a matching architecture, compiler, build configuration and C++ runtime. SHA-256 files accompany each archive. Python and Web bindings can be built from source and are not included in these native archives.
 
 The Windows archive filename includes the required MSVC compiler major.minor (for example, MSVC-19.51). Check your compiler with cl /Bv. If the versions differ, select the matching MSVC toolset or build the SDK from this release tag with your compiler.
 
-Static C++ plugins
+### Static C++ plugins
 
 - Bind CSV or JSON recordings to scene objects and run event-driven actions. The application controls registration, time and shutdown.
 - Explore the rack, data center, geometry, site and traffic examples in `bin`. Use Window → Plugins in the Editor to configure replay and behavior.
 - Check `pluginCatalog` in `share/minvex/sdk-manifest.json` for installed components, example targets and settings. The plugin callback API and catalog format are both version 1.
 
-For data replay, request `find_package(Minvex 2.1.0 CONFIG REQUIRED COMPONENTS plugins data_binding)` and link `minvex::data_binding`. Use headers and static libraries from the same SDK and rebuild your application.
+For data replay, request `find_package(Minvex 2.2.0 CONFIG REQUIRED COMPONENTS plugins data_binding)` and link `minvex::data_binding`. Use headers and static libraries from the same SDK and rebuild your application.
 
 The native archives include the optional robotics and vehicle C++ components. To use them, point MINVEX_MUJOCO_ROOT at the separately downloaded MuJoCo 4.1.0 SDK for your platform. See the API guide for build settings and sample controls.
 

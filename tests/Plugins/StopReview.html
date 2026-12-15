@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Minvex · 정류장 화면 평가</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101919;color:#f3f6f6;font:16px/1.65 system-ui,sans-serif;word-break:keep-all}
+main{max-width:1680px;margin:auto;padding:24px 4vw}header,nav{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+header{border-bottom:1px solid #344441;padding-bottom:16px}header b{font-size:20px}small,p,label{color:#bed0cf}
+h1{font-size:clamp(22px,2.1vw,32px);margin:20px 0 8px}
+#step,a{color:#8ae2c4}#images{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,450px),1fr))}
+img{width:100%;border-radius:10px;display:block;object-fit:contain}#ref{max-height:25vh;background:#0a1113}
+figure{margin:0}figcaption{text-align:center;color:#bad3cf;font-size:14px;margin:6px 0}
+#images figure:only-child img{max-height:56vh}nav{justify-content:center;margin-top:20px}
+button,input::file-selector-button{border:1px solid transparent;background:#a3ead6;color:#101c20;border-radius:8px;font:inherit;font-weight:650;padding:11px 22px;cursor:pointer}
+button:hover{background:#d4f7ed}button:disabled{opacity:.45;cursor:default}button:focus-visible{outline:3px solid white;outline-offset:4px}
+button.sub,input::file-selector-button{background:#263734;color:#eee;border-color:#41514e}
+#note{max-width:890px;margin:0 0 18px}footer{margin-top:28px;border-top:1px solid #344441;padding-top:12px}
+#load{display:block;margin-top:22px}input{max-width:100%;display:block;margin-top:7px}#error{color:#ffb295}
+[hidden]{display:none!important}
+</style>
+<main>
+<header><b>Minvex　/　정류장 화면 평가</b><span id="step"></span></header>
+<h1 id="question">평가 자료를 준비하고 있습니다</h1>
+<p id="note">장면 검사 결과 폴더에서 생성한 평가 파일을 열어 주세요.</p>
+<figure id="photo" hidden><img id="ref" alt="실제 정류장과 버스"><figcaption>기준 사진 · 뉴욕 루스벨트섬</figcaption></figure>
+<div id="images"></div>
+<nav id="choices"></nav>
+<p id="error" role="alert"></p>
+<label id="load" hidden>다른 기기에서 저장한 응답이나 중간 결과를 불러올 수 있습니다.
+<input type="file" id="files" multiple accept=".json"></label>
+<footer><small>사진　<a target="_blank" rel="noopener" href="https://commons.wikimedia.org/wiki/File:Red_bus_RI_jeh.jpg">Jim Henderson · Red bus RI jeh.jpg</a>　<a target="_blank" rel="noopener" href="https://creativecommons.org/publicdomain/zero/1.0/">CC0 1.0</a>　/　응답은 이 창에서만 처리됩니다.</small></footer>
+</main>
+<script>
+'use strict';
+const pack=/*PACK*/null;
+const get=id=>document.getElementById(id);
+const records=[];
+let todo=[],answer;
+function shuffle(items){
+    for(let i=items.length-1;i>0;--i){
+        const j=Math.floor(Math.random()*(i+1));
+        [items[i],items[j]]=[items[j],items[i]];
+    }
+    return items;
+}
+function page(title,hint,step){
+    get('question').textContent=title;
+    get('note').textContent=hint;
+    get('step').textContent=step;
+    get('choices').replaceChildren();
+    get('images').replaceChildren();
+    get('photo').hidden=true;
+    get('load').hidden=true;
+    get('error').textContent='';
+}
+function button(label,action,sub=false){
+    const b=document.createElement('button');
+    b.textContent=label;
+    b.onclick=action;
+    if(sub)b.className='sub';
+    get('choices').appendChild(b);
+    return b;
+}
+function score(){
+    if(records.length!==5)return null;
+    const both=records.filter(r=>r.preference.hot==='D'&&r.preference.normal==='D').length;
+    const correct=records.filter(r=>['hot','normal','late'].every(s=>r.recognition[s]===s)).length;
+    return {both,correct,passed:both>=4&&correct===5};
+}
+function download(){
+    const payload={format:'MinvexStopReview',version:1,batch:pack.batch,records,verdict:score()};
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}));
+    a.download='minvex-review-'+records.length+'-'+records.at(-1).id.slice(0,8)+'.json';
+    a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+}
+function valid(r){
+    const matches=(obj,keys,choices)=>obj && Object.keys(obj).length===keys.length && keys.every(k=>choices.includes(obj[k]));
+    return typeof r?.id==='string' && /^[0-9a-f]{32}$/.test(r.id) &&
+        matches(r.preference,['hot','normal'],['A','D','tie']) &&
+        matches(r.recognition,['hot','normal','late'],['normal','hot','late','unsure']);
+}
+get('files').onchange=async event=>{
+    const files=Array.from(event.target.files);
+    event.target.value='';
+    if(!files.length)return;
+    const merged=new Map(records.map(r=>[r.id,r]));
+    const invalid='같은 캡처로 만든 정상 응답만 불러올 수 있습니다.';
+    get('choices').inert=true;
+    get('load').hidden=true;
+    try{
+        for(const file of files){
+            if(file.size>65536)throw Error(invalid);
+            const p=JSON.parse(await file.text());
+            if(!p||p.format!=='MinvexStopReview'||p.version!==1||p.batch!==pack.batch||
+               !Array.isArray(p.records)||!p.records.length||!p.records.every(valid))throw Error(invalid);
+            for(const r of p.records){
+                if(merged.has(r.id)&&JSON.stringify(merged.get(r.id))!==JSON.stringify(r))
+                    throw Error('같은 응답 번호에 서로 다른 답이 있습니다.');
+                merged.set(r.id,r);
+            }
+        }
+        if(merged.size>5)throw Error('서로 다른 다섯 명의 응답만 선택하세요.');
+        if(merged.size===records.length)throw Error('이미 불러온 응답입니다.');
+        records.splice(0,records.length,...merged.values());
+        start();
+    }catch(error){
+        get('error').textContent=error instanceof SyntaxError?invalid:error.message;
+        get('load').hidden=false;
+    }finally{get('choices').inert=false}
+};
+function start(){
+    const final=score();
+    if(final){
+        page(final.passed?'화면 평가 기준을 충족했습니다':'화면 평가 기준을 충족하지 못했습니다',
+            '두 시점 모두 D를 선택한 사람 '+final.both+'명 · 세 상태를 모두 맞힌 사람 '+final.correct+'명. 통과 기준은 각각 4명 이상과 5명 전원입니다.','5 / 5명 완료');
+        button('최종 결과 저장',download);
+        return;
+    }
+    page(records.length?'응답을 기록했습니다':'어느 화면이 실제 거리와 더 비슷한가요?',
+         '한 사람당 다섯 문항입니다. 두 장면을 기준 사진과 비교한 뒤 세 번에 걸쳐 전광판 상태를 읽습니다. 같은 사람이 반복해서 참여하지 않도록 해 주세요. 한 기기에서 차례로 응답하거나 각자 결과를 저장해 합칠 수 있습니다. 창을 닫기 전에 응답을 저장하세요.',
+         records.length+' / 5명 완료');
+    get('load').hidden=false;
+    get('photo').hidden=false;
+    if(records.length)button('현재 응답 저장',download,true);
+    button(records.length?'다음 평가 시작':'평가 시작',()=>{
+        const id=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+        answer={id,preference:{},recognition:{}};
+        todo=[...shuffle(['hot','normal']).map(scene=>({scene,compare:true})),
+              ...shuffle(['hot','normal','late']).map(scene=>({scene,compare:false}))];
+        next();
+    });
+}
+function next(){
+    if(!todo.length){records.push(answer);start();return}
+    const {scene,compare}=todo.shift();
+    page(compare?'어느 장면이 더 자연스럽습니까?':'정류장 전광판이 보여 주는 상태는 무엇입니까?',
+         compare?'기준 사진을 참고해 표면, 빛과 그림자, 인물과 차량을 함께 비교하세요.':'차량 신호등과 구별해 오른쪽 온도 전광판을 확인하세요.',
+         (5-todo.length)+' / 5문항');
+    get('photo').hidden=!compare;
+    const looks=compare?shuffle(['A','D']):['D'];
+    const list=compare?[['첫 번째',looks[0]],['두 번째',looks[1]],['비슷함','tie']]:
+        [['정상','normal'],['경고','hot'],['수신 지연','late'],['모르겠음','unsure']];
+    const buttons=list.map(([label,value])=>button(label,()=>{
+        answer[compare?'preference':'recognition'][scene]=value;
+        next();
+    },value==='tie'||value==='unsure'));
+    for(const b of buttons)b.disabled=true;
+    let loaded=0;
+    for(const [index,look] of looks.entries()){
+        const figure=document.createElement('figure'),img=document.createElement('img');
+        img.alt='정류장 장면';
+        img.onload=()=>{if(++loaded===looks.length)for(const b of buttons)b.disabled=false};
+        img.onerror=()=>{get('error').textContent='장면을 열지 못했습니다. 평가 파일을 다시 생성하세요.'};
+        img.src=pack.images['stop-'+look+'-'+scene];
+        figure.appendChild(img);
+        if(compare){
+            const caption=document.createElement('figcaption');
+            caption.textContent=index?'두 번째':'첫 번째';
+            figure.appendChild(caption);
+        }
+        get('images').appendChild(figure);
+    }
+}
+if(pack){
+    get('ref').onload=start;
+    get('ref').onerror=()=>{get('error').textContent='기준 사진을 열지 못했습니다.'};
+    get('ref').src=pack.reference;
+}
+</script></html>

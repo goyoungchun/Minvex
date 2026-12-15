@@ -69,6 +69,7 @@ void EditorUI::GarmentMenu(ObjectId human) {
                     try {
                         GarmentSpec spec;
                         spec.Style=entry.Style;
+                        spec.Fit.Fabric=entry.DefaultFabric;
                         if (!garmentSourceDirectory_.empty()) {
                             spec.Source=garmentSources_.LoadModel(garmentSourceDirectory_/entry.Filename);
                         }
@@ -142,10 +143,15 @@ void EditorUI::GarmentControls(ObjectId id,ModelHandle model) {
     if (!custom && !garmentSourceDirectory_.empty() && IsFabricGarment(draft.Style)) {
         const auto region=GetGarmentRegion(draft.Style);
         const char* selected="Generated pattern";
+        auto previousFabric=GarmentFabric::Standard;
         if (draft.Source) {
             selected="Imported pattern";
             for (const auto& item:GarmentCatalog()) {
-                if (draft.Source->SourcePath.filename()==item.Filename) { selected=item.Name; break; }
+                if (draft.Source->SourcePath.filename()==item.Filename) {
+                    selected=item.Name;
+                    previousFabric=item.DefaultFabric;
+                    break;
+                }
             }
         }
         if (ImGui::BeginCombo("Garment",selected)) {
@@ -162,6 +168,7 @@ void EditorUI::GarmentControls(ObjectId id,ModelHandle model) {
                         draft.Style=item.Style;
                         draft.Source=std::move(source);
                         draft.Fit=sizing;
+                        if (sizing.FollowBody && sizing.Fabric==previousFabric) { draft.Fit.Fabric=item.DefaultFabric; }
                     } catch (const std::exception& e) {
                         ShowError({ErrorCode::AssetLoad,e.what(),"Check the garment catalog.",path},id);
                     }
@@ -230,7 +237,11 @@ void EditorUI::GarmentControls(ObjectId id,ModelHandle model) {
         }
         ImGui::SliderFloat("Between sizes",&fit.Size,-1,3,"%.2f",ImGuiSliderFlags_AlwaysClamp);
     }
+    const bool fittedSkirt=draft.Style==GarmentStyle::PleatedSkirt && fit.Fabric==GarmentFabric::BodyHugging;
+    ImGui::BeginDisabled(fittedSkirt);
     ImGui::SliderFloat("Width",&fit.WidthPercent,75,135,"%.0f%%",ImGuiSliderFlags_AlwaysClamp);
+    ImGui::EndDisabled();
+    if (fittedSkirt) { ImGui::TextWrapped("Width follows the body. Size adjusts skirt length only."); }
     ImGui::SliderFloat("Length",&fit.LengthPercent,75,135,"%.0f%%",ImGuiSliderFlags_AlwaysClamp);
     auto fitMode = fit.FollowBody ? 1 : 0;
     if (ImGui::Combo("Pattern fit",&fitMode,"Fixed pattern\0Fit to body\0")) {
@@ -338,6 +349,7 @@ void EditorUI::BuildGarmentAlignment(const GarmentSpec& spec) {
     garmentAlignmentError_.clear();
     auto draft = spec;
     draft.Fit.FollowBody = false;
+    draft.Fit.Fabric = GarmentFabric::Standard;
     const auto reference = MakeHumanModel(draft.ReferenceBody);
     DrawMesh(garmentAlignmentDraw_,FirstMesh(*reference),ReferenceColor);
     try {

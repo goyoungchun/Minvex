@@ -1,190 +1,333 @@
 #pragma once
-#include "Studio.h"
-#include "../SdkConsumer/LabData.h"
+#include "TransitStreet.h"
+#include "StopVehicle.h"
 
 namespace lab {
-using namespace lv;
-using studio::Color;
-inline constexpr Color Ink{.025f,.045f,.073f,1},White{.86f,.89f,.82f,1},Teal{.025f,.64f,.54f,1},
-    Saffron{1,.42f,.04f,1},Blue{.033f,.27f,.61f,1},Coral{.95f,.095f,.043f,1};
-inline ModelHandle Solid(MeshData mesh,Color tint,bool unlit=false) {
-    MaterialAsset m;
-    m.BaseColor=tint;
-    m.Unlit=unlit;
-    m.Shading=ShadingModel::Pbr;
-    m.MetallicFactor=.04f;
-    m.RoughnessFactor=.54f;
-    return MakeGeometryModel(std::move(mesh),m);
-}
 inline ObjectId Car(Scene& scene,Color paint) {
     studio::Parts body;
-    body.Box({0,.5f,0},{3.14f,.65f,1.55f},paint,.17f,.2f);
-    body.Box({-.13f,.98f,0},{1.92f,.57f,1.35f},Ink,.15f,.32f);
+    // Each paint is shared by a whole fleet. A common finish keeps the
+    // complete car in one instanced draw, including trim and wheels.
+    body.Box({0,.5f,0},{3.14f,.65f,1.55f},paint,.17f);
+    body.Box({-.13f,.98f,0},{1.92f,.57f,1.35f},Ink,.15f);
     body.Box({-.15f,1.27f,0},{1.5f,.12f,1.23f},paint,.05f);
     for (float side:{-1.f,1.f}) {
-        body.Box({1.56f,.55f,side*.46f},{.045f,.17f,.38f},White,.02f);
-        body.Box({-1.56f,.58f,side*.48f},{.045f,.16f,.42f},Coral,.02f);
+        body.Box({1.56f,.55f,side*.46f},{.045f,.17f,.38f},White);
+        body.Box({-1.56f,.58f,side*.48f},{.045f,.16f,.42f},Coral);
         for (float x:{-.96f,.96f}) {
             auto q=studio::Rotate({1,0,0},studio::Pi*.5f);
-            body.Cylinder({x,.32f,side*.736f},.32f,.183f,Ink,0,.75f,q,.024f);
-            body.Cylinder({x,.32f,side*.835f},.18f,.024f,White,.55f,.31f,q);
+            body.Cylinder({x,.32f,side*.736f},.32f,.183f,Ink,0,.45f,q,.024f);
+            body.Cylinder({x,.32f,side*.835f},.18f,.024f,White,0,.45f,q);
         }
     }
     body.BatchColors();
     return body.Add(scene,"Car");
 }
 
-inline constexpr Color Lake{.03f,.42f,.86f,1},Plum{.63f,.14f,.63f,1};
-inline ObjectId Shuttle(Scene& scene,Color paint) {
-    // Open passenger bay so both seats remain visible from above.
+inline ObjectId Shuttle(Scene& scene,Color paint,int route,bool detailed=false) {
+    // Full roof perimeter and a glazed observation panel above the seats.
     studio::Parts bus;
-    bus.Box({0,.37f,0},{4.28f,.43f,1.86f},paint,.14f,.18f);
+    if (detailed) coach::Body(bus,paint);
+    else bus.Box({0,.37f,0},{4.28f,.43f,1.86f},paint,.14f);
     bus.Box({0,.595f,0},{3.81f,.075f,1.71f},Ink,.035f);
-    bus.Box({1.63f,.95f,0},{.95f,1.12f,1.82f},paint,.15f);
-    bus.Box({1.58f,1.76f,0},{.89f,.91f,1.67f},Ink,.11f,.2f);
-    bus.Box({1.56f,2.25f,0},{1.16f,.14f,1.94f},White,.06f);
-    bus.Box({-1.85f,1.1f,0},{.48f,1.14f,1.79f},paint,.075f);
-    bus.Box({-.24f,1.03f,-.86f},{3.12f,.85f,.11f},paint,.045f);
-    bus.Box({-.24f,1.49f,-.86f},{3.16f,.085f,.13f},White,.028f);
+    bus.Box({1.65f,.87f,0},{.9f,.96f,1.82f},paint,.105f);
+    bus.Box({1.66f,1.69f,0},{.85f,1.12f,1.75f},Ink,.08f,detailed?.18f:.2f,detailed?.24f:.45f);
+    bus.Box({2.082f,1.6f,0},{.06f,.89f,1.55f},street::Glass,.023f);
+    bus.Box({2.105f,.64f,0},{.036f,.23f,1.096f},Ink);
+    bus.Box({1.62f,2.42f,0},{1.02f,.16f,1.88f},paint,.074f);
+    bus.Box({-1.86f,2.42f,0},{.53f,.16f,1.88f},paint,.074f);
+    if (!detailed) {
+        bus.Box({-1.9f,.82f,0},{.409f,.73f,1.79f},paint,.067f);
+        bus.Box({-2.098f,.66f,0},{.04f,.142f,.46f},White);
+    }
+    bus.Box({-.24f,.86f,-.86f},{3.12f,.68f,.11f},paint);
+    bus.Box({0,1.45f,.856f},{.326f,1.82f,.088f},Ink);
+    bus.Box({0,1.08f,.906f},{.27f,1.11f,.05f},paint);
     for (float side:{-1.f,1.f}) {
+        bus.Box({-.25f,2.42f,.857f*side},{2.81f,.16f,.17f},paint);
+        bus.Box({0,2.28f,side*.881f},{4.14f,.15f,.088f},paint);
+        bus.Box({-2.f,1.74f,side*.831f},{.19f,1.32f,.16f},paint);
+        bus.Box({side*1.39f,1.45f,.854f},{.35f,1.85f,.119f},paint);
+        bus.Box({side*1.36f,1.72f,-.847f},{.093f,1.07f,.116f},White);
         bus.Box({2.108f,.84f,side*.61f},{.05f,.18f,.39f},White,.024f);
-        bus.Box({-2.1f,.44f,side*.56f},{.08f,.16f,.33f},Coral,.03f);
+        if (!detailed) {
+            bus.Box({side*2.099f,2.186f,0},{.073f,.361f,1.61f},Ink);
+            // High contrast LED-style route boards on both ends.
+            const auto digit=[&](float u,float v,float w,float h) {
+                bus.Box({side*2.145f,2.187f+v,-side*u},{.023f,h,w},street::Yellow);
+            };
+            for (float offset:{-.071f,.071f}) digit(route?offset:0,offset,.041f,.124f);
+            if (route) for (float dy:{-.114f,0.f,.114f}) digit(0,dy,.16f,.032f);
+            for (float u:{-.58f,.58f}) digit(u,0,.52f,.033f);
+            bus.Box({-2.1f,.83f,side*.696f},{.06f,.26f,.175f},Coral,.021f);
+            bus.Box({-2.1f,1.035f,side*.696f},{.06f,.104f,.175f},street::Yellow);
+        }
         bus.Box({side*.71f,.82f,-.13f},{.61f,.39f,.64f},Blue,.056f);
         bus.Box({side*.71f,1.21f,-.48f},{.64f,.69f,.11f},White,.04f);
         bus.Box({side*.71f,.31f,.99f},{.88f,.12f,.28f},White,.035f);
-        for (float x:{-1.48f,1.48f}) {
+        if (!detailed) for (float x:{-1.48f,1.48f}) {
             auto q=studio::Rotate({1,0,0},studio::Pi*.5f);
-            bus.Cylinder({x,.35f,side*.86f},.36f,.21f,Ink,0,.72f,q,.025f);
-            bus.Cylinder({x,.35f,side*.975f},.22f,.025f,White,.5f,.32f,q);
+            bus.Cylinder({x,.35f,side*.86f},.36f,.21f,Ink,0,.45f,q,.025f);
+            bus.Cylinder({x,.35f,side*.975f},.22f,.025f,White,0,.45f,q);
         }
     }
+    bus.Box({0,1.74f,-.845f},{.064f,1.05f,.1f},White);
+    if (!detailed) bus.Box({-.2f,2.443f,0},{.088f,.061f,1.68f},White);
     bus.BatchColors();
-    return bus.Add(scene,"City shuttle");
+    const auto id=bus.Add(scene,"City shuttle");
+    if (detailed) scene.AddModel(coach::Destination(route),{},id);
+    return id;
 }
 
-inline void Station(studio::Parts& site,int route,float along,Color line) {
-    auto box=[&](float x,float y,float z,float w,float h,float d,Color c) {
-        const Vec3 p=route?Vec3{-z,y,x}:Vec3{x,y,z};
-        site.Box(p,route?Vec3{d,h,w}:Vec3{w,h,d},c,.02f);
+struct Doors {
+    std::array<ObjectId,4> panels{};
+    static constexpr float Travel=.92f;
+    void Install(Scene& scene,const std::vector<ObjectId>& cars,bool detailed=false) {
+        MaterialAsset tint;
+        tint.BaseColor={.08f,.31f,.4f,.24f};
+        tint.Shading=ShadingModel::Pbr;
+        tint.RoughnessFactor=.21f;
+        tint.MetallicFactor=.05f;
+        tint.AlphaBlend=true;
+        if (detailed) {
+            tint.BaseColor={.045f,.117f,.155f,.38f};
+            tint.RoughnessFactor=.085f;
+        }
+        const auto glass=MakeGeometryModel(MakeBox({1,1,1}),tint);
+        studio::Parts frame;
+        for (float s:{-1.f,1.f}) {
+            frame.Box({s*.482f,1.42f,0},{.05f,1.78f,.057f},Ink);
+            frame.Box({0,1.42f+.861f*s,0},{1,.06f,.061f},Ink);
+        }
+        frame.Box({0,.743f,0},{.97f,.31f,.055f},White);
+        frame.Box({0,1.16f,0},{.97f,.045f,.058f},Ink);
+        if (detailed) coach::DoorTrim(frame);
+        frame.BatchColors();
+        for (int route=0;route<2;++route) {
+            const auto bus=cars[route];
+            scene.AddModel(glass,{{-2.046f,1.59f,0},{},{.032f,.96f,1.65f}},bus);
+            scene.AddModel(glass,{{-.23f,1.67f,-.853f},{},{3.46f,1.07f,.031f}},bus);
+            scene.AddModel(glass,{{-.23f,2.409f,0},{},{2.81f,.035f,1.58f}},bus);
+            for (int i=2*route;i<2*route+2;++i) {
+                panels[i]=i?scene.AddModel(scene.GetObject(panels[0]).Model,{},bus):
+                            frame.Add(scene,"Passenger door",bus);
+                scene.AddModel(glass,{{0,1.581f,0},{},{.93f,1.39f,.03f}},panels[i]);
+            }
+        }
+    }
+    void Update(Scene& scene,const Transit& t,double fraction) const {
+        const auto now=t.Tick+fraction-1;
+        for (int i=0;i<2;++i) {
+            // Open before the first step onto the platform. Close only after
+            // both people have cleared the doorway, before the traffic step.
+            const auto arrival=t.Roads.Vehicles()[i].ArrivalTick;
+            const auto atStop=arrival?double(t.Roads.Tick()-arrival)+fraction-1:now-15;
+            // The departure tick already interpolates toward the next stop.
+            // Finish closing at tick 34, then lock both leaves in transit.
+            const double open=arrival ? std::min(atStop/3.,(19-atStop)/4.) :
+                              t.Departed ? 0. : std::min(atStop/5.,(19-atStop)/4.);
+            const float slide=Travel*float(std::clamp(open,0.,1.));
+            for (int j=0;j<2;++j)
+                scene.SetTransform(panels[i*2+j],{{(j?1.f:-1.f)*(.71f+slide),0,.968f}});
+        }
+    }
+};
+
+// In the lightweight appearance the upper body is rigid and only the legs
+// animate. Detailed passengers also have sleeves, knees and planted shoes.
+inline ModelHandle Commuter(Color coat,int style,bool detailed=false) {
+    constexpr Color skin[]={{.84f,.53f,.33f,1},{.56f,.278f,.143f,1},
+                            {.92f,.61f,.38f,1},{.41f,.19f,.105f,1}};
+    constexpr Color hair[]={{.082f,.037f,.018f,1},{.025f,.019f,.016f,1},
+                            {.26f,.103f,.039f,1},{.031f,.021f,.032f,1}};
+    if (detailed) return coach::Passenger(coat,skin[style],hair[style],style);
+    MeshData body;
+    auto part=[&](MeshData mesh,Vec3 p,Color color) {
+        const auto start=std::uint32_t(body.Vertices.size());
+        for (auto v:mesh.Vertices) {
+            v.Position[0]+=p.X; v.Position[1]+=p.Y; v.Position[2]+=p.Z;
+            v.Color=color;
+            body.Vertices.push_back(v);
+        }
+        for (auto i:mesh.Indices) body.Indices.push_back(i+start);
     };
-    box(along,.121f,2.88f,4.92f,.025f,.43f,line);
-    for (int i=-4;i<=4;++i) box(along+.5f*i,.14f,2.88f,.16f,.015f,.25f,White);
-    for (auto sign:{-1.f,1.f}) box(along+1.72f*sign,1.26f,5.37f,.11f,2.34f,.11f,Ink);
-    box(along,2.47f,5.56f,3.8f,.19f,.67f,line);
-    box(along,2.36f,5.56f,3.92f,.09f,.73f,White);
-    box(along,.62f,5.39f,2.95f,.16f,.52f,Ink);
-    box(along,1.34f,5.43f,3.46f,.9f,.12f,line);
-    for (int j=0;j<3;++j) box(along-1.23f+.56f*j,2.58f,5.56f,.34f,.04f,.4f,White);
+    part(MakeCapsule(.215f,.74f,12,4),{0,.919f,0},coat);
+    part(MakeSphere(.183f,12,4),{0,1.426f,0},skin[style]);
+    part(MakeSphere(.184f,12,4),{-.029f,1.502f,0},hair[style]);
+    part(MakeBox({.119f,.423f,.314f}),{-.211f,.953f,0},Ink);
+    for (float side:{-1.f,1.f}) {
+        part(MakeCapsule(.069f,.492f,8,3),{0,.948f,side*.221f},coat);
+        part(MakeSphere(.073f,8,3),{.024f,.699f,side*.221f},skin[style]);
+        part(MakeSphere(.018f,6,2),{.168f,1.418f,side*.063f},Ink);
+    }
+    return Solid(std::move(body),{1,1,1,1});
 }
 
 struct Junction {
     Transit transit;
+    StopLook look=StopLook::A;
+    std::string lookError;
+    ObjectId surfaces=NoObject;
     // Keep the discrete stop, lights and counts fixed until the next 100 ms tick.
     // The simulation can be one tick ahead for rendering between samples.
     unsigned tick=0,aboard=0,arrived=0;
     bool motor=false;
     std::array<Vec3,4> vehicles{};
+    std::array<float,2> headings{};
+    Doors doors;
     std::array<bool,4> riding{};
     std::vector<ObjectId> cars,walkers,feet;
-    std::array<ObjectId,6> lamps{},stops{};
+    std::array<coach::Gait,8> gait{};
+    street::Signals signals;
     std::array<Vec3,8> last{};
     std::array<float,8> yaw{},stride{};
-    ModelHandle green=Solid(MakeSphere(.285f,16,6),{.01f,1,.32f,1},true);
-    ModelHandle red=Solid(MakeSphere(.285f,16,6),{1,.04f,.012f,1},true);
-    static constexpr std::array<Vec3,6> poles{{{-5.7f,0,2.98f},{-2.96f,0,-5.67f},
-        {5.7f,0,-2.96f},{2.98f,0,5.7f},{3.22f,0,-3.11f},{-3.15f,0,3.18f}}};
-    explicit Junction(Scene& scene) {
+    std::array<ObjectId,Boulevards::Vehicles> express{};
+    std::array<Vec3,Boulevards::Vehicles> positions{};
+    struct Local {
+        ObjectId body,legs[2];
+        coach::Gait gait;
+        Vec3 last{};
+        float distance=0,heading=0;
+    };
+    std::array<Local,Transit::Locals> locals{};
+    ObjectId backdrop=NoObject,skyline=NoObject;
+    enum class View { Transfer, Curb, District };
+    View view=View::Transfer;
+    bool autoFrame=true;
+    // Rise over the rooftops as the routes split, then ease back down
+    // for the two drop-offs. The curb and district cameras stay fixed.
+    static void FrameRoutes(Camera& camera,double sceneTick) {
+        const auto t=float(std::clamp(std::min((sceneTick-55)/65,(390-sceneTick)/80),0.,1.));
+        const float wide=t*t*(3-2*t);
+        camera.Position={13*(1-wide),21+82*wide,24-17*wide};
+        camera.Target={0,1,0};
+        camera.VerticalFovRadians=.83f;
+    }
+    void SetView(Scene& scene,View selected) {
+        view=selected;
+        autoFrame=true;
+        auto& camera=scene.MainCamera;
+        camera.Projection=CameraProjection::Perspective;
+        scene.SetVisible(backdrop,selected!=View::Curb);
+        if (skyline!=NoObject) scene.SetVisible(skyline,selected==View::Curb);
+        if (selected==View::Curb) {
+            AtmosphereSky sky;
+            sky.MoonVisible=false;
+            sky.Clouds.Coverage=.23f;
+            sky.Clouds.Mode=CloudRenderMode::Skybox;
+            sky.Clouds.Animate=false;
+            sky.Clouds.ShadowStrength=0;
+            if (look==StopLook::D) {
+                sky.Haze=.16f;
+                sky.Exposure=1.14f;
+                sky.ReflectionIntensity=1.28f;
+            }
+            scene.SetAtmosphereSky(sky);
+        } else scene.SetAtmosphereSky(std::nullopt);
+        switch (view) {
+        case View::Transfer:
+            FrameRoutes(camera,tick+elapsed*10);
+            break;
+        case View::Curb:
+            camera.Position={-17.3f,4.22f,5.02f};
+            camera.Target={-5.2f,1.24f,.51f};
+            camera.VerticalFovRadians=.73f;
+            break;
+        case View::District:
+            camera.Position={33,158,102};
+            camera.Target={0,0,0};
+            camera.VerticalFovRadians=.79f;
+            break;
+        }
+    }
+    explicit Junction(Scene& scene,StopLook requested=StopLook::A,
+                      const std::filesystem::path& pack=DefaultStopPack()) {
+        ModelHandle surfaceModel;
+        if (requested!=StopLook::A) {
+            try {
+                surfaceModel=CheckStopPack(pack);
+                look=requested;
+            } catch (const std::exception& e) {
+                lookError=e.what();
+            }
+        }
         studio::Lighting(scene);
-        scene.MainCamera.Position={10,37,26};
-        scene.MainCamera.Target={0,-5.3f,0};
-        scene.MainCamera.VerticalFovRadians=.82f;
-        studio::Backdrop(scene,{0,-.76f,0},55);
-        studio::Parts site;
-        site.Box({0,-.44f,0},{30,.62f,30},Ink,.16f,.25f);
-        site.Box({0,-.08f,0},{29.9f,.14f,29.9f},{.075f,.097f,.128f,1},.05f);
-        const auto crown=Solid(MakeSphere(1,12,4),{.068f,.37f,.226f,1});
-        for (float sx:{-1.f,1.f}) for (float sz:{-1.f,1.f}) {
-            site.Box({sx*8.75f,0,sz*8.75f},{12.3f,.22f,12.3f},{.53f,.56f,.56f,1},.07f);
-            site.Box({sx*10.f,.16f,sz*10.f},{8.22f,.14f,8.22f},{.13f,.32f,.21f,1},.06f);
-            for (int i=0;i<6;++i) {
-                site.Box({sx*(3.75f+2*i),.111f,sz*4.24f},{.031f,.003f,3.1f},Ink);
-                site.Box({sx*4.24f,.111f,sz*(6.75f+1.5f*i)},{3.1f,.003f,.031f},Ink);
-            }
-            for (int i=0;i<4;++i) {
-                const float x=sx*(7+i*1.97f),z=sz*(7+(i%2)*.57f);
-                site.Cylinder({x,.87f,z},.14f,1.4f,{.24f,.095f,.037f,1});
-                scene.AddModel(crown,{{x,2.05f,z},{},{.83f,1.21f+i*.09f,.83f}});
-            }
+        scene.RectLights.clear();
+        scene.Sun={{.48f,-1,-.55f},{1,.935f,.8f},3.07f,.055f};
+        scene.SetEnvironmentLighting({.Intensity=.48f,.Studio=true});
+        if (look==StopLook::D) {
+            // Late afternoon from the camera's left. AtmosphereSky supplies
+            // specular reflections at the curb, Studio supplies diffuse fill.
+            scene.Sun={{.69f,-.87f,.39f},{1,.86f,.68f},4.1f,.033f};
+            scene.SetEnvironmentLighting({.Intensity=.55f,.Studio=true});
+            scene.Ambient={{.55f,.73f,1},.06f};
+        }
+        studio::Backdrop(scene,{0,-.91f,0},112);
+        backdrop=scene.ObjectIds().back();
+        SetView(scene,View::Transfer);
+        district=street::Streets(scene,look);
+        signals.Build(scene,look);
+        scene.SetUserKey(signals.platforms,"street.platforms");
+        const bool detailed=look>=StopLook::C;
+        cars={Shuttle(scene,Saffron,0,detailed),Shuttle(scene,Lake,1,detailed),Car(scene,White),Car(scene,Coral)};
+        doors.Install(scene,cars,detailed);
+        for (int route=0;route<2;++route) {
+            const auto key="shuttle."+std::to_string(route+1);
+            scene.SetUserKey(cars[route],key);
             for (int j=0;j<2;++j) {
-                const auto x=sx*(8.28f+3.74f*j),z=sz*11.6f;
-                const float h=sx*sz>0 ? 2.15f+j*1.18f : 1.62f+j*.83f;
-                site.Box({x,.22f+h*.5f,z},{3.24f,h,4.22f},White,.085f);
-                site.Box({x,.33f+h,z},{3.39f,.19f,4.37f},Ink,.04f);
-                site.Box({x,.48f+h,z},{2.71f,.15f,3.55f},Blue,.02f,.4f);
-                for (int k=-2;k<=2;++k) {
-                    site.Box({x+k*.56f,.9f,z-sz*2.12f},{.42f,1.09f,.07f},Ink,.023f);
-                    site.Box({x,.56f+h,z+k*.7f},{2.71f,.016f,.018f},White);
-                }
+                const auto side=j?".right":".left";
+                scene.SetUserKey(doors.panels[2*route+j],key+".door"+side);
+                const auto seat=scene.CreateObject("Seat anchor",cars[route]);
+                scene.SetTransform(seat,{{j?.71f:-.71f,.58f,0}});
+                scene.SetUserKey(seat,key+".seat"+side);
             }
         }
-        for (float sign:{-1.f,1.f}) {
-            for (int i=0;i<8;++i) {
-                float t=sign*(3.4f+1.5f*i);
-                site.Box({sign*2.25f,.002f,t},{.08f,.014f,1.11f},White);
-                site.Box({t,.002f,sign*2.25f},{1.11f,.014f,.08f},White);
-            }
-            for (int j=0;j<=2;++j) {
-                site.Box({sign*(2.5f+1.65f*j),.013f,0},{.92f,.015f,.085f},White);
-                site.Box({0,.013f,sign*(2.5f+1.65f*j)},{.085f,.015f,.92f},White);
-            }
-            for (int j=0;j<5;++j) {
-                site.Box({sign*(8.1f+1.42f*j),.009f,0},{.79f,.019f,.075f},White);
-                site.Box({0,.009f,sign*(8.1f+1.42f*j)},{.075f,.019f,.79f},White);
-            }
+        const auto taxi=Car(scene,street::Yellow),van=Car(scene,Blue);
+        // Reuse four immutable paints, including the two downtown cars.
+        const std::array<ObjectId,4> paint{taxi,van,cars[2],cars[3]};
+        for (unsigned i=0;i<express.size();++i) {
+            express[i]=i<2?paint[i]:scene.AddModel(scene.GetObject(paint[(i+i/4)%4]).Model);
         }
-        for (int i=-4;i<=4;++i) {
-            site.Box({4.4f,.026f,i*.53f},{1.71f,.014f,.29f},White);
-            site.Box({i*.53f,.026f,4.4f},{.29f,.014f,1.71f},White);
-        }
-        // Each marked lane has its own stop line, not a stripe across the opposing lane.
-        for (float s:{-1.f,1.f}) {
-            site.Box({s*5.18f,.01f,-s*1.25f},{.105f,.016f,2.09f},White);
-            site.Box({s*1.25f,.01f,s*5.18f},{2.09f,.016f,.105f},White);
-            Station(site,0,s*9,Saffron);
-            Station(site,1,s*9,Lake);
-        }
-        for (int j=0;j<13;++j) {
-            const float p=-7.5f+j*.87f;
-            if (p<-2.8f || p>2.8f) site.Cylinder({p,.123f,4.4f},.087f,.02f,Plum);
-            site.Cylinder({4.4f,.123f,3.19f+j*.81f},.087f,.02f,Teal);
-        }
-        for (std::size_t i=0;i<poles.size();++i) {
-            auto p=poles[i];
-            const float h=i>=4?1.76f:2.52f;
-            site.Cylinder({p.X,h*.5f,p.Z},.08f,h,Ink,.38f);
-            site.Box({p.X,h,p.Z},{.69f,.78f,.66f},Ink,.07f);
-            lamps[i]=scene.AddModel(green);
-            stops[i]=scene.AddModel(red);
-        }
-        site.BatchColors();
-        district=site.Add(scene,"District");
-        cars={Shuttle(scene,Saffron),Shuttle(scene,Lake),Car(scene,White),Car(scene,Coral)};
-        const auto head=Solid(MakeSphere(.196f,12,4),{.84f,.53f,.33f,1});
-        const auto legs=Solid(MakeCapsule(.098f,.72f,10,3),Ink);
-        const auto hair=Solid(MakeSphere(.199f,12,4),{.082f,.037f,.018f,1});
-        for (auto color:{Saffron,Lake,Teal,Plum}) {
-            const auto coat=Solid(MakeCapsule(.232f,.79f,12,4),color);
+        std::optional<coach::Outfit> outfit;
+        ModelHandle legs;
+        if (detailed) outfit.emplace();
+        else legs=Solid(MakeCapsule(.098f,.72f,10,3),Ink);
+        const std::array coats{Commuter(Saffron,0,detailed),Commuter(Lake,1,detailed),
+                              Commuter(Teal,2,detailed),Commuter(Plum,3,detailed)};
+        for (std::size_t group=0;group<coats.size();++group) {
             for (int i=0;i<2;++i) {
-                auto walker=scene.CreateObject("Commuter");
-                walkers.push_back(walker);
-                scene.AddModel(head,{{0,1.42f,0}},walker);
-                scene.AddModel(hair,{{-.032f,1.525f,0},{},{1,.7f,1}},walker);
-                scene.AddModel(coat,{{0,.92f,0}},walker);
-                for (float side:{-1.f,1.f}) {
-                    feet.push_back(scene.AddModel(legs,{},walker));
-                    scene.AddModel(coat,{{0,.9f,side*.242f},{},{.3f,.75f,.3f}},walker);
+                const auto& coat=coats[(group+(detailed && i?2:0))%coats.size()];
+                const auto walker=detailed?scene.CreateObject("Commuter"):scene.AddModel(coat);
+                if (detailed) {
+                    auto& pose=gait[walkers.size()];
+                    pose.Attach(scene,walker,coat,*outfit);
+                    for (auto shoe:pose.shoes) feet.push_back(shoe);
+                } else {
+                    scene.SetName(walker,"Commuter");
+                    for (int j=0;j<2;++j) feet.push_back(scene.AddModel(legs,{},walker));
                 }
+                walkers.push_back(walker);
+                scene.SetUserKey(walker,"passenger."+std::to_string(walkers.size()));
             }
+        }
+        for (unsigned i=0;i<locals.size();++i) {
+            auto& local=locals[i];
+            const auto& coat=coats[i%coats.size()];
+            if (detailed) {
+                local.body=scene.CreateObject("Sidewalk pedestrian");
+                local.gait.Attach(scene,local.body,coat,*outfit);
+            } else {
+                local.body=scene.AddModel(coat);
+                scene.SetName(local.body,"Sidewalk pedestrian");
+                for (auto& foot:local.legs) foot=scene.AddModel(legs,{},local.body);
+            }
+        }
+        if (surfaceModel) {
+            surfaces=scene.AddModel(std::move(surfaceModel));
+            scene.SetUserKey(surfaces,"street.surfaces");
+        }
+        if (detailed) {
+            skyline=street::Skyline(scene);
+            scene.SetVisible(skyline,false);
         }
         Update(scene);
     }
@@ -195,16 +338,62 @@ struct Junction {
         auto between=[&](Vec3 a,Vec3 b) {
             return commit?b:Vec3{std::lerp(a.X,b.X,float(fraction)),0,std::lerp(a.Z,b.Z,float(fraction))};
         };
-        for (std::size_t i=0;i<cars.size();++i) {
-            const auto p=between(vehicles[i],transit.Roads.Vehicles()[i].Position);
+        if (autoFrame && view==View::Transfer) FrameRoutes(scene.MainCamera,transit.Tick+fraction-1);
+        std::array<Transit::Pair,2> seats;
+        auto busHeadings=headings;
+        for (unsigned i=0;i<cars.size();++i) {
+            const auto& vehicle=transit.Roads.Vehicles()[i];
+            const auto p=between(vehicles[i],vehicle.Position);
+            float heading=transit.Heading(i);
+            if (i<2) {
+                heading=std::lerp(headings[i],heading,float(fraction));
+                busHeadings[i]=heading;
+                seats[i]=Transit::Seats(p,heading);
+            } else if (commit && scene.GetObject(cars[i]).Visible==bool(vehicle.ArrivalTick))
+                scene.SetVisible(cars[i],!vehicle.ArrivalTick);
             if (commit) vehicles[i]=p;
-            scene.SetTransform(cars[i],{p,studio::Rotate({0,1,0},-float(i)*studio::Pi*.5f)});
+            scene.SetTransform(cars[i],{p,studio::Rotate({0,1,0},-heading)});
+        }
+        doors.Update(scene,transit,fraction);
+        for (unsigned i=0;i<express.size();++i) {
+            const auto& car=transit.Outer.Roads.Vehicles()[i];
+            const auto p=between(positions[i],car.Position);
+            if (commit) {
+                positions[i]=p;
+                if (scene.GetObject(express[i]).Visible==bool(car.ArrivalTick))
+                    scene.SetVisible(express[i],!car.ArrivalTick);
+            }
+            const float dir=Boulevards::Direction(i);
+            const float heading=Boulevards::Vertical(i)?-dir*studio::Pi*.5f:dir<0?studio::Pi:0;
+            scene.SetTransform(express[i],{p,studio::Rotate({0,1,0},heading)});
+        }
+        for (unsigned i=0;i<locals.size();++i) {
+            auto& local=locals[i];
+            auto p=between(local.last,transit.Sidewalks.People()[i].Position);
+            const auto dx=p.X-local.last.X,dz=p.Z-local.last.Z;
+            const auto delta=transit.Tick?std::hypot(dx,dz):0.f;
+            const auto heading=!transit.Tick?0.f:delta>.0001f?std::atan2(-dz,dx):local.heading;
+            const auto distance=transit.Tick?local.distance+delta:0.f;
+            if (commit) { local.last=p; local.distance=distance; local.heading=heading; }
+            p.Y=.113f;
+            const float size=.87f+.035f*(i%5);
+            scene.SetTransform(local.body,{p,studio::Rotate({0,1,0},heading),{size,size,size}});
+            if (look>=StopLook::C) {
+                local.gait.Pose(scene,distance*5.4f/size,delta>=.0001f,false);
+                continue;
+            }
+            for (int j=0;j<2;++j) {
+                const float side=j?1.f:-1.f;
+                const float angle=delta<.0001f?0:side*.38f*std::sin(distance*5.4f);
+                scene.SetTransform(local.legs[j],{{.33f*std::sin(angle),.36f,side*.11f},
+                                   studio::Rotate({0,0,1},angle)});
+            }
         }
         for (std::size_t i=0;i<walkers.size();++i) {
             auto& g=transit.Groups[i/2];
-            auto p=between(last[i],g.Positions[i%2]);
             if (commit) riding[i/2]=g.Mode==Stage::Riding;
             const bool seated=riding[i/2];
+            auto p=seated?seats[i/2][i%2]:between(last[i],g.Positions[i%2]);
             const auto dx=p.X-last[i].X,dz=p.Z-last[i].Z;
             auto moved=std::hypot(dx,dz);
             float facing=yaw[i],phase=stride[i];
@@ -212,16 +401,24 @@ struct Junction {
                 facing=i<2?0:i<4?-studio::Pi*.5f:studio::Pi;
                 phase=0;
                 moved=0;
-            } else if (seated) facing=i<2?-studio::Pi*.5f:studio::Pi;
+            } else if (seated) facing=-busHeadings[i/2]-Transit::Quarter;
             else if (moved>.001f) {
                 facing=std::atan2(-dz,dx);
                 phase+=moved*5.4f;
             }
             if (commit) { last[i]=p; yaw[i]=facing; stride[i]=phase; }
-            const auto across=i<2 || (i>=4 && i<6)?std::abs(p.Z):std::abs(p.X);
+            // The drop-off platform is perpendicular to the boarding one.
+            const bool droppedOff=i<4 && transit.Roads.Vehicles()[i/2].ArrivalTick;
+            const bool horizontal=i<4?(i<2)!=droppedOff:i<6;
+            const auto across=horizontal?std::abs(p.Z):std::abs(p.X);
             p.Y=across>=2.6f?.113f:.028f;
-            if (i<4 && across<2.6f) p.Y=.11f+.47f*std::clamp((2.6f-across)/1.35f,0.f,1.f);
+            if (seated) p.Y=.58f;
+            else if (i<4 && across<2.6f) p.Y=.11f+.47f*std::clamp((2.6f-across)/1.35f,0.f,1.f);
             scene.SetTransform(walkers[i],{p,studio::Rotate({0,1,0},facing)});
+            if (look>=StopLook::C) {
+                gait[i].Pose(scene,phase,moved>=.001f,seated);
+                continue;
+            }
             for (int j=0;j<2;++j) {
                 const auto side=j?1.f:-1.f;
                 const float angle=seated?1.14f:moved<.001f?0:side*.38f*std::sin(phase);
@@ -230,17 +427,12 @@ struct Junction {
             }
         }
         if (!commit) return;
+        headings=busHeadings;
         tick=transit.Tick;
         aboard=transit.Count(Stage::Riding);
         arrived=transit.Count(Stage::Done);
         motor=transit.Departed && !transit.Roads.Vehicles()[0].ArrivalTick;
-        for (unsigned i=0;i<poles.size();++i) {
-            const auto p=poles[i];
-            bool go=i<4?transit.Go(i%2):transit.WalkLight(int(i)-2);
-            const float h=i>=4?1.76f:2.52f;
-            scene.SetTransform(lamps[i],{{p.X,h+(go?.38f:0.f),p.Z}});
-            scene.SetTransform(stops[i],{{p.X,h+(go?0.f:.38f),p.Z}});
-        }
+        signals.Update(scene,transit);
     }
     void Step(Scene& scene) {
         if (tick==transit.Tick) transit.Step();
@@ -250,7 +442,7 @@ struct Junction {
     void Advance(Scene& scene,double seconds) {
         elapsed+=seconds;
         while (elapsed>=.1-1e-10) {
-            if (tick==Transit::EndTick) { transit=Transit{}; Update(scene); }
+            if (tick==Transit::EndTick) { transit.Reset(); Update(scene); }
             else Step(scene);
             elapsed=std::max(0.,elapsed-.1);
         }
@@ -259,7 +451,7 @@ struct Junction {
             Update(scene,elapsed/.1);
         }
     }
-    void Reset(Scene& scene) { elapsed=0; transit=Transit{}; Update(scene); }
+    void Reset(Scene& scene) { elapsed=0; autoFrame=true; transit.Reset(); Update(scene); }
 };
 
 struct Thermal {

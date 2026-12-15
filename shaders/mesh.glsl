@@ -332,6 +332,8 @@ vec3 rectangle_lighting(vec3 base,float metallic,float roughness,vec3 n,vec3 v,b
         vec3 nearest=center+r*clamp(dot(offset,r)/max(dot(r,r),1e-12),-1.0,1.0)+u*clamp(dot(offset,u)/max(dot(u,u),1e-12),-1.0,1.0);
         float d=length(world_position-nearest),range=rect_positions[i].w;
         if(d>=range||rect_colors[i].w<=0.0) {continue;}
+        // Entire emitter below the receiving plane. Skip both polygon integrals.
+        if(dot(offset,n)>=abs(dot(r,n))+abs(dot(u,n))) {continue;}
         vec3 points[4];points[0]=center-r-u;points[1]=center+r-u;points[2]=center+r+u;points[3]=center-r+u;
         float diffuse=polygon_irradiance(basis,points);vec3 value=base*diffuse;
 #if MINVEX_PBR
@@ -436,7 +438,14 @@ float shadow_depth(vec2 coord) {
 float shadow_relative_depth(vec2 coord,vec2 offset,vec2 plane) {
     vec2 sampleCoord=coord+offset;
     if (any(lessThan(sampleCoord,vec2(0))) || any(greaterThan(sampleCoord,vec2(1)))) {return 1.0;}
-    return shadow_depth(sampleCoord)-dot(plane,offset);
+    float depth=textureLod(sampler2D(shadow_texture,shadow_sampler),sampleCoord,0.0).r;
+    return depth-dot(plane,offset);
+}
+// Blend a quadratic B-spline with a wider box for subpixel shadow edges.
+// The comparison still runs on unfiltered depths.
+vec3 shadow_weights(float f) {
+    vec3 spline=vec3(.5*(.5-f)*(.5-f),.75-f*f,.5*(.5+f)*(.5+f));
+    return mix(vec3(1.0/3.0),spline,.68);
 }
 vec2 shadow_radius(float worldRadius) {
     vec2 radius=worldRadius*shadow_geometry.yz;
@@ -453,8 +462,15 @@ vec4 shadow_result(vec3 n,vec2 plane) {
         float depth=shadow_depth(coord),v=receiver<=depth ? 1.0:0.0;return vec4(v,1.0-v,v>.5 ? 1.0:depth,0);
     }
     if (shadow_options.x < 2.5) {
-        float sum=0.0;for (int y=-1;y<=1;++y) {for (int x=-1;x<=1;++x) {sum+=receiver<=shadow_depth(coord+vec2(float(x),float(y))*shadow_options.y) ? 1.0:0.0;}}
-        return vec4(sum/9.0,0,1,0);
+        vec2 sub=fract(coord/shadow_options.y)-.5;
+        vec3 wx=shadow_weights(sub.x),wy=shadow_weights(sub.y);
+        float sum=0.0;
+        for (int y=-1;y<=1;++y) {for (int x=-1;x<=1;++x) {
+            vec2 offset=(vec2(float(x),float(y))-sub)*shadow_options.y;
+            float depth=shadow_depth(coord+offset);
+            sum+=depth>=1.0 || receiver+dot(plane,offset)<=depth ? wx[x+1]*wy[y+1]:0.0;
+        }}
+        return vec4(sum,0,1,0);
     }
     // Orthographic raw depth is linear. An angular source grows with separation;
     // perspective PCSS's receiver/blocker division is intentionally absent.
@@ -605,7 +621,7 @@ void main() {
     if (needsNormal) {dp1=dFdx(world_position);dp2=dFdy(world_position);}
     vec2 shadow_plane=vec2(0);
     bool needsSunShadow=shadowDebug || (options.y<.5 && light_direction.w>0.0);
-    if (needsSunShadow && shadow_options.x>2.5 && shadow_geometry.w!=0.0) {
+    if (needsSunShadow && shadow_options.x>1.5 && (shadow_options.x<2.5 || shadow_geometry.w!=0.0)) {
         vec3 projected=shadow_position.xyz/shadow_position.w;
         vec3 sx=dFdx(projected),sy=dFdy(projected);
         vec2 ux=vec2(sx.x*.5,-sx.y*.5),uy=vec2(sy.x*.5,-sy.y*.5);
@@ -615,6 +631,15 @@ void main() {
             shadow_plane=vec2(sx.z*uy.y-sy.z*ux.y,ux.x*sy.z-uy.x*sx.z)/determinant;
         }
     }
+#if MINVEX_PBR
+    // Integrate the geometric normal variation over the pixel before discard.
+    // Cap the added GGX variance to retain the finish of polished bevels.
+    float variance=0.0;
+    if (pbr_options.z>.5) {
+        vec3 nx=dFdx(geometric),ny=dFdy(geometric);
+        variance=min(.018,.08*(dot(nx,nx)+dot(ny,ny)));
+    }
+#endif
     if (options.x >= 0.0 && albedo.a < options.x) {discard;}
     if (dot(section_plane.xyz,world_position)<section_plane.w ||
         (reflection_clip.y>.5 && world_position.y<reflection_clip.x)) {discard;}
@@ -644,12 +669,13 @@ void main() {
     if (dot(detailed,detailed)>1e-8) {n=normalize(detailed);}
     n*=gl_FrontFacing ? 1.0:-1.0;
     if (shadingNormalDebug) {frag_color=vec4(n*.5+.5,1);return;}
-    vec4 shadow=needsSunShadow ? shadow_result(n,shadow_plane) : vec4(1,0,1,0);
+    bool frontLit=needsSunShadow && dot(n,light_direction.xyz)>0.0;
+    vec4 shadow=(frontLit || shadowDebug) ? shadow_result(n,shadow_plane) : vec4(1,0,1,0);
     if (shadowDebug) {
         float value=debug_options.x<10.5 ? shadow.y:debug_options.x<11.5 ? shadow.z:debug_options.x<12.5 ? shadow.w:shadow.x;
         frag_color=vec4(vec3(value),1);return;
     }
-    shadow.x*=cloud_visibility(world_position,light_direction.xyz);
+    if (frontLit && shadow.x>0.0) {shadow.x*=cloud_visibility(world_position,light_direction.xyz);}
     vec3 direct_albedo=albedo.rgb;
     vec3 indirect=albedo.rgb*ambient_color.rgb;
 #if MINVEX_PBR
@@ -659,6 +685,10 @@ void main() {
             orm=textureGrad(sampler2D(metallic_roughness_texture,metallic_roughness_sampler),uv,duv1,duv2).rgb;
         }
         float metallic=clamp(pbr_options.x*orm.b,0.0,1.0),roughness=clamp((pbr_options.y*orm.g)*surfaceRoughness,.045,1.0);
+        if (variance>0.0) {
+            float alpha=roughness*roughness;
+            roughness=sqrt(sqrt(min(1.0,alpha*alpha+variance)));
+        }
         vec3 eye=debug_options.w>.5 ? view_direction.xyz:eye_position.xyz-world_position;
         vec3 v=dot(eye,eye)>.0000001 ? normalize(eye):n;
         vec3 diffuse=albedo.rgb*(1.0-metallic);
@@ -684,7 +714,7 @@ void main() {
             indirect=result;
         } else {
             Brdf brdf=prepare_brdf(albedo.rgb,metallic,roughness,n,v);
-            if (light_direction.w>0.0 && shadow.x>0.0) {
+            if (frontLit && shadow.x>0.0) {
                 result+=direct_brdf(brdf,n,v,light_direction.xyz)*light_color.rgb*light_direction.w*shadow.x;
             }
             for (int i=0;i<8;++i) {

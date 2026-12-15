@@ -5,36 +5,33 @@
 
 namespace wardrobe_fitting {
 using namespace lv;
-using Style=GarmentStyle;
 inline constexpr std::string_view WearerKey="fitting.wearer";
 inline constexpr std::array<const char*,4> SlotKeys{"fitting.top","fitting.bottom","fitting.shoes","fitting.accessory"};
 
 struct Choice {
     const char* Label;
     const char* File;
-    Style Pattern;
-    GarmentFabric Fabric=GarmentFabric::Standard;
 };
 
 inline constexpr std::array Tops{
-    Choice{"슬림 티","womens-fitted-t-shirt.glb",Style::FittedTee},
-    Choice{"폴로","low-poly-blue-polo-shirt.glb",Style::CrewNeckTee},
-    Choice{"후디","white-hoodie.glb",Style::Hoodie},
-    Choice{"셔츠","black-dress-shirt.glb",Style::DressShirt}};
+    Choice{"슬림 티","womens-fitted-t-shirt.glb"},
+    Choice{"폴로","low-poly-blue-polo-shirt.glb"},
+    Choice{"후디","white-hoodie.glb"},
+    Choice{"셔츠","black-dress-shirt.glb"}};
 inline constexpr std::array Bottoms{
-    Choice{"데님 치마","denim-mini-skirt.glb",Style::PleatedSkirt,GarmentFabric::BodyHugging},
-    Choice{"와이드진","baggy-wide-leg-jeans.glb",Style::WideLegJeans},
-    Choice{"데님 쇼츠","denim-shorts.glb",Style::GymShorts},
-    Choice{"롱스커트","long-maxi-skirt.glb",Style::PleatedSkirt}};
+    Choice{"데님 치마","denim-mini-skirt.glb"},
+    Choice{"와이드진","baggy-wide-leg-jeans.glb"},
+    Choice{"데님 쇼츠","denim-shorts.glb"},
+    Choice{"롱스커트","long-maxi-skirt.glb"}};
 inline constexpr std::array Shoes{
-    Choice{"스니커즈","white-leather-sneaker.glb",Style::Sneaker},
-    Choice{"하이힐","black-high-heel-shoe.glb",Style::HighHeel},
-    Choice{"워크부츠","leather-work-boot.glb",Style::Sneaker},
-    Choice{"맨발",nullptr,Style::Sneaker}};
+    Choice{"스니커즈","white-leather-sneaker.glb"},
+    Choice{"하이힐","black-high-heel-shoe.glb"},
+    Choice{"워크부츠","leather-work-boot.glb"},
+    Choice{"맨발",nullptr}};
 inline constexpr std::array Accessories{
-    Choice{"없음",nullptr,Style::BaseballCap},
-    Choice{"야구 모자","black-baseball-cap.glb",Style::BaseballCap},
-    Choice{"안경","black-frame-eyeglasses.glb",Style::Eyeglasses}};
+    Choice{"없음",nullptr},
+    Choice{"야구 모자","black-baseball-cap.glb"},
+    Choice{"안경","black-frame-eyeglasses.glb"}};
 inline constexpr std::array<std::span<const Choice>,4> Choices{Tops,Bottoms,Shoes,Accessories};
 inline constexpr std::array<const char*,4> SlotNames{"상의","하의","신발","액세서리"};
 inline constexpr std::array<const char*,4> MotionLabels{"서기","걷기","달리기","앉기"};
@@ -203,10 +200,7 @@ private:
         if (!choice.File) {
             if (id) { scene_.RemoveObject(id); id=NoObject; }
         } else {
-            GarmentSpec spec;
-            spec.Style=choice.Pattern;
-            spec.Source=assets_.LoadModel(sources_/choice.File);
-            spec.Fit.Fabric=choice.Fabric;
+            const auto spec=wardrobe::CatalogSpec(assets_,sources_,choice.File);
             if (id) { scene_.SetGarment(id,spec); }
             else {
                 id=scene_.WearGarment(rig_.Body,spec);

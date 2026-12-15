@@ -7,6 +7,9 @@
 #ifdef MINVEX_CHECK_LAB
 #include "LabScene.h"
 #endif
+#ifdef MINVEX_CHECK_STOP
+#include "SmartStop.h"
+#endif
 #ifdef MINVEX_CHECK_SITE
 #include "SiteScene.h"
 #endif
@@ -253,7 +256,7 @@ public:
         Measure("bodyChest",initial.BodyCm);
         Measure("mediumEase",initial.EaseCm.value());
         Measure("hipEase",lv::MeasureGarment(scene.GetObject(b.Pants).Model).Hips.EaseCm.value());
-        Measure("matchedPants",room.ClosestSize(scene,17,true).value());
+        Measure("matchedPants",room.ClosestSize(scene,fitting::HipEaseCm,true).value());
         const auto first=Capture(scene,"studio-fitting");
         room.Pin(scene);
         const auto frozen=scene.GetClothSurface(room.A().Top);
@@ -439,7 +442,15 @@ public:
     void Rack() {
         current_="rack";
         lv::Scene scene;
-        const auto id=rack::Build(scene);
+        const auto hall=rack::Build(scene);
+        const auto id=hall.rack;
+        const auto lit=[&] {
+            return double(std::ranges::count_if(hall.blades,[&](auto led) {
+                return scene.GetMaterial(led,0).BaseColor==rack::Ice;
+            }));
+        };
+        Measure("centralBlades",lit());
+        Measure("frameMargin",FrameMargin(scene,hall.deck));
         const auto position=[&] { return scene.GetWorldTransform(id).TransformPoint({}); };
         const auto start=position();
         const auto first=Capture(scene,"rack-ready");
@@ -452,7 +463,23 @@ public:
         Measure("returnError",Distance(position(),start));
         if (!tool.Redo()) throw std::runtime_error("Missing rack redo.");
         Measure("placementError",Distance(position(),{1.5f,0,0}));
-        Measure("changedPixels",static_cast<double>(Changed(first,Capture(scene,"rack-placed"))));
+        hall.Apply(scene,10,false,0);
+        Measure("fullBlades",lit());
+        const auto placed=Capture(scene,"rack-placed");
+        Measure("changedPixels",double(Changed(first,placed)));
+        hall.Apply(scene,10,true,0);
+        Measure("failedFeedBlades",lit());
+        Measure("faultPixels",double(Changed(placed,Capture(scene,"rack-failover"))));
+        tool.Begin(id,lv::GizmoMode::Translate,lv::GizmoAxis::X);
+        tool.SnapToPoint({-.75f,0,0});
+        hall.Apply(scene,10,false,0);
+        Measure("misalignedBlocked",lit()==0 && rack::Dock({{0,.1f,0}})<0 &&
+                rack::Dock({{},studio::Rotate({0,1,0},studio::Pi)})<0 &&
+                rack::Dock({{},{},{1.25f,1,1}})<0);
+        tool.SnapToPoint({-1.5f,0,0});
+        tool.Commit();
+        hall.Apply(scene,10,false,0);
+        Measure("leftFeedBlades",lit());
     }
 #endif
 
@@ -460,7 +487,7 @@ public:
     void Geometry() {
         current_="geometry";
         lv::Scene scene;
-        const auto unit=cooling::Build(scene);
+        auto unit=cooling::Build(scene);
         std::set<lv::ModelHandle> models;
         float pitchError=0;
         const auto position=[&](lv::ObjectId id) { return scene.GetWorldTransform(id).TransformPoint({}); };
@@ -475,13 +502,32 @@ public:
         Measure("finCount",static_cast<double>(unit.fins.size()));
         Measure("finModels",static_cast<double>(models.size()));
         Measure("finPitchError",pitchError);
-        const auto start=position(unit.pipe);
+        auto& circuit=unit.state;
+        const auto initial=circuit.hot;
+        circuit.Advance(4);
+        unit.Update(scene);
+        Measure("steadyError",std::abs(circuit.hot-initial));
         const auto first=Capture(scene,"geometry-ready");
-        unit.Lift(scene,1);
-        Measure("loopLift",position(unit.pipe).Y-start.Y);
-        Measure("changedPixels",static_cast<double>(Changed(first,Capture(scene,"geometry-open"))));
-        unit.Lift(scene,0);
-        Measure("reseatError",Distance(position(unit.pipe),start));
+        circuit.pump=false;
+        circuit.Advance(8);
+        unit.Update(scene);
+        Measure("stallTemp",circuit.hot);
+        Measure("stallFlow",circuit.flow);
+        const auto indicators=[&](studio::Color color) {
+            return std::ranges::all_of(unit.arrows,[&](auto id) {return scene.GetMaterial(id,0).BaseColor==color;});
+        };
+        Measure("stallAlarm",circuit.Alert() && indicators(unit.FlowOff));
+        Measure("changedPixels",static_cast<double>(Changed(first,Capture(scene,"geometry-stall"))));
+        auto prolonged=circuit;
+        prolonged.Advance(4);
+        Measure("cutoff",prolonged.tripped && prolonged.Input()==0 && prolonged.hot<=67.1);
+        circuit.pump=true;
+        circuit.Advance(16);
+        unit.Update(scene);
+        Measure("restoredTemp",circuit.hot);
+        Measure("restoredFlow",circuit.flow);
+        Measure("coolingRestored",!circuit.Alert() && indicators(unit.FlowOn));
+        Capture(scene,"geometry-recovery");
     }
 #endif
 
@@ -492,6 +538,7 @@ public:
         datacenter::Room room(scene);
         Measure("rackCount",static_cast<double>(room.racks.size()));
         Measure("idleTemp",room.temperature);
+        Measure("idleSource",room.hottest==4 && room.maximum==25);
         const auto start=Capture(scene,"dc-idle");
         room.clock.Seek(1);
         room.clock.Record({"pick","D",1});
@@ -514,6 +561,26 @@ public:
         Measure("peakAlarm",room.Alert());
         Measure("peakBar",scene.GetObject(room.bars[1]).LocalTransform.Scale.Y);
         const auto peak=Capture(scene,"dc-peak");
+        // The red plume in the actual framebuffer must be centered on B.
+        // Stay above the outlets to exclude the red power bar and fascia.
+        const auto plumeError=[](const lv::Scene& view,lv::ObjectId rack,const Pixels& pixels) {
+            const auto world=view.GetWorldTransform(rack);
+            const auto project=[&](float y) {
+                return lv::WorldToScreen(view.MainCamera,{Width,Height},world.TransformPoint({0,y,0}));
+            };
+            const int bottom=std::clamp(int(project(1.373f).Y),0,Height);
+            int count=0;
+            double sum=0;
+            for (int y=0;y<bottom;++y) for (int x=0;x<Width;++x) {
+                const auto i=4*(x+y*Width);
+                if (pixels[i]>45 && pixels[i]>2*std::max(pixels[i+1],pixels[i+2])) {
+                    sum+=x+.5;
+                    ++count;
+                }
+            }
+            return count>=120 ? std::abs(sum/count-project(1.94f).X) : double(Width);
+        };
+        const auto peakError=plumeError(scene,room.racks[1],peak);
         Measure("changedPixels",static_cast<double>(Changed(start,peak)));
         room.Apply(room.clock.Advance(4));
         Measure("recoveryTemp",room.temperature);
@@ -526,6 +593,40 @@ public:
         Measure("cameraError",Distance(scene.MainCamera.Position,camera));
         Measure("simulationError",std::abs(phase-room.FanAngle()));
         Measure("rewindPixels",static_cast<double>(Changed(peak,Capture(scene,"dc-rewind"))));
+        // Reposition B to rule out an emitter or alarm fixed to a world-space
+        // pitch. Check all six attachments through both threshold crossings.
+        auto transform=scene.GetObject(room.racks[1]).LocalTransform;
+        transform.Position.Z+=.4f;
+        scene.SetTransform(room.racks[1],transform);
+        double alignment=0;
+        bool sync=true;
+        for (const auto time : {0.,1.,2.79,2.8,4.,5.5,5.51,8.,4.}) {
+            const auto frame=room.clock.Seek(time);
+            room.Apply(frame);
+            const auto index=time==0 ? 4u : 1u;
+            const auto alarm=scene.FindObjectByUserKey("alarm");
+            sync&=room.hottest==index && scene.GetObject(alarm).Parent==room.racks[index] &&
+                  room.Alert()==(time>=2.8 && time<=5.5);
+            for (std::size_t i=0;i<room.racks.size();++i) {
+                const auto actual=scene.GetWorldTransform(room.outlets[i]).TransformPoint({});
+                const auto expected=scene.GetWorldTransform(room.racks[i]).TransformPoint({0,1.373f,0});
+                alignment=std::max(alignment,Distance(actual,expected));
+                const auto color=lv::MapColor(frame.Values.at("temp"+datacenter::Name(i)),datacenter::Temperatures);
+                sync&=scene.GetMaterial(room.outlets[i],0).BaseColor==color &&
+                      scene.GetMaterial(room.bars[i],0).BaseColor==color;
+            }
+        }
+        Measure("outletError",alignment);
+        Measure("thermalSync",sync);
+        lv::Scene dense;
+        datacenter::Room cloud(dense,true);
+        cloud.Apply(cloud.clock.Seek(4));
+        std::size_t points=0;
+        for (auto outlet:cloud.outlets)
+            points+=dense.GetObject(outlet).Model->Meshes.front().Primitives.front().Geometry.Vertices.size()/6;
+        Measure("exhaustPoints",double(points));
+        const auto denseError=plumeError(dense,cloud.racks[1],Capture(dense,"dc-dense"));
+        Measure("plumeError",std::max(peakError,denseError));
     }
 #endif
 
@@ -540,16 +641,35 @@ public:
         Measure("doors",double(building.upper.Doors.size()+building.lower.Doors.size()));
         Measure("treeCount",building.trees);
         Measure("tileCredit",!building.credit.empty());
-        const auto position=[&]{return scene.GetWorldTransform(building.upper.Windows.front()).TransformPoint({});};
-        auto start=position();
-        const auto first=Capture(scene,"site-assembled");
-        auto margin=std::min(FrameMargin(scene,building.base),FrameMargin(scene,building.upper.Root));
-        building.Separate(scene,1);
-        Measure("frameMargin",std::min(margin,FrameMargin(scene,building.upper.Root)));
-        Measure("storeyLift",position().Y-start.Y);
-        Measure("changedPixels",double(Changed(first,Capture(scene,"site-separated"))));
-        building.Separate(scene,0);
-        Measure("siteReset",Distance(start,position()));
+        Measure("frameMargin",std::min(FrameMargin(scene,building.base),FrameMargin(scene,building.upper.Root)));
+        site::Microgrid time;
+        time.Advance(240);
+        building.Apply(scene,time);
+        Measure("noonPv",time.Sample().solar);
+        Measure("noonExport",-time.Sample().grid);
+        const auto first=Capture(scene,"site-noon");
+        const auto shade=scene.GetObject(building.shades).LocalTransform.Scale.Z;
+        time.cloudy=true;
+        time.charging=true;
+        building.Apply(scene,time);
+        Measure("shadeRetraction",shade-scene.GetObject(building.shades).LocalTransform.Scale.Z);
+        Measure("cloudImport",time.Sample().grid);
+        Measure("batteryDelivery",-time.Sample().battery);
+        Capture(scene,"site-charging");
+        const auto initial=time.energy;
+        double error=0;
+        for (int step=0;step<480;++step) {
+            const auto flow=time.Sample();
+            const auto previous=time.energy;
+            time.Advance(1);
+            const double balance=flow.grid+flow.solar-flow.demand-(time.energy-previous)*60.;
+            error=std::max(error,std::abs(balance));
+        }
+        Measure("balanceError",error);
+        Measure("energyDelivered",initial-time.energy);
+        building.Apply(scene,time);
+        Measure("nightLighting",scene.GetMaterial(building.lamps,0).EmissiveStrength);
+        Measure("changedPixels",double(Changed(first,Capture(scene,"site-night"))));
     }
 #endif
 
@@ -558,38 +678,105 @@ public:
         current_="junction";
         lv::Scene scene;
         lab::Junction city(scene);
-        Measure("frameMargin",FrameMargin(scene,city.district));
+        using View=lab::Junction::View;
+        Measure("frameMargin",FrameMargin(scene,city.signals.platforms));
+        Measure("signalHeads",double(city.signals.headCount));
+        Measure("outerVehicles",double(city.express.size()));
         auto& trip=city.transit;
         const auto first=Capture(scene,"junction-start");
+        auto opening=[&](int i) {
+            return (i%2?1.f:-1.f)*scene.GetObject(city.doors.panels[i]).LocalTransform.Position.X-.71f;
+        };
+        auto bus=[&](int i) {return scene.GetObject(city.cars[i]).LocalTransform.Position;};
+        float closureError=0;
+        float routeMargin=Height;
+        double seatError=0;
         unsigned frames=0,moving=0;
         auto until=[&](unsigned tick) {
             while (frames<tick*6) {
                 auto walker=[&] {return scene.GetObject(city.walkers.front()).LocalTransform.Position.X;};
-                const auto x=walker();
+                const auto previousX=walker();
+                const std::array before{bus(0),bus(1)};
+                const std::array doorBefore{opening(0),opening(1),opening(2),opening(3)};
                 city.Advance(scene,1./60);
-                if (frames<60 && walker()>x) ++moving;
+                for (int i=0;i<2;++i) {
+                    const auto world=scene.GetWorldTransform(city.cars[i]);
+                    if (city.view==View::Transfer) {
+                        for (float x:{-2.16f,2.16f}) for (float z:{-1.f,1.f}) for (float y:{0.f,2.5f}) {
+                            const auto p=lv::WorldToScreen(scene.MainCamera,{Width,Height},world.TransformPoint({x,y,z}));
+                            routeMargin=std::min({routeMargin,p.X,p.Y,Width-p.X,Height-p.Y});
+                        }
+                    }
+                    if (city.riding[i]) for (int j=0;j<2;++j) {
+                        const auto p=scene.GetObject(city.walkers[2*i+j]).LocalTransform.Position;
+                        seatError=std::max(seatError,Distance(p,world.TransformPoint({j?.71f:-.71f,.58f,0})));
+                    }
+                    if (Distance(before[i],bus(i))>.001)
+                        closureError=std::max({closureError,std::abs(doorBefore[2*i]),std::abs(doorBefore[2*i+1]),
+                                             std::abs(opening(2*i)),std::abs(opening(2*i+1))});
+                    if (city.tick==trip.Tick && trip.Go(i)!=(city.signals.main[i]==lab::street::Aspect::Go))
+                        throw std::runtime_error("Signal head and route permission differ.");
+                }
+                if (frames<60 && walker()>previousX) ++moving;
+                if (city.tick==trip.Tick) {
+                    for (const auto& group:city.signals.circuits) {
+                        const auto phase=unsigned(group.current.value());
+                        if (scene.GetMaterial(group.lamps,0).BaseColor!=lab::street::Signals::tints[phase] ||
+                            scene.GetObject(group.lamps).LocalTransform.Position.Y!=(1-int(phase))*.55f)
+                            throw std::runtime_error("Signal lamp tint or position differs from its phase.");
+                    }
+                    for (int i=0;i<4;++i) {
+                        const auto& sign=city.signals.walkers[i];
+                        const int walk=trip.WalkLight(i/2+2);
+                        if (Distance(scene.GetObject(sign.icons[walk]).LocalTransform.Position,sign.face)>.001 ||
+                            Distance(scene.GetObject(sign.icons[!walk]).LocalTransform.Position,sign.inside)>.001)
+                            throw std::runtime_error("Pedestrian signal differs from crossing permission.");
+                    }
+                }
                 ++frames;
                 if (city.tick!=frames/6) throw std::runtime_error("Transit simulation clock drifted.");
             }
         };
         until(25);
+        Measure("doorOpening",std::min({opening(0),opening(1),opening(2),opening(3)}));
+        city.SetView(scene,View::Curb);
         Capture(scene,"junction-board");
+        until(45);
+        Capture(scene,"junction-curb");
+        city.SetView(scene,View::Transfer);
         until(55);
         Measure("changedPixels",double(Changed(first,Capture(scene,"junction-crossing"))));
+        city.SetView(scene,View::District);
+        Measure("gridMargin",FrameMargin(scene,city.district));
+        Capture(scene,"junction-grid");
+        city.SetView(scene,View::Transfer);
         until(95);
+        Capture(scene,"junction-split");
+        until(200);
+        Capture(scene,"junction-park");
+        until(243);
+        Capture(scene,"junction-tower");
+        until(373);
+        Capture(scene,"junction-return");
+        until(405);
         Capture(scene,"junction-transfer");
         until(lab::Transit::EndTick);
         Capture(scene,"junction-arrival");
         Measure("population",double(city.walkers.size()));
         Measure("travelGroups",double(trip.Groups.size()));
         Measure("peakPassengers",trip.PeakPassengers);
-        Measure("rideDistance",std::min(trip.Groups[0].MetersRidden,trip.Groups[1].MetersRidden));
+        Measure("parkRide",trip.Groups[0].MetersRidden);
+        Measure("towerRide",trip.Groups[1].MetersRidden);
+        Measure("routeMargin",routeMargin);
+        Measure("seatError",seatError);
         Measure("pedestrianCrossings",trip.Crossed);
         Measure("completedTrips",trip.Count(lab::Transit::Stage::Done));
         Measure("walkingFramesInFirstSecond",moving);
         Measure("roadConflicts",trip.Conflicts);
-        Measure("crossings",double(std::ranges::count_if(trip.Roads.Crossings(),
-            [](auto c){return c.Node%3==1;})));
+        Measure("outerCrossings",trip.Outer.Passed());
+        Measure("sidewalkArrivals",trip.Sidewalks.Stats().Arrived);
+        Measure("doorTravelError",closureError);
+        Measure("crossings",trip.Passed());
         city.Reset(scene);
         Measure("rewindPixels",double(Changed(first,Capture(scene,"junction-reset"))));
     }
@@ -604,6 +791,111 @@ public:
         const auto volume=Capture(scene,"thermal-volume");
         heat.Section(scene,true);
         Measure("changedPixels",double(Changed(volume,Capture(scene,"thermal-slice"))));
+    }
+#endif
+#ifdef MINVEX_CHECK_STOP
+    void SmartStop(const Path& executable) {
+        current_="smartstop";
+        const auto folder=executable.parent_path()/"stop";
+        using enum lv::RuleState;
+        using Look=lab::StopLook;
+        std::array<Pixels,2> previous;
+        unsigned matched=0,events=0,arrivals=0,conflicts=0,loads=0,readable=0,colors=0,alerts=0;
+        for (const auto look : {Look::A,Look::B,Look::C,Look::D}) {
+            lv::Scene scene;
+            stop::Station station(scene);
+            station.Appearance(look,folder/"surfaces.glb");
+            auto& city=*station.city;
+            if (city.look!=look) throw std::runtime_error("Missing stop appearance: "+city.lookError);
+            if (look==Look::A) Measure("lightPackLoads",city.surfaces!=lv::NoObject);
+            loads+=city.surfaces!=lv::NoObject;
+            station.Open(folder/"temperature.csv",false);
+            const auto lamp=scene.FindObjectByUserKey("stop.warning");
+            const std::string variant(1,char('A'+int(look)));
+            // Decode actual linear RGB samples at each segment centre. Merely
+            // inspecting the material would miss occlusion by a misplaced lamp.
+            auto readSign=[&](const Pixels& pixels,std::array<int,3> expected) {
+                const auto body=scene.GetWorldTransform(scene.FindObjectByUserKey("stop.temperature"));
+                auto pixel=[&](float x,float y) {
+                    const auto p=lv::WorldToScreen(scene.MainCamera,{Width,Height},body.TransformPoint({x,y,.114f}));
+                    if (p.X<1 || p.Y<1 || p.X>=Width-1 || p.Y>=Height-1)
+                        throw std::runtime_error("Temperature display out of view.");
+                    return (int(p.Y)*Width+int(p.X))*4;
+                };
+                auto lit=[&](float x,float y) {
+                    const auto index=pixel(x,y);
+                    return std::max(pixels[index],pixels[index+1])>40;
+                };
+                // Check the red plaque and the white stem, gap and dot of '!'.
+                auto red=[&](float x,float y) {
+                    const auto j=pixel(x,y);
+                    return pixels[j]>60 && pixels[j]>3*pixels[j+1] && pixels[j]>3*pixels[j+2];
+                };
+                auto white=[&](float x,float y) {
+                    const auto j=pixel(x,y);
+                    return std::min({pixels[j],pixels[j+1],pixels[j+2]})>120;
+                };
+                const bool plaque=red(-.43f,.46f) && red(.35f,.46f);
+                if (station.state==Warning ?
+                    plaque && white(-.534f,.502f) && red(-.534f,.416f) && white(-.534f,.376f) :
+                    !plaque) ++alerts;
+                if (lit(-.538f,0)!=(station.state!=Normal)) return;
+                if (lit(.027f,-.145f)!=(station.state!=Unknown)) return;
+                // The middle bar of the first digit is lit for 2, 3 and '-'.
+                const auto center=pixel(-.305f,0);
+                const int r=pixels[center],g=pixels[center+1],b=pixels[center+2];
+                if (station.state==Warning ? r>2*g && r>2*b :
+                    station.state==Normal ? g>2*r && b>2*r : r>g && 2*g>=r && g>2*b) ++colors;
+                for (int digit=0;digit<3;++digit) {
+                    const float x=-.305f+.206f*digit+(digit==2?.043f:0);
+                    int mask=0;
+                    constexpr int dx[]{0,1,1,0,-1,-1,0},dy[]{2,1,-1,-2,-1,1,0};
+                    for (int bit=0;bit<7;++bit)
+                        if (lit(x+.073f*dx[bit],.073f*dy[bit])) mask|=1<<bit;
+                    if (mask!=expected[digit]) return;
+                }
+                ++readable;
+            };
+            unsigned frame=0;
+            auto until=[&](unsigned end,lv::RuleState expected,double temperature) {
+                while (frame<end) {
+                    city.Advance(scene,1./60);
+                    ++frame;
+                }
+                station.Poll(frame/60.);
+                const float strength=scene.GetMaterial(lamp,0).EmissiveStrength;
+                if (station.state==expected && station.sample.TempC==temperature &&
+                    strength==(expected==Warning?3.f:expected==Normal?0.f:1.1f)) ++matched;
+            };
+            until(0,Normal,29.8);
+            until(60,Warning,30);
+            until(120,Warning,31.2);
+            for (int i=0;i<2;++i) {
+                if (!i) until(150,Warning,31.2);
+                else until(270,Normal,29.4);
+                const auto label=variant+(i?"-normal":"-hot");
+                auto image=Capture(scene,"stop-"+label);
+                readSign(image,i?std::array{91,111,102}:std::array{79,6,91}); // 29.4 / 31.2
+                if (look!=Look::A) Measure(label+"-delta",double(Changed(previous[i],image)));
+                previous[i]=std::move(image);
+            }
+            until(366,Unknown,29.4);
+            readSign(Capture(scene,"stop-"+variant+"-late"),{64,64,64});
+            until(426,Warning,30.4);
+            readSign(Capture(scene,"stop-"+variant+"-recovered"),{79,63,102});
+            events+=unsigned(station.transitions);
+            while (frame++<lab::Transit::EndTick*6) city.Advance(scene,1./60);
+            arrivals+=city.arrived;
+            conflicts+=city.transit.Conflicts;
+        }
+        Measure("packLoads",loads);
+        Measure("matchedStates",matched);
+        Measure("readableSigns",readable);
+        Measure("stateColors",colors);
+        Measure("heatAlerts",alerts);
+        Measure("events",events);
+        Measure("arrivals",arrivals);
+        Measure("conflicts",conflicts);
     }
 #endif
     void Survey() {
@@ -687,6 +979,9 @@ int Run(const Path& output,const Path& executable) {
 #ifdef MINVEX_CHECK_LAB
         checks.Junction();
         checks.Thermal();
+#endif
+#ifdef MINVEX_CHECK_STOP
+        checks.SmartStop(executable);
 #endif
         checks.Fitting(executable);
         checks.Vehicle(false);

@@ -7,6 +7,11 @@
 #include <numeric>
 
 namespace lv::detail {
+float GradedRadius(float bodyRadius,float width,float ease) {
+    const float delta = (bodyRadius+ease)*(width-1);
+    return bodyRadius + (delta >= 0 ? ease+delta : std::max(.005f,ease*std::exp(delta/ease)));
+}
+
 namespace {
 constexpr float Pi = std::numbers::pi_v<float>;
 constexpr unsigned Sides = 32;
@@ -117,12 +122,8 @@ struct PatternBuilder {
 };
 
 GarmentSection Expand(GarmentSection s, float width, float ease) {
-    const auto size = [=](float bodyRadius) {
-        const float delta = (bodyRadius+ease)*(width-1);
-        return bodyRadius + (delta >= 0 ? ease+delta : std::max(.005f,ease*std::exp(delta/ease)));
-    };
-    s.Width = size(s.Width);
-    s.Depth = size(s.Depth);
+    s.Width = GradedRadius(s.Width,width,ease);
+    s.Depth = GradedRadius(s.Depth,width,ease);
     return s;
 }
 
@@ -507,7 +508,7 @@ void Top(PatternBuilder& b, const GarmentFigure& f, const GarmentSpec& spec, con
             const float t=float(row)/16;
             const float y=std::lerp(hem,end,t);
             const float fullness=.017f+.051f*t*width;
-            auto outline=f.SkirtRing(y,sides,fullness);
+            auto outline=f.LowerRing(y,sides,fullness);
             auto ring=b.SampleRing(sides,color,t,[&](float angle,unsigned i) {
                 auto p=outline[i];
                 const auto waist=b.Read(waistband[i]);
@@ -648,26 +649,51 @@ void Bottom(PatternBuilder& b, const GarmentFigure& f,const GarmentSpec& spec,co
         if (rise<pelvis.Y) { end=rise-(jeans ? .030f : .018f)*f.Height; }
     }
     const bool closeSkirt=skirt && spec.Fit.Fabric==GarmentFabric::BodyHugging;
-    const auto fittedRing=[&](float y,float t,const auto& shade) {
-        const auto points=f.SkirtRing(y,sides,.006f);
-        return b.SampleRing(sides,shade,t,[&](float,unsigned i){return points[i];});
+    const bool fittedPants=!skirt && spec.Fit.FollowBody;
+    const auto fittedRing=[&](float y,float t,const auto& shade,float gap) {
+        const auto points=f.LowerRing(y,sides,closeSkirt ? .006f : gap,closeSkirt ? 1.f : width);
+        return b.SampleRing(sides,shade,t,[&](float a,unsigned i){
+            auto p=points[i];
+            if (fittedPants && !jeans) {
+                const float gather=(.002f*std::cos(8*a+.8f*t)+.0015f*std::sin(5*a-1.5f*t))*std::sin(Pi*t);
+                p.X+=gather*std::sin(a);
+                p.Z+=gather*std::cos(a);
+            }
+            return p;
+        });
     };
-    auto previous = closeSkirt ? fittedRing(waist,0,trim) : b.Oval(Expand(f.Section(waist),width,.009f),waist,trim,sides);
+    const bool contoured=closeSkirt || fittedPants;
+    auto previous = contoured ? fittedRing(waist,0,trim,.009f) : b.Oval(Expand(f.Section(waist),width,.009f),waist,trim,sides);
     if (!jeans) { b.Pin(previous); }
     const float band = waist-.026f;
-    auto ring = closeSkirt ? fittedRing(band,0,trim) : b.Oval(Expand(f.Section(band),width,.011f),band,trim,sides);
+    auto ring = contoured ? fittedRing(band,0,trim,.010f) : b.Oval(Expand(f.Section(band),width,.011f),band,trim,sides);
     b.Bridge(previous,ring); b.Pin(ring);
     previous = std::move(ring);
     const unsigned rows=skirt && spec.Source ? std::max(10u,static_cast<unsigned>((band-end)/.045f)) : 10u;
+    const bool drape=skirt && !closeSkirt && spec.Fit.FollowBody;
+    const auto seat=drape ? f.LowerBounds(f.Hip) : GarmentSection{};
     for (unsigned row = 1; row <= rows; ++row) {
         const float t = float(row)/rows;
         const float y = std::lerp(band,end,t);
-        auto profile = Expand(f.Section(y),width,.014f+(skirt ? .045f*cut.Flare*t : .008f*t));
-        if (closeSkirt) {
-            ring=fittedRing(y,t,row==rows ? trim : color);
+        if (contoured) {
+            const float gap=.010f+.009f*Smooth(0,.42f,t)-.005f*Smooth(.5f,1.f,t);
+            ring=fittedRing(y,t,skirt && row==rows ? trim : color,gap);
         } else if (skirt) {
-            profile.Width += .047f*cut.Flare*t;
-            profile.Depth += .043f*cut.Flare*t;
+            // A free skirt falls from the hips. Enclosing both legs in a new
+            // ellipse at every row makes the skirt bulge at the thighs and calves.
+            auto body=drape ? f.LowerBounds(y) : f.Section(y);
+            if (drape && y<f.Hip) {
+                body.Width=std::max(body.Width,seat.Width);
+                body.Depth=std::max(body.Depth,seat.Depth);
+                body.Z=std::lerp(body.Z,seat.Z,Smooth(f.Hip,f.Hip-.12f,y));
+            }
+            const float flare=cut.Flare*t*(drape ? .70f : 1.f);
+            // Reserve depth for the inward folds over the hips. Release this
+            // allowance as the widening skirt gives the pleats room to open.
+            const float tuck=drape ? .014f*cut.Flare*Smooth(0,.12f,t)*Smooth(f.Hip-.16f,f.Hip,y) : 0.f;
+            auto profile=Expand(body,width,.014f+tuck+.045f*flare);
+            profile.Width += .047f*flare;
+            profile.Depth += .043f*flare;
             ring = b.SampleRing(sides,row == rows ? trim : color,t,[&](float a,unsigned i) {
                 const auto outer = cut.Flare*Smooth(.08f,.75f,t);
                 const auto pleat = std::sin(16*a+.5f*t);
@@ -678,20 +704,23 @@ void Bottom(PatternBuilder& b, const GarmentFigure& f,const GarmentSpec& spec,co
                             profile.Z+(profile.Depth*r+irregular)*std::cos(a)};
             });
         } else if (!jeans) {
+            const auto profile=Expand(f.Section(y),width,.014f+.008f*t);
             ring=b.SampleRing(sides,color,t,[&](float a,unsigned) {
                 const auto gather=(.004f*std::cos(8*a+.8f*t)+.003f*std::sin(5*a-1.5f*t))*
                     std::sin(Pi*t)*f.Height/1.78f;
                 return Vec3{profile.X+(profile.Width+gather)*std::sin(a),y,
                             profile.Z+(profile.Depth+gather)*std::cos(a)};
             });
+        } else {
+            ring = b.Oval(Expand(f.Section(y),width,.014f+.008f*t),y,color,sides);
+        }
+        if (!jeans && !skirt) {
             for (unsigned i=0;i<sides;++i) {
                 const auto a=2*Pi*i/sides;
                 const auto slash=Bump((std::abs(std::sin(a))-(.73f+.24f*t))/.055f)*
                     std::max(0.f,std::cos(a))*std::sin(Pi*t);
                 b.Result.Mesh.Vertices[ring[i]].Color=Tint(color,1-.40f*slash);
             }
-        } else {
-            ring = b.Oval(profile,y,color,sides);
         }
         b.Bridge(previous,ring);
         previous = std::move(ring);
@@ -713,23 +742,40 @@ void Bottom(PatternBuilder& b, const GarmentFigure& f,const GarmentSpec& spec,co
         else { leg.insert(leg.end(),bridge.rbegin(),bridge.rend()); }
         const auto ankle = f.Joint(side > 0 ? "Foot.L" : "Foot.R");
         const auto knee = f.Joint(side > 0 ? "Shin.L" : "Shin.R");
-        const auto legEnd=jeans ? ankle.Y*(scale.Joggers ? 1.28f : spec.Source ? .97f : .64f)
+        const bool lowCuff=jeans && !spec.Source && !fittedPants;
+        const auto legEnd=jeans ? ankle.Y*(scale.Joggers ? 1.28f : lowCuff ? .64f : .97f)
                                 : std::min(knee.Y+.075f*f.Height,end-.085f*f.Height);
-        // The generated wide leg starts lower than the catalogue's fitted
-        // cuff, so leave enough space for all five grades above the floor.
-        const auto hem = std::max(ankle.Y*(jeans && !spec.Source ? .27f : .56f),end-(end-legEnd)*length);
-        const auto upper = f.Section(end-.037f,side);
+        // Only the fixed generated pattern retains the original low cuff.
+        const auto hem = std::max(ankle.Y*(lowCuff ? .27f : .56f),end-(end-legEnd)*length);
+        // The fixed reference is also the binding surface of the sewn shorts.
+        // Preserve its cut when transferring the authored seams to the wearer.
+        const auto upper = fittedPants ? GarmentSection{} : f.Section(end-.037f,side);
+        const auto straight=fittedPants && jeans ?
+            Expand(f.LowerBounds(std::lerp(knee.Y,ankle.Y,.27f),side),width,scale.Joggers ? .012f : .021f) : GarmentSection{};
         constexpr std::array denimRows{.07f,.14f,.22f,.31f,.40f,.48f,.54f,.60f,.68f,.76f,.83f,.88f,.93f,.965f,.985f,1.f};
         const unsigned legRows = jeans ? static_cast<unsigned>(denimRows.size()) : 12;
         for (unsigned row = 1; row <= legRows; ++row) {
             const float t = jeans ? denimRows[row-1] : float(row)/legRows;
             const float y = std::lerp(end,hem,t);
-            auto s = Expand(f.Section(y,side),width,jeans ? .028f : .026f);
-            if (jeans) {
+            GarmentSection s;
+            if (fittedPants) {
+                // Grade from the actual spans. An enclosing ellipse expands
+                // both axes at once and exaggerates the outer thigh.
+                const float ease=scale.DenimShorts ? .010f : scale.Joggers ? .012f : .015f;
+                s=Expand(f.LowerBounds(y,side),width,ease);
+                if (jeans) {
+                    // Carry the calf width down to a straight hem or tapered cuff.
+                    const float taper=scale.Joggers ? 1.f-.32f*Smooth(.62f,1.f,t) : 1.f;
+                    s.Width=std::max(s.Width,straight.Width*taper);
+                    s.Depth=std::max(s.Depth,straight.Depth*taper);
+                }
+            } else if (jeans) {
+                s=Expand(f.Section(y,side),width,.028f);
                 const float taper=scale.Joggers ? 1.f-.31f*Smooth(.33f,.96f,t) : 1.f;
                 s.Width = std::max(s.Width,(upper.Width+.028f)*width*taper*(.98f-.10f*t+.08f*Smooth(.70f,1,t)));
                 s.Depth = std::max(s.Depth,(upper.Depth+.028f)*width*taper*(.94f-.07f*t+.09f*Smooth(.72f,1,t)));
             } else {
+                s=Expand(f.Section(y,side),width,.026f);
                 const float ease=.024f*f.Height;
                 s.Width=std::max(s.Width,(upper.Width+ease)*width);
                 s.Depth=std::max(s.Depth,(upper.Depth+ease*.85f)*width);

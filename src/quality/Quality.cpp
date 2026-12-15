@@ -24,7 +24,7 @@ int TextureLimit(TextureQuality q) {
 }
 }
 bool QualityOverrides::Empty() const noexcept {
-    return !Resolution && !ResolutionScale && !FixedWidth && !FixedHeight && !MaxRenderHeight && !TargetFps && !MsaaSamples && !Textures && !Anisotropy && !Lighting && !FrustumCulling && !OnDemand && !Shadow && !ShadowResolution && !ShadowSourceAngle && !ShadowBlockerSamples && !ShadowFilterSamples && !ShadowMaxFilterRadius && !ShadowDepthBias && !ShadowSlopeBias && !Lod && !LodBias && !PostProcessing && !Fxaa && !Instancing && !Compression && !Pbr;
+    return !Resolution && !ResolutionScale && !FixedWidth && !FixedHeight && !MaxRenderHeight && !TargetFps && !MsaaSamples && !Textures && !Anisotropy && !Lighting && !FrustumCulling && !OnDemand && !Shadow && !ShadowResolution && !ShadowSourceAngle && !ShadowBlockerSamples && !ShadowFilterSamples && !ShadowMaxFilterRadius && !ShadowDepthBias && !ShadowSlopeBias && !Lod && !LodBias && !PostProcessing && !Fxaa && !Instancing && !Compression && !Pbr && !Ssao;
 }
 RenderSettings QualityPresetSettings(QualityPreset preset) {
     RenderSettings s;
@@ -59,7 +59,7 @@ Result<RenderSettings> ExpandQuality(const QualityProfile& p) {
         LV_OVERRIDE(Resolution) LV_OVERRIDE(ResolutionScale) LV_OVERRIDE(FixedWidth) LV_OVERRIDE(FixedHeight) LV_OVERRIDE(MaxRenderHeight)
         LV_OVERRIDE(TargetFps) LV_OVERRIDE(MsaaSamples) LV_OVERRIDE(Textures) LV_OVERRIDE(Anisotropy) LV_OVERRIDE(Lighting) LV_OVERRIDE(FrustumCulling)
         LV_OVERRIDE(OnDemand) LV_OVERRIDE(Shadow) LV_OVERRIDE(ShadowResolution) LV_OVERRIDE(Lod) LV_OVERRIDE(LodBias) LV_OVERRIDE(PostProcessing)
-        LV_OVERRIDE(Instancing) LV_OVERRIDE(Compression) LV_OVERRIDE(Pbr)
+        LV_OVERRIDE(Instancing) LV_OVERRIDE(Compression) LV_OVERRIDE(Pbr) LV_OVERRIDE(Ssao)
         LV_OVERRIDE(ShadowSourceAngle) LV_OVERRIDE(ShadowBlockerSamples) LV_OVERRIDE(ShadowFilterSamples)
         LV_OVERRIDE(ShadowMaxFilterRadius) LV_OVERRIDE(ShadowDepthBias) LV_OVERRIDE(ShadowSlopeBias)
 #undef LV_OVERRIDE
@@ -107,6 +107,10 @@ Result<QualityState> ResolveQuality(const QualityProfile& p,const QualityCapabil
         if (!adjust(!(sampleMask()&(1u<<s.MsaaSamples)),"msaaSamples","Requested MSAA is unavailable; using the highest supported lower count.",[&]{while (s.MsaaSamples > 1 && !(sampleMask()&(1u<<s.MsaaSamples))) {s.MsaaSamples/=2;}})) { return unsupported("Requested MSAA count is not supported for the render formats."); }
         if (!adjust(s.Anisotropy > caps.MaxAnisotropy,"anisotropy","Clamped to the device's anisotropy limit.",[&]{s.Anisotropy=caps.MaxAnisotropy;})) { return unsupported("Requested anisotropy exceeds the device limit."); }
         if (!adjust(s.MaxTextureSize > caps.MaxTextureSize,"maxTextureSize","Texture size capped by the device.",[&]{s.MaxTextureSize=caps.MaxTextureSize;})) { return unsupported("Texture quality exceeds the device limit."); }
+        if (!adjust(s.Ssao && (!caps.DepthSampling || (s.MsaaSamples>1 && !caps.MsaaDepthSampling)),
+                    "ssao","Depth sampling is unavailable for this sample count; SSAO disabled.",[&]{s.Ssao=false;})) {
+            return unsupported("SSAO requires sampleable scene depth.");
+        }
         double w=s.FixedWidth,h=s.FixedHeight;
         if (s.Resolution == ResolutionMode::Relative) {
             const double limit=double(s.MaxRenderHeight)/height;
@@ -121,6 +125,7 @@ Result<QualityState> ResolveQuality(const QualityProfile& p,const QualityCapabil
             while (s.MsaaSamples > 1 && bytes() > caps.RenderTargetBudgetBytes) { s.MsaaSamples/=2; while (s.MsaaSamples > 1 && !(sampleMask()&(1u<<s.MsaaSamples))) {s.MsaaSamples/=2;} }
             while (s.Shadow != ShadowMode::Off && s.ShadowResolution > 512 && bytes() > caps.RenderTargetBudgetBytes) {s.ShadowResolution/=2;}
             if (s.Shadow != ShadowMode::Off && bytes() > caps.RenderTargetBudgetBytes) {s.Shadow=ShadowMode::Off;}
+            if (s.Ssao && bytes()>caps.RenderTargetBudgetBytes) {s.Ssao=false;}
             if (s.PostProcessing && RenderTargetBytes(s,1,1) > caps.RenderTargetBudgetBytes) {
                 s.PostProcessing=false;
                 s.Fxaa=p.Overrides.Fxaa.value_or(false);
@@ -138,7 +143,10 @@ std::uint64_t RenderTargetBytes(const RenderSettings& s,int width,int height) {
     Require(width > 0 && height > 0 && width <= 65536 && height <= 65536 && (s.MsaaSamples == 1 || s.MsaaSamples == 2 || s.MsaaSamples == 4 || s.MsaaSamples == 8),"Invalid render target extent/sample count.");
     Require(s.Shadow == ShadowMode::Off || ((s.Shadow == ShadowMode::Basic || s.Shadow == ShadowMode::Pcf || s.Shadow == ShadowMode::Pcss) && (s.ShadowResolution == 512 || s.ShadowResolution == 1024 || s.ShadowResolution == 2048 || s.ShadowResolution == 4096)),"Invalid shadow target settings.");
     const std::uint64_t color=s.PostProcessing ? 8:4;
-    return std::uint64_t(width)*height*((color+4)*s.MsaaSamples+(s.MsaaSamples > 1 ? color:0)+(s.PostProcessing || s.Fxaa ? 4:0))+(s.Shadow != ShadowMode::Off ? std::uint64_t(s.ShadowResolution)*s.ShadowResolution*8:0);
+    const auto depth=s.Ssao ? 4ull*((width+1)/2)*((height+1)/2) : 0;
+    const auto post=s.PostProcessing || s.Fxaa || s.Ssao;
+    return std::uint64_t(width)*height*((color+4)*s.MsaaSamples+(s.MsaaSamples > 1 ? color:0)+(post ? 4:0))+
+        depth+(s.Shadow != ShadowMode::Off ? std::uint64_t(s.ShadowResolution)*s.ShadowResolution*8:0);
 }
 bool IntersectsFrustum(const Bounds& b,const Mat4& world,const Mat4& vp) {
     Require(std::isfinite(b.Min.X) && std::isfinite(b.Min.Y) && std::isfinite(b.Min.Z) && std::isfinite(b.Max.X) && std::isfinite(b.Max.Y) && std::isfinite(b.Max.Z) && b.Min.X <= b.Max.X && b.Min.Y <= b.Max.Y && b.Min.Z <= b.Max.Z,"Invalid culling bounds.");

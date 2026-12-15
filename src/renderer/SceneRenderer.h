@@ -87,6 +87,7 @@ private:
     struct BatchHash {std::size_t operator()(const BatchKey& k) const noexcept {return reinterpret_cast<std::uintptr_t>(k.Mesh)^(k.Lod<<2)^(k.Mirrored ? 1:0)^(k.Shadow ? 2:0);}};
     struct Batch;
     std::unordered_map<BatchKey,std::unique_ptr<Batch>,BatchHash> batches_;
+    std::vector<std::uint8_t> coveredByBatch_;
     std::vector<ObjectInstancingDebugInfo> instancingDiagnostics_;
     float aspect_=1;int height_=720;bool viewportKnown_=false;
     void PrepareBatches(const Camera& camera);

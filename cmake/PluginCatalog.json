@@ -2,6 +2,7 @@
   "version": 1,
   "apiVersion": 1,
   "examples": {
+    "minvex_sdk_profiles": {"source":"ProjectProfiles.cpp","args":["{data}/examples/SdkConsumer/Profiles"]},
     "minvex_sdk_replay": {"source":"DataReplay.cpp","args":["{data}/examples/SdkConsumer"]},
     "minvex_sdk_selection": {"source":"Selection.cpp","args":["{data}/examples/SdkConsumer/rack.behavior.json","{output}/rack.measurements.json"]},
     "minvex_sdk_geometry": {"source":"Geometry.cpp","args":[]},
@@ -12,6 +13,33 @@
     "minvex_sdk_adapters": {"source":"Adapters.cpp","args":["{data}/examples/assets"]}
   },
   "modules": {
+    "project_profile": {
+      "headers": ["minvex/ProjectProfile.h"],
+      "settings": ["lv::ProjectProfile","lv::ProjectSession"],
+      "schemas": ["ProjectProfile.schema.json"],
+      "example": "minvex_sdk_profiles",
+      "capability": "Validate project files and switch between host-registered factories.",
+      "check": "Switch rack, gallery and stop projects in one application.",
+      "limits": "Static registration only. Keep project files under the profile directory."
+    },
+    "signals": {
+      "headers": ["minvex/Signals.h"],
+      "settings": ["lv::Signal","lv::SignalUnit"],
+      "schemas": [],
+      "example": "minvex_sdk_profiles",
+      "capability": "Convert watts and kilowatts, sum samples and select the first maximum.",
+      "check": "Read application power with consistent units and timestamps.",
+      "limits": "All timestamps share one monotonic clock. A zero lifetime never expires."
+    },
+    "rules": {
+      "headers": ["minvex/Rules.h"],
+      "settings": ["lv::ThresholdRule","lv::RuleCondition"],
+      "schemas": [],
+      "example": "minvex_sdk_profiles",
+      "capability": "Evaluate thresholds with hysteresis, hold time and transition events.",
+      "check": "Use project signals to update a warning without duplicate transitions.",
+      "limits": "All entry conditions must hold. Any missing or expired input yields unknown."
+    },
     "plugins": {
       "headers": ["minvex/Plugin.h","minvex/Properties.h"],
       "settings": ["lv::Plugin","lv::PluginEvent"],

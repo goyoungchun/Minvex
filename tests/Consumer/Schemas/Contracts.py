@@ -25,6 +25,9 @@ LOADER_ONLY = (True, True, False)
 # Module, maximum file MiB, minimal valid document. Keep expectations independent
 # of the installed manifest and schema so a changed limit cannot bless itself.
 CASES = {
+    "ProjectProfile": ("project_profile", 1, dict(scene=dict(factory="rack"), required=["app"],
+        instances=[dict(id="power", component="app", factory="meter",
+                        writes=[dict(object="rack", property="scale.y")])])),
     "DataBindings": ("data_binding", 4, dict(bindings=[
         dict(channel="power", object="rack", property="scale.y")])),
     "Behavior": ("behavior", 1, dict(steps=[
@@ -42,6 +45,8 @@ CASES = {
 
 # Dot paths use the first element of each array.
 TEXT_FIELDS = {
+    "ProjectProfile": {"instances.id": 128, "instances.factory": 128, "instances.writes.object": 128,
+                       "appearance": 128},
     "DataBindings": {"bindings.channel": 128, "bindings.object": 128},
     "Behavior": {"steps.id": 128, "steps.actions.key": 128, "steps.actions.text": 16384},
     "Measurements": {"items.label": 1024},
@@ -50,8 +55,10 @@ TEXT_FIELDS = {
 }
 
 EXAMPLES = {
-    "DataBindings": ["rack.bindings.json"],
-    "Behavior": ["rack.behavior.json", "rack.scene.behavior.json"],
+    "ProjectProfile": [f"Profiles/{kind}/minvex.profile.json" for kind in ("rack", "gallery", "stop")],
+    "DataBindings": ["rack.bindings.json", "Profiles/rack/bindings.json", "Profiles/stop/bindings.json"],
+    "Behavior": ["rack.behavior.json", "rack.scene.behavior.json",
+                 "Profiles/gallery/guide.json", "Profiles/stop/traffic.json"],
     "Exchange": ["pavilion.ifc.json"],
     "Field": ["field.json"],
 }
@@ -85,7 +92,22 @@ def cases(name, doc):
         yield path + "-too-long", replace(doc, path, "a" * (limit+1)), INVALID
         yield path + "-nul", replace(doc, path, "a\0b"), INVALID
 
-    if name == "DataBindings":
+    if name == "ProjectProfile":
+        item = doc["instances"][0]
+        yield "empty-appearance", dict(doc, appearance=""), INVALID
+        yield "nonstring-appearance", dict(doc, appearance=1), INVALID
+        yield "duplicate-id", dict(doc, instances=[item, dict(item, writes=[])]), LOADER_ONLY
+        yield "unknown-dependency", replace(doc, "instances.dependencies", ["absent"]), LOADER_ONLY
+        yield "cycle", replace(doc, "instances.dependencies", ["power"]), LOADER_ONLY
+        yield "both-scene-kinds", dict(doc, scene=dict(factory="rack", file="input.json")), INVALID
+        yield "outside-root", replace(doc, "instances.settings", "../outside.json"), INVALID
+        yield "absolute-path", replace(doc, "instances.input", "C:/outside.json"), INVALID
+        yield "overlap", dict(doc, optional=["app"]), LOADER_ONLY
+        yield "undeclared", dict(doc, required=[]), LOADER_ONLY
+        yield "writer-conflict", dict(doc, instances=[item, dict(item, id="other")]), LOADER_ONLY
+        yield "instance-limit", dict(doc, instances=[dict(item, writes=[], id=str(i))
+                                                     for i in range(129)]), INVALID
+    elif name == "DataBindings":
         yield "reserved-channel", replace(doc, "bindings.channel", "time"), INVALID
         yield "duplicate-write", dict(doc, bindings=doc["bindings"]*2), LOADER_ONLY
         yield "binding-limit", dict(doc, bindings=[dict(doc["bindings"][0], object=str(i))
@@ -121,6 +143,10 @@ def cases(name, doc):
 def inputs(name, doc, limit, examples, path):
     for filename in EXAMPLES.get(name, []):
         raw = (examples / filename).read_bytes()
+        if name == "ProjectProfile":
+            for sibling in (examples / filename).parent.glob("*.json"):
+                if sibling.name != "minvex.profile.json":
+                    (path.parent / sibling.name).write_bytes(sibling.read_bytes())
         path.write_bytes(raw)
         yield filename, json.loads(raw), VALID
     for label, value, expected in cases(name, doc):

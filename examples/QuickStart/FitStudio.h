@@ -91,7 +91,7 @@ inline constexpr std::array Bottoms{
     Piece{"Denim shorts","denim-shorts.glb",GarmentStyle::GymShorts},
     Piece{"Gym shorts","athletic-gym-shorts.glb",GarmentStyle::GymShorts},
     Piece{"Pleated skirt","pleated-skirt.glb",GarmentStyle::PleatedSkirt},
-    Piece{"Mini skirt","denim-mini-skirt.glb",GarmentStyle::PleatedSkirt},
+    Piece{"Denim mini skirt","denim-mini-skirt.glb",GarmentStyle::PleatedSkirt},
     Piece{"Maxi skirt","long-maxi-skirt.glb",GarmentStyle::PleatedSkirt}
 };
 inline constexpr Piece Sneakers{"Sneakers","white-leather-sneaker.glb",GarmentStyle::Sneaker};
@@ -110,13 +110,14 @@ inline constexpr std::array Headwear{
 inline constexpr std::array Bags{Piece{"Handbag","black-leather-handbag.glb",GarmentStyle::Handbag}};
 inline constexpr std::array Colors{Color{.13f,.54f,.5f,1},Color{.985f,.89f,.69f,1},Color{.93f,.247f,.081f,1},Color{.13f,.21f,.375f,1}};
 inline constexpr std::array Sizes{"S","M","L","XL","XXL"};
+inline constexpr float ChestEaseCm=18, HipEaseCm=8;
 inline GarmentSpec Pattern(AssetRegistry& assets,const std::filesystem::path& directory,const Piece& piece,int size) {
-    GarmentSpec spec;
-    spec.Style=piece.Style;
-    spec.Source=assets.LoadModel(directory/piece.File);
+    auto spec=wardrobe::CatalogSpec(assets,directory,piece.File);
     spec.Fit.Size=static_cast<float>(size);
-    spec.Fit.SimulateCloth=true;
     return spec;
+}
+inline bool LengthOnlySizing(const GarmentSpec& spec) {
+    return spec.Style==GarmentStyle::PleatedSkirt && spec.Fit.Fabric==GarmentFabric::BodyHugging;
 }
 inline constexpr Look InitialA{HumanPreset::Female,2,2,0,1}, InitialB{};
 struct Outfit {
@@ -279,6 +280,9 @@ public:
         if (!id) { return {}; }
         const auto garment=scene.GetObject(id).Model;
         auto pattern=garment->Garment->Spec;
+        // A fitted skirt follows the body at each height. Changing the hem
+        // length can perturb the sampled hip contour without grading its width.
+        if (LengthOnlySizing(pattern)) { return {}; }
         pattern.Fit.Size=0;
         const auto body=scene.GetObject(b_.Wearer).Model;
         auto& table=tables_[lower ? 1 : 0];

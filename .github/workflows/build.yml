@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       candidate_tag:
-        description: "Optional SDK rehearsal label, e.g. v2.1.0-rc.1 (no tag or release is created)"
+        description: "Optional SDK rehearsal label, e.g. v2.2.0-rc.1 (no tag or release is created)"
         type: string
         required: false
       plugin_benchmarks:

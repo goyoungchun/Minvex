@@ -108,9 +108,23 @@ void CheckCatalog(const std::filesystem::path& exe) {
             auto next=b.Style;
             next.*group.Index=static_cast<int>(i);
             studio.Edit(scene,next);
-            const auto& spec=scene.GetObject(b.*group.Object).Model->Garment->Spec;
+            const auto model=scene.GetObject(b.*group.Object).Model;
+            const auto& spec=model->Garment->Spec;
             Check(spec.Source && spec.Source->SourcePath.filename()==item.File && spec.Style==item.Style,
                   "Unexpected garment after a catalog switch.");
+            if (item.Style==GarmentStyle::PleatedSkirt) {
+                const bool denim=std::string_view(item.File)=="denim-mini-skirt.glb";
+                Check(fitting::LengthOnlySizing(spec)==denim,"Only the denim mini skirt should follow the hip contour.");
+                if (denim) {
+                    Check(!studio.ClosestSize(scene,fitting::HipEaseCm,true),"Hip ease cannot select a fitted skirt's length.");
+                    auto longer=spec;
+                    longer.Fit.Size=3;
+                    const auto medium=MeasureGarment(model);
+                    const auto xxl=MeasureGarment(MakeGarmentModel(model->Garment->Body,longer));
+                    Check(medium.LengthCm && xxl.LengthCm && *xxl.LengthCm>*medium.LengthCm,
+                          "The fitted skirt must still allow length changes.");
+                }
+            }
             if (item.Style==GarmentStyle::HoodedCloak) {
                 Check(!studio.ClosestSize(scene,18),"An open cloak cannot reuse another top's size table.");
             }
@@ -170,8 +184,8 @@ class Fitting {
     Scene& scene_;
     UiCanvas& ui_;
     fitting::Studio studio_;
-    UiId body_{},chest_{},apply_{},ease_{},match_{},pin_{},rotate_{},reset_{},guide_{},summary_{},message_{};
-    UiId targetLabel_{},play_{},waist_{},hips_{},shoulder_{};
+    UiId body_{},chest_{},apply_{},chestEase_{},hipEase_{},match_{},pin_{},rotate_{},reset_{},guide_{},summary_{},message_{};
+    UiId targetLabel_{},lengthHint_{},play_{},waist_{},hips_{},shoulder_{};
     std::array<UiId,Groups.size()> tabs_{};
     std::array<UiId,9> pieces_{};
     std::array<UiId,Motions.size()> motions_{};
@@ -265,8 +279,10 @@ class Fitting {
         Add(Text,20,378,148,30,"신체 치수  ·  cm",caption);
         apply_=Add(Button,172,378,144,30,"체형 적용");
         targetLabel_=Add(Text,20,414,296,24,"",caption);
-        ease_=Add(NumberInput,24,440,142,32,"여유량",Tile,UiNumberInput{18,0,45,"cm"});
+        chestEase_=Add(NumberInput,24,440,142,32,"여유량",Tile,UiNumberInput{fitting::ChestEaseCm,0,45,"cm"});
+        hipEase_=Add(NumberInput,24,440,142,32,"여유량",Tile,UiNumberInput{fitting::HipEaseCm,0,45,"cm"});
         match_=Add(Button,172,440,144,32,"가까운 사이즈",Mint);
+        lengthHint_=Add(Text,20,414,296,58,"밀착 핏은 힙에 맞춰 폭을 정합니다.\nS–XXL로 길이만 조절할 수 있습니다.",caption);
         summary_=Add(Text,20,478,303,123,"",{1,1,1,1});
         guide_=Add(Button,24,607,142,30,"치수선");
         rotate_=Add(Button,172,607,144,30,"V   90° 회전");
@@ -316,7 +332,7 @@ class Fitting {
         for (std::size_t i=0;i<tabs_.size();++i) { Highlight(tabs_[i],i==static_cast<std::size_t>(slot_)); }
         static constexpr std::array<std::array<const char*,8>,5> names{{
             {"후디","크루넥 티","맨투맨","슬림 티","폴로","셔츠","원피스","후드 망토"},
-            {"와이드진","조거","데님 쇼츠","짐 쇼츠","플리츠","미니스커트","롱스커트"},
+            {"와이드진","조거","데님 쇼츠","짐 쇼츠","플리츠","데님 스커트","롱스커트"},
             {"스니커즈","하이힐","앵클부츠","워크부츠"},
             {"모자","안경","헤드폰"},{"핸드백"}
         }};
@@ -327,7 +343,12 @@ class Fitting {
             if (i<=count) { Label(pieces_[i],i==count?"벗기":names[static_cast<std::size_t>(slot_)][i]); }
         }
         const bool lower=Lower(),sizing=CanSize();
-        for (auto id:{targetLabel_,ease_,match_,guide_}) { Visible(id,sizing); }
+        const bool lengthOnly=sizing && fitting::LengthOnlySizing(scene_.GetObject(Selected()).Model->Garment->Spec);
+        for (auto id:{targetLabel_,match_}) { Visible(id,sizing && !lengthOnly); }
+        Visible(chestEase_,sizing && !lower);
+        Visible(hipEase_,sizing && lower && !lengthOnly);
+        Visible(lengthHint_,lengthOnly);
+        Visible(guide_,sizing);
         for (int i=0;i<5;++i) { Highlight(sizes_[i],i==(lower?style.PantsSize:style.Size)+1,sizing); }
         for (int i=0;i<4;++i) {
             Visible(colors_[i],sizing);
@@ -460,7 +481,7 @@ class Fitting {
                 !read(hips_,next.Hips,"힙 둘레 80–125 cm 또는 빈칸") ||
                 !read(shoulder_,next.Shoulder,"어깨폭 30–46 cm 또는 빈칸")) { return; }
         } else if (id==match_) {
-            const auto target=Require(ui_.GetNumberInput(ease_)).Value;
+            const auto target=Require(ui_.GetNumberInput(lower ? hipEase_ : chestEase_)).Value;
             if (!target) { Refresh("목표 여유량은 0–45 cm입니다."); return; }
             const auto best=studio_.ClosestSize(scene_,static_cast<float>(*target),lower);
             if (!best) { Refresh("선택한 부위를 측정할 수 없습니다."); return; }
@@ -482,7 +503,8 @@ class Fitting {
             view_=0; guideVisible_=false; slot_=Slot::Top;
             Require(viewer_.SetCamera(fitting::View(true)));
             clearBody();
-            Require(ui_.SetNumberInputValue(ease_,18));
+            Require(ui_.SetNumberInputValue(chestEase_,fitting::ChestEaseCm));
+            Require(ui_.SetNumberInputValue(hipEase_,fitting::HipEaseCm));
         } else {
             for (int i=0;i<5;++i) { if (sizes_[i]==id) { (lower?next.PantsSize:next.Size)=i-1; } }
             for (int i=0;i<4;++i) { if (colors_[i]==id) { (lower?next.PantsFinish:next.Finish)=i; } }
@@ -541,8 +563,20 @@ class Fitting {
             Check(camera==scene_.MainCamera.ViewProjection(1).Elements,"Outfit changes displaced the camera.");
             const auto size=b.Style.Size;
             Click(110,113); Drain();
+            Check(Require(ui_.GetNumberInput(hipEase_)).Value==fitting::HipEaseCm &&
+                  !Require(ui_.Get(chestEase_)).Visible,"The hip target must be independent of chest ease.");
             Click(162,260); Drain();
             Check(Selected()==b.Pants && b.Style.PantsSize==1 && b.Style.Size==size,"Pants sizing changed the top.");
+            Click(267,183); Drain();
+            Check(Require(ui_.Get(lengthHint_)).Visible && !Require(ui_.Get(hipEase_)).Visible &&
+                  !Require(ui_.Get(match_)).Visible && Require(ui_.Get(guide_)).Visible,
+                  "The fitted skirt must show length controls without a hip ease target.");
+            Click(267,260); Drain();
+            Check(b.Style.PantsSize==3,"The fitted skirt length could not be changed.");
+            Click(66,152); Drain();
+            Click(162,260); Drain();
+            Check(!Require(ui_.Get(lengthHint_)).Visible && Require(ui_.Get(hipEase_)).Visible && Require(ui_.Get(match_)).Visible,
+                  "Returning to jeans must restore hip ease matching.");
             Click(62,355);
             ViewerInputEvent reset;
             reset.Type=ViewerInputType::KeyDown; reset.Key=ViewerKey::R;
@@ -589,7 +623,7 @@ public:
     }
     bool Input(const ViewerInputEvent& e) {
         if (e.Type==ViewerInputType::KeyDown && !e.Repeat && !e.Shortcut) {
-            for (auto input:{chest_,waist_,hips_,shoulder_,ease_}) { if (ui_.Focused()==input) { return false; } }
+            for (auto input:{chest_,waist_,hips_,shoulder_,chestEase_,hipEase_}) { if (ui_.Focused()==input) { return false; } }
             switch (e.Key) {
             case ViewerKey::Digit0: Motion(0); return true;
             case ViewerKey::Digit1: Motion(1); return true;

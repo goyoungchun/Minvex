@@ -365,6 +365,70 @@ void Init(void* user) noexcept {
     } catch (const std::exception& e) { app.Fail(e.what()); }
     catch (...) { app.Fail("Editor initialization threw an unknown exception."); }
 }
+// Drive the same ImGui input queue as the platform backend, including keyboard
+// focus handoff from the viewport to an inline field and a docked tab.
+void CheckWorkspaceInput(Application& app) {
+    auto& ui=*app.UI;
+    auto& doc=ui.Document;
+    auto& io=ImGui::GetIO();
+    const auto name=[&]() {return doc.GetScene().GetObject(app.GizmoObject).Name;};
+    switch (app.Frames) {
+    case 20:
+        ImGui::SetWindowFocus("Viewport");
+        io.AddKeyEvent(ImGuiKey_Q,true);
+        break;
+    case 21: io.AddKeyEvent(ImGuiKey_Q,false);break;
+    case 22:
+        Require(!ui.GizmoVisible() && doc.Selection()==app.GizmoObject,"Select tool changed selection or retained the gizmo.");
+        io.AddKeyEvent(ImGuiKey_W,true);
+        break;
+    case 23: io.AddKeyEvent(ImGuiKey_W,false);break;
+    case 24:
+        Require(ui.GizmoVisible() && ui.TransformTool()==0,"Move did not restore the gizmo.");
+        io.AddKeyEvent(ImGuiKey_F2,true);
+        break;
+    case 25: io.AddKeyEvent(ImGuiKey_F2,false);break;
+    case 27: io.AddInputCharactersUTF8("Renamed");break;
+    case 28:
+        Require(name()=="Gizmo test","A rename draft changed the document before confirmation.");
+        io.AddKeyEvent(ImGuiKey_Enter,true);
+        break;
+    case 29:
+        io.AddKeyEvent(ImGuiKey_Enter,false);
+        Require(name()=="Renamed","F2 did not commit the typed name.");
+        Require(doc.Undo());
+        Require(name()=="Gizmo test","One undo did not restore the previous name.");
+        break;
+    case 30:
+        ImGui::SetWindowFocus("Hierarchy");
+        io.AddKeyEvent(ImGuiKey_F2,true);
+        break;
+    case 31: io.AddKeyEvent(ImGuiKey_F2,false);break;
+    case 33: io.AddInputCharactersUTF8("Discard");break;
+    case 34:
+        Require(io.WantTextInput,"Hierarchy rename did not focus the text field.");
+        io.AddKeyEvent(ImGuiKey_Escape,true);
+        break;
+    case 35:
+        io.AddKeyEvent(ImGuiKey_Escape,false);
+        Require(name()=="Gizmo test" && doc.CanRedo(),"Cancelled rename changed scene history.");
+        break;
+    case 36: io.AddKeyEvent(ImGuiMod_Ctrl,true);io.AddKeyEvent(ImGuiKey_K,true);break;
+    case 37:
+        io.AddKeyEvent(ImGuiKey_K,false);io.AddKeyEvent(ImGuiMod_Ctrl,false);
+        Require(ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId),"Panel search did not open.");
+        break;
+    case 39: io.AddInputCharactersUTF8("conso");break;
+    case 40: io.AddKeyEvent(ImGuiKey_Enter,true);break;
+    case 41: io.AddKeyEvent(ImGuiKey_Enter,false);break;
+    case 43: {
+        const auto* console=ImGui::FindWindowByName("Console");
+        Require(console && console->DockTabIsVisible && doc.CanRedo(),"Panel search did not reveal Console while preserving history.");
+        std::puts("Editor workspace: select, move, rename, undo, cancel and panel search passed.");
+        break;
+    }
+    }
+}
 void SmokeAfterDraw(Application& app) {
     auto& ui = *app.UI; auto& doc = ui.Document;
     if (app.Frames == 1) {
@@ -643,7 +707,10 @@ void Frame(void* user) noexcept {
         if (app.Smoke) {Require(app.UI->Viewport.RenderedFrames()-viewportFrames <= 1,"Editor viewport rendered twice in one display frame.");}
         if (app.UiAdvanced) {UiAdvancedAfter(app);}
         if (app.UiSmoke) {if (app.Frames>0) {Require(app.UI->Viewport.Texture().id!=0,"UI smoke lost its viewport texture.");}Require(app.Frames==2 ? app.UI->Viewport.UiError.has_value():!app.UI->Viewport.UiError,"UI preview font failure did not recover.");if (app.Frames==7) {std::puts("Editor UI: save/load, Unicode overlay, missing font recovery, clear and resize passed.");}}
-        if (app.Smoke) { SmokeAfterDraw(app); }
+        if (app.Smoke) {
+            SmokeAfterDraw(app);
+            if (!app.AnimationSmoke && app.Frames>=20) {CheckWorkspaceInput(app);}
+        }
         simgui_flush();
         sg_pass pass{}; pass.swapchain = sglue_swapchain();
         pass.action.colors[0].clear_value = {0.04f,0.045f,0.055f,1};
@@ -723,7 +790,7 @@ int Run(const std::vector<std::string>& args) {
             else if (!args[i].starts_with("--") && app.Initial.empty()) { app.Initial = lv::detail::PathFromUtf8(args[i]); }
             else { throw std::invalid_argument("Usage: minvex_editor [model.glb | scene.mvxscene.json] [--ui screen.mvxui.json] [--assets directory] [--preferences file.json] [--frames N] [--smoke-test]\n       minvex_editor --list-templates | --create-project KEY PARENT"); }
         }
-        if (app.Smoke) {app.Limit=std::max<std::uint64_t>(20,app.Limit);}
+        if (app.Smoke) {app.Limit=std::max<std::uint64_t>(app.AnimationSmoke ? 20 : 44,app.Limit);}
         Require(lv::detail::StandaloneMainThread() && lv::detail::StandaloneApplicationAvailable(),"Editor requires a standalone main-thread application.");
         sapp_desc desc{}; desc.user_data = &app; desc.init_userdata_cb = Init; desc.frame_userdata_cb = Frame;
         desc.cleanup_userdata_cb = Cleanup; desc.event_userdata_cb = Event;
@@ -733,7 +800,7 @@ int Run(const std::vector<std::string>& args) {
         desc.logger.func = Log; desc.logger.user_data = &app;
         lv::detail::RunStandaloneApplication(desc);
         if (app.Failed) { std::fprintf(stderr,"Editor failed: %s\n",app.Message); return 1; }
-        if (app.Smoke && app.Frames < 19) { std::fprintf(stderr,"Editor smoke ended too early.\n"); return 1; }
+        if (app.Smoke && app.Frames < (app.AnimationSmoke ? 20u : 44u)) { std::fprintf(stderr,"Editor smoke ended too early.\n"); return 1; }
         if (app.ParticleSmoke && app.Frames < 6) { std::fprintf(stderr,"Editor particle smoke ended too early.\n"); return 1; }
         return 0;
     } catch (const std::exception& e) { std::fprintf(stderr,"%s\n",e.what()); return 1; }

@@ -1,0 +1,25 @@
+{
+  "format": "MinvexProjectProfile",
+  "version": 1,
+  "scene": {"factory": "gallery"},
+  "required": ["behavior", "signals", "rules", "building"],
+  "optional": ["audio"],
+  "instances": [
+    {
+      "id": "guide", "component": "behavior", "factory": "script",
+      "settings": "guide.json",
+      "writes": [{"object":"label", "property":"visible"}]
+    },
+    {
+      "id": "description", "component": "audio", "factory": "narrate",
+      "dependencies": ["guide"]
+    },
+    {
+      "id": "pavilion", "component": "building", "factory": "microgrid",
+      "writes": [
+        {"object":"battery", "property":"scale.y"},
+        {"object":"load-warning", "property":"visible"}
+      ]
+    }
+  ]
+}

@@ -104,6 +104,7 @@ void BindValues(py::module_& m) {
         .def_readwrite("lod_bias",&lv::QualityOverrides::LodBias)
         .def_readwrite("post_processing",&lv::QualityOverrides::PostProcessing)
         .def_readwrite("fxaa",&lv::QualityOverrides::Fxaa)
+        .def_readwrite("ssao",&lv::QualityOverrides::Ssao)
         .def_readwrite("instancing",&lv::QualityOverrides::Instancing)
         .def_readwrite("compression",&lv::QualityOverrides::Compression)
         .def_readwrite("pbr",&lv::QualityOverrides::Pbr);
@@ -133,6 +134,7 @@ void BindValues(py::module_& m) {
         .def_readonly("lod_bias",&lv::RenderSettings::LodBias)
         .def_readonly("post_processing",&lv::RenderSettings::PostProcessing)
         .def_readonly("fxaa",&lv::RenderSettings::Fxaa)
+        .def_readonly("ssao",&lv::RenderSettings::Ssao)
         .def_readonly("instancing",&lv::RenderSettings::Instancing)
         .def_readonly("compression",&lv::RenderSettings::Compression)
         .def_readonly("pbr",&lv::RenderSettings::Pbr);
@@ -143,6 +145,8 @@ void BindValues(py::module_& m) {
         .def_readonly("max_texture_size",&lv::QualityCapabilities::MaxTextureSize)
         .def_readonly("max_anisotropy",&lv::QualityCapabilities::MaxAnisotropy)
         .def_readonly("sample_counts",&lv::QualityCapabilities::SampleCounts)
+        .def_readonly("depth_sampling",&lv::QualityCapabilities::DepthSampling)
+        .def_readonly("msaa_depth_sampling",&lv::QualityCapabilities::MsaaDepthSampling)
         .def_readonly("shadow_mapping",&lv::QualityCapabilities::ShadowMapping)
         .def_readonly("hdr_post_processing",&lv::QualityCapabilities::HdrPostProcessing)
         .def_readonly("hdr_sample_counts",&lv::QualityCapabilities::HdrSampleCounts)

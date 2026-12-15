@@ -10,23 +10,10 @@ void Check(bool ok,const char* message) {
     if (!ok) throw std::runtime_error(message);
 }
 
-void AddCloud(Scene& scene) {
-    // Synthetic 64 x 32 x 32 volume, one mesh, colored by position.
-    std::vector<CloudPoint> points;
-    points.reserve(MaxCloudPoints);
-    for (int z=0;z<32;++z) for (int y=0;y<32;++y) for (int x=0;x<64;++x) {
-        const Vec3 p{(x-31.5f)*.125f,(y-15.5f)*.098f,(z-15.5f)*.104f};
-        points.push_back({p,.5+.45*std::sin(p.X+p.Z)*std::cos(p.Y)});
-    }
-    MaterialAsset color;
-    color.Unlit=true;
-    scene.AddModel(MakeGeometryModel(MakePointCloud(points,.027f),color));
-}
-
 class Dashboard {
     Viewer& viewer_;
     datacenter::Room& room_;
-    UiId status_,detail_;
+    UiId status_,detail_,peak_;
     UiId Label(float x,float y,float w,float h,const std::string& text,float font,studio::Color ink,
                studio::Color fill={.013f,.027f,.051f,.94f}) {
         UiElement item;
@@ -46,19 +33,23 @@ class Dashboard {
 public:
     Dashboard(Viewer& viewer,datacenter::Room& room) : viewer_(viewer),room_(room) {
         constexpr studio::Color mint{.27f,.99f,.86f,1}, paper{.84f,.91f,1,1};
-        Label(24,22,248,37,"01    /    DATA CENTER",16,mint);
-        detail_=Label(24,65,248,68,room.label,17,paper);
+        Label(24,22,248,37,"DATA CENTER    /    SELECTED",15,mint);
+        detail_=Label(24,65,248,54,room.label,16,paper);
         status_=Label(284,22,290,37,"",15,mint);
+        peak_=Label(284,65,290,35,"",15,paper);
         auto legend=ColorLegend(datacenter::Temperatures,5);
         for (int i=0;i<5;++i)
             Label(-272+i*51.f,65,44,30,FormatDataLabel(legend[i].Value,"",1),13,{0,0,0,1},legend[i].Color);
-        Label(-272,22,248,37,"Temperature (C)    /    Alert 36",14,paper);
-        Label(24,-68,666,44,"Click rack     Space  Play / pause     Left / right  Seek     Up / down  Speed     R  Reset",
+        Label(-272,22,248,37,"Exhaust (C)    /    Alert at 36",14,paper);
+        Label(24,-58,666,38,"Click rack     Space  Play / pause     Left / right  Seek     Up / down  Speed     R  Reset",
               14,paper);
     }
     void Refresh() {
         auto& t=room_.clock;
         Require(viewer_.GetUi().SetRuntimeText(detail_,room_.label));
+        const auto peak=std::string(room_.Alert() ? "ALERT" : "HOTTEST")+"     /     Rack "+
+            datacenter::Name(room_.hottest)+"     "+FormatDataLabel(room_.maximum,"C");
+        Require(viewer_.GetUi().SetRuntimeText(peak_,peak));
         const auto label=std::string(t.Playing()?"PLAY    ":"PAUSE    ")+FormatDataLabel(t.Time(),"s")+
             "  /  8.0 s      "+FormatDataLabel(t.Rate(),{},2)+"x";
         Require(viewer_.GetUi().SetRuntimeText(status_,label));
@@ -112,7 +103,8 @@ public:
             send(ViewerKey::Up);
             send(ViewerKey::Space);
         } else if (frame==2) {
-            Check(room_.clock.Time()==4 && room_.Alert(),"Peak failed.");
+            Check(room_.clock.Time()==4 && room_.Alert() && room_.hottest==1 && room_.selected==3,
+                  "Peak source changed with selection.");
             send(ViewerKey::Left);
             Check(!room_.clock.Playing() && room_.clock.Time()==3,"Seek failed.");
         } else if (frame==3) {
@@ -150,14 +142,13 @@ int main(int argc,char** argv) try {
     if (benchmark) plugin_benchmark::Configure(options);
     Viewer viewer(options);
     auto& scene=viewer.GetScene();
-    datacenter::Room room(scene);
+    datacenter::Room room(scene,cloud);
     if (replay) {
         room.clock.SetInputs(Require(LoadTimelineInputs(argv[2])));
         room.Apply(room.clock.Sample());
         room.clock.Play();
     }
     Dashboard ui(viewer,room);
-    if (cloud) AddCloud(scene);
     ViewerRunOptions run;
     if (exercise) run.FrameLimit=5;
     if (benchmark) run.FrameLimit = plugin_benchmark::Frames;

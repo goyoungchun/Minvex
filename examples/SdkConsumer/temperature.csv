@@ -1,0 +1,6 @@
+time,session,sequence,tempC,receivedUnixMs
+0,1,1,29.8,0
+1,1,2,30,0
+2,1,3,31.2,0
+3,1,4,29.4,0
+7,2,1,30.4,0

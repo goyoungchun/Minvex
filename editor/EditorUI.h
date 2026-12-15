@@ -150,17 +150,27 @@ private:
     bool consoleInfo_=true,consoleWarnings_=true,consoleErrors_=true;
     std::vector<ConsoleEntry> consoleEntries_;
     std::string consoleFilter_;
+    bool consoleFollow_=true;
     float assetRect_[4]{};
     ObjectId deleteObject_=NoObject;
     std::string filter_;
     std::string hierarchyFilter_;
+    ObjectId renameTarget_=NoObject;
+    std::string renameDraft_;
+    bool renameFocus_=false;
+    void BeginRename(ObjectId id);
     ObjectId lastTreeSelection_=NoObject, lastInspected_=NoObject;
     unsigned inspectorEdit_=0;
+    std::string_view inspectorJump_; // A static section title selected in this frame.
     bool inspectingWorld_=false, browsingFiles_=false;
+    std::string fileFilter_;
+    enum class AssetFilter { All, Animated, Static, Warnings } assetFilter_=AssetFilter::All;
+    bool assetList_=false;
     bool snap_=false;
     float snapSteps_[3]{.1f, 15.f, .1f};
     std::array<float,4> viewportRect_{};
     int transformTool_=0;
+    bool selectOnly_=false, showStats_=false, gridChosen_=false;
     bool worldTransformTool_=false, surfacePick_=false, surfacePanel_=false;
     std::vector<SurfaceHit> surfaceHits_;
 #if MINVEX_EDITOR_PHYSICS
@@ -207,6 +217,9 @@ private:
     void FocusRequestedPanel();
     void TogglePanel(Panel panel);
     void PanelMenuItem(Panel panel);
+    std::string panelQuery_;
+    int panelResult_=0;
+    void PanelFinder();
     void Toolbar();
     void StatusBar();
     void ViewportToolbar();

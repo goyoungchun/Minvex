@@ -26,6 +26,7 @@ inline lv::ViewerOptions Options() {
     options.ClearColor = Background;
     options.Quality = minvex_examples::Quality(lv::QualityPreset::High);
     options.Quality.AllowFallback = true;
+    options.Quality.Overrides.Ssao = true;
     options.Quality.Overrides.Shadow = lv::ShadowMode::Pcss;
     options.Quality.Overrides.ShadowSourceAngle = 3.5f;
     options.Quality.Overrides.ShadowDepthBias = .00035f;

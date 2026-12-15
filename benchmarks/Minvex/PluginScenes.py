@@ -17,6 +17,7 @@ CASES = {
     "site": ("site", "--benchmark"),
     "junction": ("lab", "--benchmark"),
     "thermal": ("lab", "--benchmark-thermal"),
+    "smartstop": ("smart_stop", "--benchmark"),
 }
 PLATFORMS = {"D3D11": ("Windows", "x64", 1), "Metal": ("macOS", "arm64", 2)}
 CONTRACT = Path(__file__).resolve().parents[2] / "examples/QuickStart/scenes.json"

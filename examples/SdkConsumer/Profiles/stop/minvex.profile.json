@@ -1,0 +1,19 @@
+{
+  "format": "MinvexProjectProfile",
+  "version": 1,
+  "scene": {"factory": "shuttle-stop"},
+  "appearance": "A",
+  "required": ["data_binding", "behavior"],
+  "instances": [
+    {
+      "id": "traffic", "component": "behavior", "factory": "script",
+      "settings": "traffic.json",
+      "writes": [{"object":"crossing", "property":"visible"}]
+    },
+    {
+      "id": "thermometer", "component": "data_binding", "factory": "replay",
+      "settings": "bindings.json", "input": "temperature.json",
+      "writes": [{"object":"temperature", "property":"visible"}]
+    }
+  ]
+}

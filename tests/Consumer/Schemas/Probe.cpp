@@ -3,6 +3,7 @@
 #include <minvex/Exchange.h>
 #include <minvex/Field.h>
 #include <minvex/Measurement.h>
+#include <minvex/ProjectProfile.h>
 #include <minvex/Timeline.h>
 #include <minvex/Ui.h>
 #include <iostream>
@@ -32,6 +33,7 @@ int Report(const lv::Result<T>& result) {
 int main(int argc, char** argv) {
     if (argc != 2) return 2;
     const std::string_view schema = argv[1];
+    if (schema == "ProjectProfile") return Report(lv::LoadProjectProfile(Input));
     if (schema == "DataBindings") return Report(lv::LoadDataBindings(Input));
     if (schema == "Behavior") {
         lv::UiCanvas ui;

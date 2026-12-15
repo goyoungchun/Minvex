@@ -116,6 +116,8 @@ struct GarmentCatalogEntry {
     const char* Name;
     const char* Filename;
     GarmentStyle Style;
+    // Suggested fit for a new catalog selection. Existing recipes keep their own Fabric.
+    GarmentFabric DefaultFabric = GarmentFabric::Standard;
 };
 // Bundled source assets and their fitting patterns. The returned list has static lifetime.
 std::span<const GarmentCatalogEntry> GarmentCatalog() noexcept;

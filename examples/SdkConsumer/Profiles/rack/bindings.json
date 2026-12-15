@@ -1,0 +1,8 @@
+{
+  "format": "MinvexDataBindings",
+  "version": 1,
+  "bindings": [
+    {"channel":"powerW", "object":"rack", "property":"scale.y", "scale":0.001},
+    {"channel":"tempC", "object":"warning", "property":"visible", "threshold":30}
+  ]
+}

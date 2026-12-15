@@ -1,0 +1,7 @@
+{
+  "format": "MinvexDataBindings",
+  "version": 1,
+  "bindings": [
+    {"channel":"tempC", "object":"temperature", "property":"visible", "threshold":30}
+  ]
+}

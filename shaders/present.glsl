@@ -66,7 +66,7 @@ layout(binding=0) uniform cinematic_params {
     vec4 frame_options;  // inverse width/height, HDR, exposure multiplier
     vec4 mask_options;   // vignette amount, bar height, fade opacity, flare amount
     vec4 lens_options;   // flare threshold, f-stop, focal length (m), blur limit (px)
-    vec4 filter_options; // FXAA enable.
+    vec4 filter_options; // FXAA, SSAO (2 preserves scene alpha), signed vertical span, aspect.
 };
 in vec2 uv;
 out vec4 frag_color;
@@ -153,15 +153,51 @@ void main() {
 @include_block cinematic_color
 @include_block focus_depth
 flat in vec3 focus;
+// Opposite horizon slopes cancel on a plane. Limit their reach in view
+// space so a distant background never inherits a foreground silhouette.
+float scene_z(float depth) {
+    return filter_options.z<0.0 ? mix(focus.x,focus.y,depth) : linear_depth(depth,focus.xy);
+}
+float horizon_pair(vec2 center,vec2 offset,float z,float span,float reach) {
+    vec2 edge=min(center,1.0-center);
+    if (any(greaterThanEqual(abs(offset),edge))) {return 0.0;}
+    vec2 depths=vec2(read_depth(center-offset),read_depth(center+offset));
+    vec2 dz=z-vec2(scene_z(depths.x),scene_z(depths.y));
+    float distance=length(offset*vec2(filter_options.w,1.0))*span;
+    vec2 angle=dz*inversesqrt(max(dz*dz+distance*distance,vec2(1e-16)));
+    vec2 fade=1.0-smoothstep(vec2(reach*.38),vec2(reach),abs(dz));
+    // Keep the negative slope for a tilted surface even if it falls outside the radius.
+    vec2 contribution=min(angle,angle*fade);
+    return max(0.0,contribution.x+contribution.y-.085);
+}
+float contact_visibility(float z) {
+    vec2 size=vec2(textureSize(sampler2D(focus_depth_texture,focus_depth_sampler),0));
+    vec2 center=(floor(uv*size)+.5)/size;
+    float span=filter_options.z<0.0 ? -filter_options.z : filter_options.z*z;
+    float reach=.055*span;
+    float radius=clamp(floor(size.y*.017+.5),2.0,12.0);
+    float occlusion=0.0;
+    for (int i=0;i<2;++i) {
+        float r=i==0 ? 1.0 : radius;
+        float d=max(1.0,floor(r*.7071+.5));
+        occlusion+=horizon_pair(center,vec2(r,0)/size,z,span,reach)
+                  +horizon_pair(center,vec2(0,r)/size,z,span,reach)
+                  +horizon_pair(center,vec2(d,d)/size,z,span,reach)
+                  +horizon_pair(center,vec2(d,-d)/size,z,span,reach);
+    }
+    return 1.0-min(.48,occlusion*.12);
+}
 void main() {
     if (masked()) {frag_color=vec4(0,0,0,1);return;}
-    float z=linear_depth(read_depth(uv),focus.xy);
+    float raw=read_depth(uv);
+    float z=scene_z(raw);
     float f=lens_options.z;
     float subject=max(f*1.01,focus.z);
     // Thin-lens circle-of-confusion radius on a 24 mm-high sensor.
     float coc=(f*f)/(lens_options.y*max(subject-f,.0001)*.048*frame_options.y);
     float radius=min(lens_options.w,coc*abs(1.0-subject/z));
-    vec3 color=scene_color(uv);
+    vec4 center=textureLod(sampler2D(rendered_texture,rendered_sampler),uv,0.0);
+    vec3 color=center.rgb;
     if (radius > .5) {
         const vec2 taps[8]=vec2[8](vec2(.80,.0),vec2(.45,.45),vec2(0,.96),vec2(-.54,.54),
             vec2(-.88,0),vec2(-.45,-.45),vec2(0,-.96),vec2(.54,-.54));
@@ -181,7 +217,12 @@ void main() {
     } else if (filter_options.x > .5) {
         color=fxaa(uv,frame_options.xy,color);
     }
+    if (filter_options.y>.5 && raw<1.0) {
+        float contact=contact_visibility(z);
+        color*=mix(contact,1.0,smoothstep(.5,4.0,radius));
+    }
     frag_color=compose(color);
+    if (filter_options.y>1.5) {frag_color.a=center.a;}
 }
 @end
 @program cinematic_dof cinematic_dof_vs cinematic_dof_fs

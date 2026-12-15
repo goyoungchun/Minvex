@@ -4,7 +4,7 @@
 #include "core/Utf8Path.h"
 
 #include <imgui.h>
-#include <imgui_internal.h> // Pinned docking release: initial layout builder only.
+#include <imgui_internal.h>
 #include <misc/cpp/imgui_stdlib.h>
 #include <sokol_app.h>
 #include <util/sokol_imgui.h>
@@ -37,33 +37,78 @@ bool VecInput(const char* label, Vec3& value, float speed = 0.05f) {
     float xyz[]{value.X,value.Y,value.Z};
     if (!ImGui::DragFloat3(label,xyz,speed)) { return false; } value = {xyz[0],xyz[1],xyz[2]}; return true;
 }
+// Use one hidden widget ID as the source for both the label and the control.
+const char* Property(const char* id,float trailing=0,float labelWidth=0) {
+    IM_ASSERT(id[0]=='#' && id[1]=='#');
+    const float width=ImGui::GetContentRegionAvail().x;
+    if (width<220) {
+        ImGui::TextDisabled("%s",id+2);
+    } else {
+        ClippedText(id+2,labelWidth>0 ? labelWidth : std::floor(width*.40f),Muted);
+        ImGui::SameLine();
+    }
+    ImGui::SetNextItemWidth(std::max(30.f,ImGui::GetContentRegionAvail().x-trailing));
+    return id;
+}
+
+void RevealSection(std::string_view target,const char* title) {
+    if (target!=title) {return;}
+    ImGui::SetScrollY(ImGui::GetCursorPosY());
+    ImGui::SetNextItemOpen(true);
+}
+
+bool Section(std::string_view target,const char* title,ImGuiTreeNodeFlags flags=0) {
+    RevealSection(target,title);
+    return ImGui::CollapsingHeader(title,flags);
+}
+
 bool Axes(const char* label,float* values,float speed,float reset=0) {
     constexpr ImU32 colors[]{Rose,IM_COL32(114,224,163,255),Sky};
     constexpr const char* axes[]{"X","Y","Z"};
     ImGui::PushID(label);
     const float width=ImGui::GetContentRegionAvail().x;
-    const bool inlineLabel=width>=319;
+    const float h=ImGui::GetFrameHeight();
+    const float axisWidth=std::ceil(ImGui::GetFontSize()+4);
+    const float labelWidth=std::ceil(ImGui::CalcTextSize("Rotation °").x)+8;
+    const float spacing=5;
+    const float controls=3*(axisWidth+1)+2*spacing+h+4;
+    const bool inlineLabel=width>=labelWidth+controls+3*46;
+    const bool stacked=width<controls+3*38;
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(label);
-    if (inlineLabel) {ImGui::SameLine(81);}
-    const auto field=std::max(39.f,std::floor((ImGui::GetContentRegionAvail().x-33)/3)-18);
+    ImGui::TextDisabled("%s",label);
+    if (inlineLabel) {ImGui::SameLine(labelWidth);}
     bool changed=false;
+    const auto resetRow=[&] {
+        ImGui::SameLine(0,2);
+        if (Button(Icon::Reload,nullptr,"Reset this row",Tone::Quiet,Muted) &&
+            (values[0]!=reset || values[1]!=reset || values[2]!=reset)) {
+            std::fill_n(values,3,reset);
+            changed=true;
+        }
+    };
+    if (stacked) {resetRow();}
+    const float field=stacked ? std::max(36.f,width-axisWidth-1) :
+        std::floor((ImGui::GetContentRegionAvail().x-controls)/3);
     for (int i=0;i<3;++i) {
-        if (i) {ImGui::SameLine(0,5);}
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(colors[i]),"%s",axes[i]);
-        ImGui::SameLine(0,3);
+        if (i && !stacked) {ImGui::SameLine(0,spacing);}
         ImGui::PushID(i);
+        ImGui::PushStyleColor(ImGuiCol_Text,colors[i]);
+        ImGui::PushStyleColor(ImGuiCol_Button,ImGui::GetColorU32(colors[i],.12f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered,ImGui::GetColorU32(colors[i],.25f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive,ImGui::GetColorU32(colors[i],.36f));
+        if (ImGui::Button(axes[i],{axisWidth,h}) && values[i]!=reset) {
+            values[i]=reset;
+            changed=true;
+        }
+        ImGui::PopStyleColor(4);
+        ImGui::SetItemTooltip("Reset %s %s to %g",label,axes[i],reset);
+        ImGui::SameLine(0,1);
         ImGui::SetNextItemWidth(field);
         changed=ImGui::DragFloat("##axis",&values[i],speed,0,0,"%.2f") || changed;
         ImGui::SetItemTooltip("%s %s  •  Drag or Ctrl+click to type",label,axes[i]);
         ImGui::PopID();
     }
-    ImGui::SameLine(0,2);
-    if (Button(Icon::Reload,nullptr,"Reset this row",Tone::Quiet,Muted)) {
-        std::fill_n(values,3,reset);
-        changed=true;
-    }
+    if (!stacked) {resetRow();}
     ImGui::PopID();
     return changed;
 }
@@ -301,125 +346,239 @@ void EditorUI::SceneHistory(bool redo) {
         status_ = redo ? "Redid scene edit." : "Undid scene edit.";
     }
 }
+namespace {
+struct ObjectKind {const char* Name; Icon Symbol; ImU32 Color;};
+ObjectKind DescribeObject(const Scene& scene,ObjectId id,bool hasChildren) {
+    const auto& model=scene.GetObject(id).Model;
+    if (model && model->Human) {return {"Human",Icon::Person,Iris};}
+    if (model && model->Garment) {return {"Garment",Icon::Layers,Iris};}
+    if (model && model->Terrain) {return {"Terrain",Icon::Terrain,Aqua};}
+    if (scene.GetParticleEffect(id)) {return {"Particles",Icon::Particles,Iris};}
+    if (model && !model->Animations.empty()) {return {"Animated",Icon::Animation,Iris};}
+    if (model) {return {"Model",Icon::Cube,Sky};}
+    if (hasChildren) {return {"Group",Icon::Layers,Aqua};}
+    return {"Empty",Icon::Layers,Muted};
+}
+}
+
+void EditorUI::BeginRename(ObjectId id) {
+    if (!id || Document.IsEditing()) {return;}
+    renameDraft_=Document.GetScene().GetObject(id).Name;
+    renameTarget_=id;
+    renameFocus_=true;
+}
+
 void EditorUI::Hierarchy() {
-    if (!hierarchy_) { return; }
-    if (ImGui::Begin("Hierarchy",&hierarchy_)) {
-        const auto selection = Document.Selection();
-        const bool reveal=selection && selection!=lastTreeSelection_;
-        lastTreeSelection_=selection;
-        Search("objects","Search objects",hierarchyFilter_,ImGui::GetContentRegionAvail().x-74);
-        ImGui::SameLine();
-        ImGui::BeginDisabled(Document.IsEditing());
-        if (Button(Icon::Plus,nullptr,"Add to scene",Tone::Normal,Sky)) {ImGui::OpenPopup("add");}
-        if (ImGui::BeginPopup("add")) {AddMenu();ImGui::EndPopup();}
-        ImGui::SameLine();
-        if (Button(Icon::Up,nullptr,"Move selection to root, or drop an object here",Tone::Quiet) &&
-            selection && Document.GetScene().GetObject(selection).Parent) {
-            Report(Document.SetParent(selection,NoObject));
-        }
-        if (ImGui::BeginDragDropTarget()) {
-            if (const auto* p = ImGui::AcceptDragDropPayload("MVX_OBJECT")) {
-                const auto child = *static_cast<const ObjectId*>(p->Data);
-                if (Document.GetScene().GetObject(child).Parent) { Report(Document.SetParent(child,NoObject)); }
+    if (!hierarchy_) {renameTarget_=NoObject;return;}
+    if (!ImGui::Begin("Hierarchy",&hierarchy_)) {ImGui::End();return;}
+    const auto& scene=Document.GetScene();
+    const auto& io=ImGui::GetIO();
+    const float width=ImGui::GetContentRegionAvail().x;
+    const float buttons=2*(ButtonWidth()+ImGui::GetStyle().ItemSpacing.x);
+    Search("objects","Search name or type",hierarchyFilter_,std::max(32.f,width-buttons));
+    ImGui::SameLine();
+    ImGui::BeginDisabled(Document.IsEditing());
+    if (Button(Icon::Plus,nullptr,"Add to scene",Tone::Normal,Sky)) {ImGui::OpenPopup("add");}
+    if (BeginButtonPopup("add",238)) {AddMenu();ImGui::EndPopup();}
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    const auto selection=Document.Selection();
+    const auto rootDrop=[&]() -> ObjectId {
+        ObjectId child=NoObject;
+        if (!Document.IsEditing() && ImGui::BeginDragDropTarget()) {
+            if (const auto* p=ImGui::AcceptDragDropPayload("MVX_OBJECT")) {
+                const auto id=*static_cast<const ObjectId*>(p->Data);
+                if (scene.Contains(id) && scene.GetObject(id).Parent) {child=id;}
             }
             ImGui::EndDragDropTarget();
         }
-        ImGui::EndDisabled();
-        if (!Document.IsEditing() && ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) &&
-            !ImGui::GetIO().WantTextInput && !ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId)) {
-            if (selection && ImGui::IsKeyPressed(ImGuiKey_Delete,false)) {deleteObject_=selection;}
-            if (ImGui::IsKeyPressed(ImGuiKey_F,false)) {FrameScene(!ImGui::GetIO().KeyShift);}
+        return child;
+    };
+    const auto* payload=ImGui::GetDragDropPayload();
+    const bool dragging=payload && payload->IsDataType("MVX_OBJECT");
+    if (Button(dragging ? Icon::Up:Icon::More,nullptr,"Hierarchy options or drop here to move to root",
+               dragging ? Tone::Selected:Tone::Quiet)) {ImGui::OpenPopup("tree-options");}
+    auto detach=rootDrop();
+    std::optional<bool> unfold;
+    if (BeginButtonPopup("tree-options")) {
+        ImGui::TextDisabled("%zu objects",scene.Size());
+        ImGui::Separator();
+        if (ImGui::MenuItem("Expand all",nullptr,false,hierarchyFilter_.empty())) {unfold=true;}
+        if (ImGui::MenuItem("Collapse all",nullptr,false,hierarchyFilter_.empty())) {unfold=false;}
+        ImGui::Separator();
+        if (MenuItem(Icon::Rename,"Rename","F2",false,selection && !Document.IsEditing())) {BeginRename(selection);}
+        if (MenuItem(Icon::Up,"Move to root",nullptr,false,selection && scene.GetObject(selection).Parent && !Document.IsEditing())) {detach=selection;}
+        ImGui::EndPopup();
+    }
+    if (renameTarget_!=selection || Document.IsEditing() || io.AppFocusLost) {renameTarget_=NoObject;}
+    if (!Document.IsEditing() && !renameTarget_ && ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) &&
+        !io.WantTextInput && !ImGui::IsAnyItemActive() && !ImGui::IsPopupOpen(nullptr,ImGuiPopupFlags_AnyPopupId)) {
+        if (ImGui::IsKeyPressed(ImGuiKey_F2,false)) {BeginRename(selection);}
+        if (selection && ImGui::IsKeyPressed(ImGuiKey_Delete,false)) {deleteObject_=selection;}
+        if (ImGui::IsKeyPressed(ImGuiKey_F,false) && !io.KeyCtrl && !io.KeySuper) {FrameScene(!io.KeyShift);}
+    }
+    const bool reveal=selection && (selection!=lastTreeSelection_ || (renameTarget_ && renameFocus_));
+    lastTreeSelection_=selection;
+
+    std::unordered_map<ObjectId,std::vector<ObjectId>> children;
+    std::unordered_set<ObjectId> expand,matched;
+    const auto includeParents=[&](auto& set,ObjectId id) {
+        while (id && set.insert(id).second) {id=scene.GetObject(id).Parent;}
+    };
+    if (reveal) {includeParents(expand,scene.GetObject(selection).Parent);}
+    for (auto id:scene.ObjectIds()) {children[scene.GetObject(id).Parent].push_back(id);}
+    if (!hierarchyFilter_.empty()) {
+        for (auto id:scene.ObjectIds()) {
+            if (ContainsText(scene.GetObject(id).Name,hierarchyFilter_) ||
+                ContainsText(DescribeObject(scene,id,children.contains(id)).Name,hierarchyFilter_)) {includeParents(matched,id);}
         }
-        std::unordered_map<ObjectId,std::vector<ObjectId>> children;
-        for (auto id : Document.GetScene().ObjectIds()) {children[Document.GetScene().GetObject(id).Parent].push_back(id);}
-        std::unordered_set<ObjectId> expand;
-        if (reveal) {
-            for (auto parent=Document.GetScene().GetObject(selection).Parent;parent;parent=Document.GetScene().GetObject(parent).Parent) {
-                expand.insert(parent);
-            }
-        }
-        std::unordered_set<ObjectId> matched;
-        if (!hierarchyFilter_.empty()) {
-            for (auto id : Document.GetScene().ObjectIds()) {
-                if (!ContainsText(Document.GetScene().GetObject(id).Name,hierarchyFilter_)) { continue; }
-                for (auto parent=id; parent && matched.insert(parent).second; parent=Document.GetScene().GetObject(parent).Parent) {}
-            }
-        }
-        std::vector<ObjectId> stack(children[NoObject].rbegin(),children[NoObject].rend());
-        std::optional<std::pair<ObjectId,ObjectId>> reparent;
-        std::optional<std::pair<AssetId,ObjectId>> place;
-        ObjectId createChild = NoObject, toggleVisibility=NoObject;
-        if (!Document.GetScene().Size()) {
-            EmptyState(Icon::Layers,"Empty scene","Use Add or drag a model into the viewport.");
-        } else if (!hierarchyFilter_.empty() && matched.empty()) {
-            ImGui::TextDisabled("No matching objects");
-        }
-        ImGui::BeginChild("##tree",{0,0},ImGuiChildFlags_None,ImGuiWindowFlags_HorizontalScrollbar);
+    }
+    if (renameTarget_ && !matched.contains(renameTarget_)) {hierarchyFilter_.clear();}
+    const bool filtered=!hierarchyFilter_.empty();
+    bool renameVisible=false;
+    std::optional<std::pair<ObjectId,ObjectId>> reparent;
+    std::optional<std::pair<AssetId,ObjectId>> place;
+    ObjectId createChild=NoObject,toggleVisibility=NoObject,rename=NoObject;
+    if (!scene.Size()) {
+        EmptyState(Icon::Layers,"Empty scene","Add an object or drag a model into the viewport.");
+    } else if (filtered && matched.empty()) {
+        EmptyState(Icon::Search,"No matching objects","Try a name or type such as Model or Terrain.");
+    } else {
+        const bool types=width>=285;
+        ImGui::PushStyleVar(ImGuiStyleVar_CellPadding,{4,1});
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,{4,1});
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,{5,4});
-        while (!stack.empty()) {
-            const auto id=stack.back(); stack.pop_back();
-            if (!id) {ImGui::TreePop(); ImGui::PopID(); continue;}
-            if (!hierarchyFilter_.empty() && !matched.contains(id)) {continue;}
-            const auto& object=Document.GetScene().GetObject(id);
-            Id(id);
-            ImGui::BeginDisabled(Document.IsEditing());
-            if (Button(object.Visible ? Icon::Eye:Icon::Hidden,nullptr,object.Visible ? "Hide object":"Show object",
-                       Tone::Quiet,object.Visible ? Muted:Amber)) {toggleVisibility=id;}
-            ImGui::EndDisabled();
-            ImGui::SameLine();
-            auto flags=ImGuiTreeNodeFlags_OpenOnArrow|ImGuiTreeNodeFlags_SpanAvailWidth|ImGuiTreeNodeFlags_FramePadding;
-            if (selection==id) {flags|=ImGuiTreeNodeFlags_Selected;}
-            if (children[id].empty()) {flags|=ImGuiTreeNodeFlags_Leaf;}
-            const auto* label=object.Name.empty() ? "Object":object.Name.c_str();
-            const auto a=ImGui::GetCursorScreenPos();
-            const auto model=object.Model;
-            const auto icon=model && model->Human ? Icon::Person : model && model->Terrain ? Icon::Terrain :
-                Document.GetScene().GetParticleEffect(id) ? Icon::Particles : model ? Icon::Cube : Icon::Layers;
-            if (!hierarchyFilter_.empty() || expand.contains(id)) {ImGui::SetNextItemOpen(true);}
-            ImGui::PushStyleColor(ImGuiCol_Header,IM_COL32(33,93,152,255));
-            if (!object.Visible) {ImGui::PushStyleColor(ImGuiCol_Text,Muted);}
-            const bool open=ImGui::TreeNodeEx("node",flags,"     %s",label);
-            ImGui::PopStyleColor(object.Visible ? 1:2);
-            DrawIcon(icon,{a.x+ImGui::GetTreeNodeToLabelSpacing()+7,a.y+ImGui::GetFrameHeight()*.5f},
-                     !object.Visible ? Muted : icon==Icon::Particles ? Iris : icon==Icon::Terrain ? Aqua : Sky,16);
-            if (reveal && id==selection) {ImGui::SetScrollHereY(.5f);}
-            if (!Document.IsEditing() && ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) {
-                Report(Document.Select(id));
-                inspectingWorld_=false;
-                if (ImGui::IsMouseDoubleClicked(0)) {FrameScene();}
-            }
-            ImGui::SetItemTooltip("%s\nDouble-click to frame. Right-click for actions.",label);
-            if (ImGui::BeginPopupContextItem()) {
-                if (MenuItem(Icon::Focus,"Select and frame","F",false,!Document.IsEditing())) {Report(Document.Select(id));FrameScene();}
-                if (MenuItem(Icon::Plus,"Add empty child",nullptr,false,!Document.IsEditing())) {createChild=id;}
-                if (MenuItem(Icon::Up,"Move to root",nullptr,false,object.Parent && !Document.IsEditing())) {reparent={{id,NoObject}};}
-                ImGui::Separator();
-                if (MenuItem(Icon::Trash,"Delete subtree...","Del",false,!Document.IsEditing(),Rose)) {deleteObject_=id;}
-                ImGui::EndPopup();
-            }
-            if (ImGui::BeginDragDropSource()) {
-                ImGui::SetDragDropPayload("MVX_OBJECT",&id,sizeof(id)); ImGui::TextUnformatted(label); ImGui::EndDragDropSource();
-            }
-            if (!Document.IsEditing() && ImGui::BeginDragDropTarget()) {
-                if (const auto* p = ImGui::AcceptDragDropPayload("MVX_OBJECT")) {
-                    const auto child = *static_cast<const ObjectId*>(p->Data);
-                    if (child != id && Document.GetScene().GetObject(child).Parent != id) { reparent = {{child,id}}; }
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,{4,3});
+        ImGui::PushStyleColor(ImGuiCol_ChildBg,IM_COL32(25,30,37,255));
+        // Let deeply nested rows scroll horizontally instead of clipping their name and rename field.
+        auto* storage=ImGui::GetStateStorage();
+        const auto depthId=ImGui::GetID("##visible-depth");
+        const auto depth=std::max(storage->GetInt(depthId),static_cast<int>(expand.size()));
+        const float minimum=(types ? 235.f : 151.f)+depth*ImGui::GetStyle().IndentSpacing;
+        const bool wide=minimum>width;
+        auto flags=ImGuiTableFlags_ScrollY|ImGuiTableFlags_RowBg|ImGuiTableFlags_BordersInnerV|
+                   ImGuiTableFlags_Resizable|ImGuiTableFlags_PadOuterX|ImGuiTableFlags_NoSavedSettings;
+        if (wide) {flags|=ImGuiTableFlags_ScrollX;}
+        if (ImGui::BeginTable("##tree",types ? 2:1,flags,{0,0},wide ? minimum:0)) {
+            int level=0,deepest=0;
+            ImGui::TableSetupScrollFreeze(0,1);
+            ImGui::TableSetupColumn("Object",ImGuiTableColumnFlags_WidthStretch);
+            if (types) {ImGui::TableSetupColumn("Type",ImGuiTableColumnFlags_WidthFixed,78);}
+            ImGui::TableHeadersRow();
+            // Searches expand their own copy of the tree without changing the user's branches.
+            ImGui::PushID(filtered ? "matches":"objects");
+            std::vector<ObjectId> stack(children[NoObject].rbegin(),children[NoObject].rend());
+            while (!stack.empty()) {
+                const auto id=stack.back(); stack.pop_back();
+                if (!id) {ImGui::TreePop();ImGui::PopID();--level;continue;}
+                if (filtered && !matched.contains(id)) {continue;}
+                deepest=std::max(deepest,level);
+                const auto& object=scene.GetObject(id);
+                const auto branch=children.find(id);
+                const bool hasChildren=branch!=children.end();
+                const auto kind=DescribeObject(scene,id,hasChildren);
+                ImGui::TableNextRow();
+                Id(id);
+                if (id==selection) {ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg1,IM_COL32(36,79,122,255));}
+                if (types && ImGui::TableSetColumnIndex(1)) {
+                    ImGui::AlignTextToFramePadding();
+                    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(object.Visible ? kind.Color : Muted),"%s",kind.Name);
+                    if (ImGui::IsItemClicked() && !Document.IsEditing()) {Report(Document.Select(id));inspectingWorld_=false;}
                 }
-                if (const auto* p = ImGui::AcceptDragDropPayload("MVX_ASSET")) { place = {{*static_cast<const AssetId*>(p->Data),id}}; }
-                ImGui::EndDragDropTarget();
+                ImGui::TableSetColumnIndex(0);
+                ImGui::BeginDisabled(Document.IsEditing());
+                if (Button(object.Visible ? Icon::Eye:Icon::Hidden,nullptr,object.Visible ? "Hide object":"Show object",
+                           Tone::Quiet,object.Visible ? Muted:Amber)) {toggleVisibility=id;}
+                ImGui::EndDisabled();
+                ImGui::SameLine();
+                bool open=false;
+                if (renameTarget_==id) {
+                    renameVisible=true;
+                    if (renameFocus_) {ImGui::SetKeyboardFocusHere();renameFocus_=false;}
+                    ImGui::SetNextItemWidth(-1);
+                    const bool accept=ImGui::InputText("##rename",&renameDraft_,ImGuiInputTextFlags_EnterReturnsTrue|ImGuiInputTextFlags_AutoSelectAll);
+                    const bool cancel=ImGui::IsKeyPressed(ImGuiKey_Escape,false);
+                    if (accept || cancel || ImGui::IsItemDeactivated()) {
+                        if (!cancel && !renameDraft_.empty() && renameDraft_!=object.Name) {rename=id;}
+                        renameTarget_=NoObject;
+                    }
+                    if (hasChildren) {ImGui::TreePush("node");open=true;}
+                } else {
+                    auto treeFlags=ImGuiTreeNodeFlags_OpenOnArrow|ImGuiTreeNodeFlags_SpanAvailWidth|ImGuiTreeNodeFlags_FramePadding;
+                    if (!hasChildren) {treeFlags|=ImGuiTreeNodeFlags_Leaf|ImGuiTreeNodeFlags_NoTreePushOnOpen;}
+                    if (filtered || expand.contains(id)) {ImGui::SetNextItemOpen(true);}
+                    else if (unfold) {ImGui::SetNextItemOpen(*unfold);}
+                    const char* label=object.Name.empty() ? "Object" : object.Name.c_str();
+                    const auto a=ImGui::GetCursorScreenPos();
+                    if (!object.Visible) {ImGui::PushStyleColor(ImGuiCol_Text,Muted);}
+                    open=ImGui::TreeNodeEx("node",treeFlags,"     %s",label) && hasChildren;
+                    if (!object.Visible) {ImGui::PopStyleColor();}
+                    if (ImGui::IsItemVisible()) {
+                        DrawIcon(kind.Symbol,{a.x+ImGui::GetTreeNodeToLabelSpacing()+7,a.y+ImGui::GetFrameHeight()*.5f},
+                                 object.Visible ? kind.Color:Muted,16);
+                    }
+                    if (!Document.IsEditing() && ((ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) ||
+                        ImGui::IsItemClicked(ImGuiMouseButton_Right))) {
+                        Report(Document.Select(id));
+                        inspectingWorld_=false;
+                        if (ImGui::IsMouseDoubleClicked(0)) {FrameScene();}
+                    }
+                    ImGui::SetItemTooltip("%s  /  %s\nDouble-click to frame. F2 to rename.",label,kind.Name);
+                    if (ImGui::BeginPopupContextItem()) {
+                        ImGui::BeginDisabled(Document.IsEditing());
+                        if (MenuItem(Icon::Tune,"Inspect")) {Report(Document.Select(id));inspectingWorld_=false;ShowPanel(Panel::Inspector);}
+                        if (MenuItem(Icon::Focus,"Select and frame","F")) {Report(Document.Select(id));FrameScene();}
+                        if (MenuItem(Icon::Rename,"Rename","F2")) {Report(Document.Select(id));BeginRename(id);}
+                        if (MenuItem(Icon::Plus,"Add empty child")) {createChild=id;}
+                        if (MenuItem(Icon::Up,"Move to root",nullptr,false,object.Parent!=NoObject)) {detach=id;}
+                        ImGui::Separator();
+                        if (MenuItem(Icon::Trash,"Delete subtree...","Del",false,true,Rose)) {deleteObject_=id;}
+                        ImGui::EndDisabled();
+                        ImGui::EndPopup();
+                    }
+                    if (!Document.IsEditing() && ImGui::BeginDragDropSource()) {
+                        ImGui::SetDragDropPayload("MVX_OBJECT",&id,sizeof(id));ImGui::TextUnformatted(label);ImGui::EndDragDropSource();
+                    }
+                    if (!Document.IsEditing() && ImGui::BeginDragDropTarget()) {
+                        if (const auto* p=ImGui::AcceptDragDropPayload("MVX_OBJECT")) {
+                            const auto child=*static_cast<const ObjectId*>(p->Data);
+                            if (child!=id && scene.Contains(child) && scene.GetObject(child).Parent!=id) {reparent={{child,id}};}
+                        }
+                        if (const auto* p=ImGui::AcceptDragDropPayload("MVX_ASSET")) {place={{*static_cast<const AssetId*>(p->Data),id}};}
+                        ImGui::EndDragDropTarget();
+                    }
+                }
+                if (reveal && id==selection) {
+                    if (!ImGui::IsItemVisible()) {ImGui::SetScrollHereY(.5f);}
+                    if (wide) {ImGui::SetScrollHereX(.5f);}
+                }
+                if (open) {
+                    ++level;
+                    stack.push_back(NoObject);
+                    stack.insert(stack.end(),branch->second.rbegin(),branch->second.rend());
+                } else {ImGui::PopID();}
             }
-            if (open) {stack.push_back(NoObject);for(auto it=children[id].rbegin();it!=children[id].rend();++it) {stack.push_back(*it);}}
-            else {ImGui::PopID();}
+            ImGui::PopID();
+            if (dragging) {
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                ImGui::Selectable("Drop to move to root",false,ImGuiSelectableFlags_SpanAllColumns,
+                                  {0,std::max(ImGui::GetFrameHeight(),ImGui::GetContentRegionAvail().y-2)});
+                if (auto id=rootDrop()) {detach=id;}
+            }
+            ImGui::EndTable();
+            storage->SetInt(depthId,deepest);
         }
-        ImGui::PopStyleVar(2);
-        ImGui::EndChild();
-        if (toggleVisibility) {Report(Document.SetVisible(toggleVisibility,!Document.GetScene().GetObject(toggleVisibility).Visible));}
-        if (reparent) { Report(Document.SetParent(reparent->first,reparent->second),reparent->first); }
-        if (place) { Report(Document.PlaceModel(place->first,{},place->second),place->second); }
-        if (createChild) { Report(Document.CreateObject("Object",createChild),createChild); }
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar(3);
     }
     ImGui::End();
+    if (!renameVisible && !renameFocus_) {renameTarget_=NoObject;}
+    if (rename) {Report(Document.RenameObject(rename,renameDraft_),rename);}
+    if (toggleVisibility) {Report(Document.SetVisible(toggleVisibility,!scene.GetObject(toggleVisibility).Visible));}
+    if (detach) {Report(Document.SetParent(detach,NoObject),detach);}
+    if (reparent) {Report(Document.SetParent(reparent->first,reparent->second),reparent->first);}
+    if (place) {Report(Document.PlaceModel(place->first,{},place->second),place->second);}
+    if (createChild) {Report(Document.CreateObject("Object",createChild),createChild);}
 }
 void EditorUI::Inspector() {
     const bool submitted=inspector_;
@@ -428,20 +587,56 @@ void EditorUI::Inspector() {
         const bool changed=id!=lastInspected_;
         if (changed && id) {inspectingWorld_=false;}
         lastInspected_=id;
-        const float half=(ImGui::GetContentRegionAvail().x-ImGui::GetStyle().ItemSpacing.x)*.5f;
-        if (Button(Icon::Cube,"Object","Selected object properties",inspectingWorld_ ? Tone::Quiet:Tone::Selected,Sky,half)) {
+        const float width=ImGui::GetContentRegionAvail().x;
+        const bool compact=width<316;
+        const float menuWidth=compact ? 48.f : 112.f;
+        const float half=std::floor((width-menuWidth-2*ImGui::GetStyle().ItemSpacing.x)*.5f);
+        if (Button(Icon::Cube,half>=90 ? "Object" : nullptr,"Selected object properties",inspectingWorld_ ? Tone::Quiet:Tone::Selected,Sky,half)) {
             inspectingWorld_=false;
         }
         ImGui::SameLine();
-        if (Button(Icon::Globe,"World","Camera, lighting, sky and water",inspectingWorld_ ? Tone::Selected:Tone::Quiet,Aqua,half)) {
+        if (Button(Icon::Globe,half>=90 ? "World" : nullptr,"Camera, lighting, sky and water",inspectingWorld_ ? Tone::Selected:Tone::Quiet,Aqua,half)) {
             inspectingWorld_=true;
+        }
+        ImGui::SameLine();
+        inspectorJump_={};
+        if (Button(Icon::Layers,compact ? nullptr : "Sections","Jump to an inspector section",Tone::Normal,Muted,menuWidth,true)) {
+            ImGui::OpenPopup("sections");
+        }
+        if (BeginButtonPopup("sections",257)) {
+            const auto jump=[&](Icon icon,const char* title,bool world=false) {
+                if (MenuItem(icon,title,nullptr,false,true,world ? Aqua : Sky)) {
+                    inspectingWorld_=world;
+                    inspectorJump_=title;
+                }
+            };
+            if (id && Document.GetScene().Contains(id)) {
+                const auto& model=Document.GetScene().GetObject(id).Model;
+                ImGui::SeparatorText("Object");
+                jump(Icon::Cube,"Name, parent and model");
+                jump(Icon::Move,"Transform");
+                if (model && model->Human) {jump(Icon::Person,"Body measurements");}
+                if (model && model->Garment) {jump(Icon::Tune,"Garment fitting");}
+                else {jump(Icon::Person,"Skeleton / Equipment");}
+                if (model && !model->Materials.empty()) {jump(Icon::Sun,"Materials");}
+                if (model) {jump(Icon::Tune,"Morph Targets");}
+            }
+            ImGui::SeparatorText("World");
+            jump(Icon::Camera,"Camera",true);
+            jump(Icon::Sun,"Directional Light",true);
+            jump(Icon::Sun,"Ambient Light",true);
+            jump(Icon::Globe,"Atmosphere Sky",true);
+            jump(Icon::Layers,"Water Surface",true);
+            jump(Icon::Globe,"Environment Lighting",true);
+            jump(Icon::Sun,"Point / Spot / Rect Lights",true);
+            ImGui::EndPopup();
         }
         ImGui::Spacing();
         if (ImGui::BeginChild(inspectingWorld_ ? "##world":"##object",{0,0},0,ImGuiWindowFlags_NoBackground)) {
             ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x*.55f);
             if (inspectingWorld_) {WorldSettings();}
             else if (id && Document.GetScene().Contains(id)) {
-                if (changed) {ImGui::SetScrollY(0);}
+                if (changed || inspectorJump_=="Name, parent and model") {ImGui::SetScrollY(0);}
                 ObjectDetails(id);
             } else {
                 EmptyState(Icon::Focus,"No selection","Select an object in the viewport or hierarchy to edit its properties.");
@@ -464,7 +659,10 @@ void EditorUI::Inspector() {
 void EditorUI::ObjectDetails(ObjectId id) {
     const auto object=Document.GetScene().GetObject(id);
     auto objectName=object.Name;
-    ImGui::SetNextItemWidth(std::max(45.f,ImGui::GetContentRegionAvail().x-103));
+    const float width=ImGui::GetContentRegionAvail().x;
+    const float actionWidth=ButtonWidth()+ImGui::GetStyle().ItemSpacing.x;
+    const float labelWidth=std::ceil(ImGui::CalcTextSize("Rotation °").x)+8-ImGui::GetStyle().ItemSpacing.x;
+    ImGui::SetNextItemWidth(std::max(45.f,width-3*actionWidth));
     const auto beginEdit=[&]() {
         if (!Document.IsEditing() && ImGui::GetActiveID() && Report(Document.BeginEdit())) {
             inspectorEdit_=ImGui::GetActiveID();
@@ -482,7 +680,7 @@ void EditorUI::ObjectDetails(ObjectId id) {
     if (Button(Icon::Focus,nullptr,"Frame selection  (F)",Tone::Quiet)) {FrameScene();}
     ImGui::SameLine();
     if (Button(Icon::More,nullptr,"Object actions",Tone::Quiet)) {ImGui::OpenPopup("actions");}
-    if (ImGui::BeginPopup("actions")) {
+    if (BeginButtonPopup("actions",230)) {
         if (MenuItem(Icon::Plus,"Add child")) {Report(Document.CreateObject("Object",id));}
         if (MenuItem(Icon::Particles,"Particle settings",nullptr,false,true,Iris)) {ShowParticleEditor();}
         if (MenuItem(Icon::Animation,"Animation controls",nullptr,false,object.Model!=nullptr,Iris)) {ShowPanel(Panel::Animation);}
@@ -491,8 +689,7 @@ void EditorUI::ObjectDetails(ObjectId id) {
         if (MenuItem(Icon::Trash,"Delete subtree...","Del",false,true,Rose)) {deleteObject_=id;}
         ImGui::EndPopup();
     }
-    ImGui::SetNextItemWidth(-80);
-    if (ImGui::BeginCombo("Parent",object.Parent ? Document.GetScene().GetObject(object.Parent).Name.c_str() : "<root>")) {
+    if (ImGui::BeginCombo(Property("##Parent",actionWidth,labelWidth),object.Parent ? Document.GetScene().GetObject(object.Parent).Name.c_str() : "<root>")) {
         if (ImGui::Selectable("<root>",!object.Parent) && object.Parent) { Report(Document.SetParent(id,NoObject)); }
         for (auto parent : Document.GetScene().ObjectIds()) {
             auto ancestor = parent;
@@ -504,26 +701,17 @@ void EditorUI::ObjectDetails(ObjectId id) {
         }
         ImGui::EndCombo();
     }
-    if (ImGui::CollapsingHeader("Transform",ImGuiTreeNodeFlags_DefaultOpen)) {
-        auto t=object.LocalTransform;
-        if (TransformFields(t)) {
-            beginEdit();
-            Report(Document.SetTransform(id,t));
-        }
-    }
-    ImGui::Spacing();
-    if (Document.GetScene().GetParticleEffect(id) &&
-        Button(Icon::Particles,"Edit particles","Open particle settings",Tone::Normal,Iris)) {ShowParticleEditor();}
-    if (object.Model && object.Model->Terrain &&
-        Button(Icon::Terrain,"Edit terrain","Open terrain tools",Tone::Normal,Aqua)) {ShowPanel(Panel::Terrain);}
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!object.Parent || Document.IsEditing());
+    if (Button(Icon::Up,nullptr,"Select parent in hierarchy",Tone::Quiet,Sky)) {Report(Document.Select(object.Parent));}
+    ImGui::EndDisabled();
     auto modelName = object.Model ? Text(object.Model->SourcePath.filename()) : "<empty>";
     if (object.Model && object.Model->Terrain) { modelName = "Terrain"; }
     if (object.Model && object.Model->Human) { modelName = lv::HumanModelName(object.Model->Human->Preset); }
     if (object.Model && object.Model->Garment) { modelName = lv::GarmentName(object.Model->Garment->Spec.Style); }
     // Copy handles so a transactional edit cannot invalidate the list being drawn.
     ImGui::BeginDisabled(Document.IsEditing());
-    ImGui::SetNextItemWidth(-80);
-    if (ImGui::BeginCombo("Model",modelName.c_str())) {
+    if (ImGui::BeginCombo(Property("##Model",actionWidth,labelWidth),modelName.c_str())) {
         const auto library = Document.Assets();
         if (ImGui::Selectable("<empty>",!object.Model) && object.Model) { Report(Document.SetModel(id),id); }
         for (const auto& asset : library) {
@@ -539,119 +727,219 @@ void EditorUI::ObjectDetails(ObjectId id) {
     }
     ImGui::SetItemTooltip("Replace or detach the mesh on this object. The hierarchy and transform stay in place. Model animation and material overrides reset.");
     ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (object.Model) {
+        if (Button(Icon::Search,nullptr,"Inspect model data",Tone::Quiet,Sky)) {
+            selectedAsset_=object.Model->Id;
+            ShowPanel(Panel::AssetInspector);
+        }
+    } else if (Button(Icon::Folder,nullptr,"Open the Asset Browser",Tone::Quiet,Amber)) {
+        ShowPanel(Panel::Assets);
+    }
+    if (Section(inspectorJump_,"Transform",ImGuiTreeNodeFlags_DefaultOpen)) {
+        auto t=object.LocalTransform;
+        if (TransformFields(t)) {
+            beginEdit();
+            Report(Document.SetTransform(id,t));
+        }
+    }
+    const float right=ImGui::GetCursorScreenPos().x+width;
+    bool firstTool=true;
+    const auto tool=[&](Icon icon,const char* name,const char* hint,Panel panel,ImU32 color) {
+        const float buttonWidth=ButtonWidth(name);
+        if (!firstTool && ImGui::GetItemRectMax().x+ImGui::GetStyle().ItemSpacing.x+buttonWidth<=right) {
+            ImGui::SameLine();
+        }
+        if (Button(icon,name,hint,Tone::Normal,color)) {ShowPanel(panel);}
+        firstTool=false;
+    };
+    if (Document.GetScene().GetParticleEffect(id)) {tool(Icon::Particles,"Particles","Open particle settings",Panel::Particles,Iris);}
+    if (object.Model && object.Model->Terrain) {tool(Icon::Terrain,"Terrain","Open terrain tools",Panel::Terrain,Aqua);}
+    if (object.Model && !object.Model->Animations.empty()) {tool(Icon::Animation,"Animation","Open animation controls",Panel::Animation,Iris);}
+    if (object.Model && !object.Model->Skins.empty()) {tool(Icon::Person,"Bones","Open bone inspector",Panel::Bones,Iris);}
     if (object.Model && CanFitGarments(*object.Model) && object.Model == Document.GetScene().GetObject(id).Model) {
         GarmentMenu(id);
-        if (object.Model->Human) { HumanControls(id, object.Model); }
+        if (object.Model->Human) {
+            RevealSection(inspectorJump_,"Body measurements");
+            HumanControls(id,object.Model);
+        }
     }
     if (object.Model && object.Model->Garment && object.Model == Document.GetScene().GetObject(id).Model) {
+        RevealSection(inspectorJump_,"Garment fitting");
         GarmentControls(id,object.Model);
     }
-    if (!object.Model || !object.Model->Garment) { EquipmentControls(id); }
-    if (object.Model && object.Model == Document.GetScene().GetObject(id).Model && ImGui::CollapsingHeader("Materials")) {
-        ImGui::TextUnformatted("PBR uses Advanced lighting and the PBR quality setting.");
-        for (std::size_t index=0;index<object.Model->Materials.size();++index) {ImGui::PushID(static_cast<int>(index));auto material=Document.GetScene().GetMaterial(id,index);
+    if (!object.Model || !object.Model->Garment) {
+        RevealSection(inspectorJump_,"Skeleton / Equipment");
+        EquipmentControls(id);
+    }
+    if (object.Model && !object.Model->Materials.empty() && object.Model == Document.GetScene().GetObject(id).Model && Section(inspectorJump_,"Materials")) {
+        ImGui::TextWrapped("PBR uses Advanced lighting and the PBR quality setting.");
+        for (std::size_t index=0;index<object.Model->Materials.size();++index) {
+            ImGui::PushID(static_cast<int>(index));
+            auto material=Document.GetScene().GetMaterial(id,index);
             const auto label=material.Name.empty() ? "Material "+std::to_string(index):material.Name;
-            if (ImGui::TreeNode("Material","%zu: %s",index,label.c_str())) {
+            const bool overridden=object.MaterialOverrides.contains(index);
+            if (ImGui::TreeNode("Material","%zu: %s%s",index,label.c_str(),overridden ? "  (edited)" : "")) {
                 bool materialChanged=false;int shading=material.Unlit ? 1:static_cast<int>(material.Shading);
-                if (ImGui::Combo("Shading",&shading,"Basic\0Unlit\0PBR\0")) {material.Shading=static_cast<ShadingModel>(shading);material.Unlit=shading == 1;materialChanged=true;}
-                materialChanged=ImGui::ColorEdit4("Base color",material.BaseColor.data()) || materialChanged;
+                if (ImGui::Combo(Property("##Shading"),&shading,"Basic\0Unlit\0PBR\0")) {material.Shading=static_cast<ShadingModel>(shading);material.Unlit=shading == 1;materialChanged=true;}
+                materialChanged=ImGui::ColorEdit4(Property("##Base color"),material.BaseColor.data()) || materialChanged;
                 int alphaMode = material.AlphaBlend ? 2 : material.AlphaCutoff >= 0 ? 1 : 0;
-                if (ImGui::Combo("Alpha mode",&alphaMode,"Opaque\0Mask\0Blend\0")) {
+                if (ImGui::Combo(Property("##Alpha mode"),&alphaMode,"Opaque\0Mask\0Blend\0")) {
                     material.AlphaBlend = alphaMode == 2;
                     material.AlphaCutoff = alphaMode == 1 ? 0.5f : -1.0f;
                     materialChanged = true;
                 }
-                if (alphaMode == 1) { materialChanged = ImGui::SliderFloat("Alpha cutoff",&material.AlphaCutoff,0,1,"%.3f",ImGuiSliderFlags_AlwaysClamp) || materialChanged; }
-                materialChanged=ImGui::SliderFloat("Metallic",&material.MetallicFactor,0,1) || materialChanged;materialChanged=ImGui::SliderFloat("Roughness",&material.RoughnessFactor,0,1) || materialChanged;
-                materialChanged=ImGui::SliderFloat("Normal scale",&material.NormalScale,-16,16) || materialChanged;materialChanged=ImGui::Checkbox("Double sided",&material.DoubleSided) || materialChanged;
-                const auto texture=[&](const char* name,std::optional<std::size_t>& slot) {const auto preview=slot ? std::to_string(*slot):"<none>";bool edit=false;if (ImGui::BeginCombo(name,preview.c_str())) {if (ImGui::Selectable("<none>",!slot)) {slot.reset();edit=true;}for (std::size_t i=0;i<object.Model->Textures.size();++i) {const auto image=object.Model->Textures[i].ImageIndex;if (image>=object.Model->Images.size() || object.Model->Images[image].Rgba.empty()) {continue;}const auto text=std::to_string(i);if (ImGui::Selectable(text.c_str(),slot == i)) {slot=i;edit=true;}}ImGui::EndCombo();}return edit;};
-                materialChanged=texture("Base texture",material.BaseColorTexture) || materialChanged;materialChanged=texture("Metallic/Roughness texture",material.MetallicRoughnessTexture) || materialChanged;materialChanged=texture("Normal texture",material.NormalTexture) || materialChanged;
+                if (alphaMode == 1) { materialChanged = ImGui::SliderFloat(Property("##Alpha cutoff"),&material.AlphaCutoff,0,1,"%.3f",ImGuiSliderFlags_AlwaysClamp) || materialChanged; }
+                materialChanged=ImGui::SliderFloat(Property("##Metallic"),&material.MetallicFactor,0,1) || materialChanged;
+                materialChanged=ImGui::SliderFloat(Property("##Roughness"),&material.RoughnessFactor,0,1) || materialChanged;
+                materialChanged=ImGui::SliderFloat(Property("##Normal scale"),&material.NormalScale,-16,16) || materialChanged;
+                materialChanged=ImGui::Checkbox("Double sided",&material.DoubleSided) || materialChanged;
+                const auto texture=[&](const char* name,std::optional<std::size_t>& slot) {
+                    const auto preview=slot ? std::to_string(*slot):"<none>";
+                    if (!ImGui::BeginCombo(Property(name),preview.c_str())) {return;}
+                    if (ImGui::Selectable("<none>",!slot) && slot) {slot.reset();materialChanged=true;}
+                    for (std::size_t i=0;i<object.Model->Textures.size();++i) {
+                        const auto image=object.Model->Textures[i].ImageIndex;
+                        if (image>=object.Model->Images.size() || object.Model->Images[image].Rgba.empty()) {continue;}
+                        const auto& pixels=object.Model->Images[image];
+                        const auto entry=std::to_string(i)+"   "+std::to_string(pixels.Width)+" x "+std::to_string(pixels.Height);
+                        if (ImGui::Selectable(entry.c_str(),slot==i) && slot!=i) {slot=i;materialChanged=true;}
+                    }
+                    ImGui::EndCombo();
+                };
+                texture("##Base texture",material.BaseColorTexture);
+                texture("##Metallic/Roughness texture",material.MetallicRoughnessTexture);
+                texture("##Normal texture",material.NormalTexture);
                 if (shading == static_cast<int>(ShadingModel::Pbr)) {
                     float emissive[]{material.EmissiveFactor.X,material.EmissiveFactor.Y,material.EmissiveFactor.Z};
-                    if (ImGui::ColorEdit3("Emissive color",emissive,ImGuiColorEditFlags_Float)) {
+                    if (ImGui::ColorEdit3(Property("##Emissive color"),emissive,ImGuiColorEditFlags_Float)) {
                         material.EmissiveFactor={emissive[0],emissive[1],emissive[2]};
                         materialChanged=true;
                     }
-                    if (ImGui::DragFloat("Emissive strength",&material.EmissiveStrength,.05f,0,FLT_MAX,"%.3f",ImGuiSliderFlags_AlwaysClamp)) {materialChanged=true;}
-                    materialChanged=texture("Emissive texture",material.EmissiveTexture) || materialChanged;
-                    materialChanged=texture("Ambient occlusion texture",material.OcclusionTexture) || materialChanged;
+                    if (ImGui::DragFloat(Property("##Emissive strength"),&material.EmissiveStrength,.05f,0,FLT_MAX,"%.3f",ImGuiSliderFlags_AlwaysClamp)) {materialChanged=true;}
+                    texture("##Emissive texture",material.EmissiveTexture);
+                    texture("##Ambient occlusion texture",material.OcclusionTexture);
                     if (material.OcclusionTexture) {
-                        materialChanged=ImGui::SliderFloat("Occlusion strength",&material.OcclusionStrength,0,1,"%.3f",ImGuiSliderFlags_AlwaysClamp) || materialChanged;
+                        materialChanged=ImGui::SliderFloat(Property("##Occlusion strength"),&material.OcclusionStrength,0,1,"%.3f",ImGuiSliderFlags_AlwaysClamp) || materialChanged;
                     }
                 }
-                if (materialChanged) {Report(Document.SetMaterial(id,index,material));}if (ImGui::Button("Reset material")) {Report(Document.ResetMaterial(id,index));}ImGui::TreePop();
-            }ImGui::PopID();
+                if (materialChanged) {Report(Document.SetMaterial(id,index,material));}
+                ImGui::BeginDisabled(!overridden);
+                if (Button(Icon::Reload,"Reset material","Restore the model's source material for this instance",Tone::Quiet,Muted)) {
+                    Report(Document.ResetMaterial(id,index));
+                }
+                ImGui::EndDisabled();
+                ImGui::TreePop();
+            }
+            ImGui::PopID();
         }
     }
-    if (id && Document.GetScene().Contains(id)) {const auto model=Document.GetScene().GetObject(id).Model;if (model && ImGui::CollapsingHeader("Morph Targets")) {
-        bool found=false;for (std::size_t i=0;i<model->Nodes.size();++i) {const auto& node=model->Nodes[i];if (!node.MeshIndex || model->Meshes[*node.MeshIndex].MorphWeights.empty()) {continue;}found=true;const auto joint=static_cast<JointId>(i);auto weights=Document.GetScene().GetObject(id).Animation.EvaluateMorphWeights(joint);ImGui::PushID(static_cast<int>(i));ImGui::Text("Node %zu: %s",i,node.Name.c_str());bool edited=false;
-            for (std::size_t t=0;t<weights.size();++t) {ImGui::PushID(static_cast<int>(t));const auto& name=model->Meshes[*node.MeshIndex].Primitives[0].MorphTargets[t].Name;const auto label = name.empty() ? "Target "+std::to_string(t+1) : name;edited=ImGui::DragFloat(label.c_str(),&weights[t],.01f,-100,100,"%.3f",ImGuiSliderFlags_AlwaysClamp) || edited;ImGui::PopID();}
-            if (edited) {Report(Document.SetMorphWeights(id,joint,weights));}if (ImGui::Button("Reset morph override")) {Report(Document.ClearMorphWeights(id,joint));}ImGui::PopID();
-        }ImGui::TextUnformatted(found ? "Overrides apply after animation. Reset resumes animated/default weights.":"This model has no morph targets.");
-    }}
+    if (!Document.GetScene().Contains(id)) {return;}
+    const auto model=Document.GetScene().GetObject(id).Model;
+    if (model && Section(inspectorJump_,"Morph Targets")) {
+        bool found=false;
+        for (std::size_t i=0;i<model->Nodes.size();++i) {
+            const auto& node=model->Nodes[i];
+            if (!node.MeshIndex || model->Meshes[*node.MeshIndex].MorphWeights.empty()) {continue;}
+            found=true;
+            const auto joint=static_cast<JointId>(i);
+            auto weights=Document.GetScene().GetObject(id).Animation.EvaluateMorphWeights(joint);
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::TextWrapped("Node %zu: %s",i,node.Name.c_str());
+            bool edited=false;
+            for (std::size_t t=0;t<weights.size();++t) {
+                ImGui::PushID(static_cast<int>(t));
+                const auto& name=model->Meshes[*node.MeshIndex].Primitives[0].MorphTargets[t].Name;
+                const auto label=name.empty() ? "##Target "+std::to_string(t+1) : "##"+name;
+                edited=ImGui::DragFloat(Property(label.c_str()),&weights[t],.01f,-100,100,"%.3f",ImGuiSliderFlags_AlwaysClamp) || edited;
+                ImGui::PopID();
+            }
+            if (edited) {Report(Document.SetMorphWeights(id,joint,weights));}
+            if (Button(Icon::Reload,"Reset morph override","Resume animated or default weights",Tone::Quiet,Muted)) {
+                Report(Document.ClearMorphWeights(id,joint));
+            }
+            ImGui::PopID();
+        }
+        ImGui::TextWrapped("%s",found ? "Overrides apply after animation. Reset resumes animated/default weights." : "This model has no morph targets.");
+    }
 }
 void EditorUI::WorldSettings() {
-    if (ImGui::CollapsingHeader("Camera")) {
+    if (Section(inspectorJump_,"Camera")) {
         auto camera = Document.GetScene().MainCamera;
-        bool changed = VecInput("Eye",camera.Position); changed = VecInput("Target",camera.Target) || changed;
-        int projection=static_cast<int>(camera.Projection);if (ImGui::Combo("Projection",&projection,"Perspective\0Orthographic\0")) {camera.Projection=static_cast<CameraProjection>(projection);changed=true;}
-        if (camera.Projection == CameraProjection::Orthographic) {changed=ImGui::DragFloat("Orthographic height",&camera.OrthographicHeight,.05f,.0001f,1e8f) || changed;}
-        changed = VecInput("Up",camera.Up) || changed;
+        bool changed = VecInput(Property("##Eye"),camera.Position);
+        changed = VecInput(Property("##Target"),camera.Target) || changed;
+        int projection=static_cast<int>(camera.Projection);
+        if (ImGui::Combo(Property("##Projection"),&projection,"Perspective\0Orthographic\0")) {
+            camera.Projection=static_cast<CameraProjection>(projection);
+            changed=true;
+        }
+        if (camera.Projection == CameraProjection::Orthographic) {changed=ImGui::DragFloat(Property("##Orthographic height"),&camera.OrthographicHeight,.05f,.0001f,1e8f) || changed;}
+        changed = VecInput(Property("##Up"),camera.Up) || changed;
         float fov = camera.VerticalFovRadians*180/std::numbers::pi_v<float>;
-        if (ImGui::DragFloat("FOV (deg)",&fov,0.2f,1,175)) { camera.VerticalFovRadians = fov*std::numbers::pi_v<float>/180; changed = true; }
-        changed = ImGui::DragFloat("Near",&camera.NearPlane,0.01f) || changed; changed = ImGui::DragFloat("Far",&camera.FarPlane,1) || changed;
+        if (ImGui::DragFloat(Property("##FOV (deg)"),&fov,0.2f,1,175)) { camera.VerticalFovRadians = fov*std::numbers::pi_v<float>/180; changed = true; }
+        changed = ImGui::DragFloat(Property("##Near"),&camera.NearPlane,0.01f) || changed;
+        changed = ImGui::DragFloat(Property("##Far"),&camera.FarPlane,1) || changed;
         if (ImGui::TreeNode("Cinematic")) {
             auto& lens = camera.Cinematic;
             auto slider = [&](const char* label, float& value, float low, float high, const char* format = "%.2f",
                               ImGuiSliderFlags flags = ImGuiSliderFlags_None) {
-                changed = ImGui::SliderFloat(label, &value, low, high, format, flags | ImGuiSliderFlags_AlwaysClamp) || changed;
+                changed = ImGui::SliderFloat(Property(label), &value, low, high, format, flags | ImGuiSliderFlags_AlwaysClamp) || changed;
             };
             int focus = static_cast<int>(lens.FocusMode);
-            if (ImGui::Combo("Depth of field", &focus, "Off\0Manual\0Auto\0")) {
+            if (ImGui::Combo(Property("##Depth of field"), &focus, "Off\0Manual\0Auto\0")) {
                 lens.FocusMode = static_cast<DepthOfFieldMode>(focus);
                 changed = true;
             }
             if (lens.FocusMode != DepthOfFieldMode::Off) {
-                slider(lens.FocusMode == DepthOfFieldMode::Auto ? "Fallback distance (m)" : "Focus distance (m)",
+                slider(lens.FocusMode == DepthOfFieldMode::Auto ? "##Fallback distance (m)" : "##Focus distance (m)",
                        lens.FocusDistance, .001f, 1e6f, "%.3f", ImGuiSliderFlags_Logarithmic);
-                slider("Max blur at 720p (px)", lens.MaxBlurPixels, 0, 16);
+                slider("##Max blur at 720p (px)", lens.MaxBlurPixels, 0, 16);
                 if (camera.Projection == CameraProjection::Orthographic) {
-                    ImGui::TextUnformatted("Depth blur requires a perspective camera.");
+                    ImGui::TextWrapped("Depth blur requires a perspective camera.");
                 }
             }
-            slider("Aperture (f-stop)", lens.Aperture, .7f, 64, "%.2f", ImGuiSliderFlags_Logarithmic);
+            slider("##Aperture (f-stop)", lens.Aperture, .7f, 64, "%.2f", ImGuiSliderFlags_Logarithmic);
             if (lens.FocusMode == DepthOfFieldMode::Manual) {
                 changed = ImGui::Checkbox("Apply manual exposure", &lens.ApplyManualExposure) || changed;
-                slider("Shutter (s)", lens.ShutterSeconds, 1.f/32000, 60, "%.5f", ImGuiSliderFlags_Logarithmic);
-                slider("ISO", lens.ISO, 1, 204800, "%.0f", ImGuiSliderFlags_Logarithmic);
-                if (lens.ApplyManualExposure) { slider("Exposure compensation (EV)", lens.ExposureCompensation, -10, 10); }
+                slider("##Shutter (s)", lens.ShutterSeconds, 1.f/32000, 60, "%.5f", ImGuiSliderFlags_Logarithmic);
+                slider("##ISO", lens.ISO, 1, 204800, "%.0f", ImGuiSliderFlags_Logarithmic);
+                if (lens.ApplyManualExposure) { slider("##Exposure compensation (EV)", lens.ExposureCompensation, -10, 10); }
                 ImGui::Text("EV100 %.2f", lens.EV100());
             }
-            slider("Vignette", lens.Vignette, 0, 1);
+            slider("##Vignette", lens.Vignette, 0, 1);
             bool letterbox = lens.LetterboxAspect > 0;
             if (ImGui::Checkbox("Letterbox", &letterbox)) {
                 lens.LetterboxAspect = letterbox ? 2.39f : 0;
                 changed = true;
             }
-            if (letterbox) { slider("Letterbox aspect", lens.LetterboxAspect, 1, 4); }
-            slider("Lens flare", lens.LensFlare, 0, 1);
-            if (lens.LensFlare > 0) { slider("Flare threshold", lens.FlareThreshold, 0, 64); }
+            if (letterbox) { slider("##Letterbox aspect", lens.LetterboxAspect, 1, 4); }
+            slider("##Lens flare", lens.LensFlare, 0, 1);
+            if (lens.LensFlare > 0) { slider("##Flare threshold", lens.FlareThreshold, 0, 64); }
             ImGui::TreePop();
         }
         if (changed) { Report(Document.SetCamera(camera)); }
-        if (ImGui::Button("Focus selected")) { FrameScene(); }
+        ImGui::BeginDisabled(!Document.Selection());
+        if (Button(Icon::Focus,"Frame selection","Frame selection  (F)",Tone::Normal,Sky)) { FrameScene(); }
+        ImGui::EndDisabled();
     }
-    if (ImGui::CollapsingHeader("Directional Light")) {
+    if (Section(inspectorJump_,"Directional Light")) {
         auto light = Document.GetScene().Sun;
-        bool changed = VecInput("Direction",light.Direction);
+        bool changed = VecInput(Property("##Direction"),light.Direction);
         float color[]{light.Color.X,light.Color.Y,light.Color.Z};
-        if (ImGui::ColorEdit3("Color",color)) { light.Color = {color[0],color[1],color[2]}; changed = true; }
-        changed = ImGui::DragFloat("Intensity",&light.Intensity,0.01f,0,10) || changed;
-        changed = ImGui::DragFloat("Ambient",&light.Ambient,0.01f,0,10) || changed;
+        if (ImGui::ColorEdit3(Property("##Color"),color)) { light.Color = {color[0],color[1],color[2]}; changed = true; }
+        changed = ImGui::DragFloat(Property("##Intensity"),&light.Intensity,0.01f,0,10) || changed;
+        changed = ImGui::DragFloat(Property("##Ambient"),&light.Ambient,0.01f,0,10) || changed;
         if (changed) { Report(Document.SetLight(light)); }
     }
-    if (ImGui::CollapsingHeader("Ambient Light")) {auto light=Document.GetScene().Ambient;float color[]{light.Color.X,light.Color.Y,light.Color.Z};bool changed=ImGui::ColorEdit3("Ambient color",color);light.Color={color[0],color[1],color[2]};changed=ImGui::DragFloat("Ambient intensity",&light.Intensity,.01f,0,10)||changed;if(changed){Report(Document.SetAmbientLight(light));}}
-    if (ImGui::CollapsingHeader("Atmosphere Sky")) {
+    if (Section(inspectorJump_,"Ambient Light")) {
+        auto light=Document.GetScene().Ambient;
+        float color[]{light.Color.X,light.Color.Y,light.Color.Z};
+        bool changed=ImGui::ColorEdit3(Property("##Ambient color"),color);
+        light.Color={color[0],color[1],color[2]};
+        changed=ImGui::DragFloat(Property("##Ambient intensity"),&light.Intensity,.01f,0,10)||changed;
+        if (changed) {Report(Document.SetAmbientLight(light));}
+    }
+    if (Section(inspectorJump_,"Atmosphere Sky")) {
         ImGui::PushID("atmosphere");
         auto sky = Document.GetScene().GetAtmosphereSky();
         bool enabled = sky.has_value();
@@ -669,92 +957,92 @@ void EditorUI::WorldSettings() {
             bool changed = false;
             const auto drag = [&](const char* label, float& value, float speed, float low, float high,
                                   const char* format = "%.2f") {
-                changed = ImGui::DragFloat(label,&value,speed,low,high,format,ImGuiSliderFlags_AlwaysClamp) || changed;
+                changed = ImGui::DragFloat(Property(label),&value,speed,low,high,format,ImGuiSliderFlags_AlwaysClamp) || changed;
             };
             ImGui::TextWrapped("Sun position follows Directional Light. Presets also set directional and ambient lighting.");
             changed = ImGui::Checkbox("Sun disc", &sky->SunVisible) || changed;
-            drag("Haze",sky->Haze,.005f,0,1);
-            drag("Sky exposure",sky->Exposure,.01f,.05f,8);
-            drag("Sky reflections",sky->ReflectionIntensity,.01f,0,4);
-            drag("Ground level (m)",sky->GroundLevelMeters,1,-1e6f,1e6f,"%.0f");
+            drag("##Haze",sky->Haze,.005f,0,1);
+            drag("##Sky exposure",sky->Exposure,.01f,.05f,8);
+            drag("##Sky reflections",sky->ReflectionIntensity,.01f,0,4);
+            drag("##Ground level (m)",sky->GroundLevelMeters,1,-1e6f,1e6f,"%.0f");
             if (ImGui::TreeNode("Moon and stars")) {
                 changed = ImGui::Checkbox("Moon disc", &sky->MoonVisible) || changed;
                 if (sky->MoonVisible) {
-                    changed = VecInput("Moon direction", sky->MoonDirection, .01f) || changed;
-                    drag("Diameter (degrees)",sky->MoonAngularDiameterDegrees,.01f,.1f,6);
-                    drag("Illuminated fraction",sky->MoonPhase,.01f,0,1);
+                    changed = VecInput(Property("##Moon direction"), sky->MoonDirection, .01f) || changed;
+                    drag("##Diameter (degrees)",sky->MoonAngularDiameterDegrees,.01f,.1f,6);
+                    drag("##Illuminated fraction",sky->MoonPhase,.01f,0,1);
                 }
-                drag("Stars",sky->StarsIntensity,.01f,0,2);
+                drag("##Stars",sky->StarsIntensity,.01f,0,2);
                 ImGui::TreePop();
             }
             if (ImGui::TreeNode("Volumetric clouds")) {
                 auto& clouds = sky->Clouds;
                 int mode = static_cast<int>(clouds.Mode);
-                if (ImGui::Combo("Render mode", &mode, "Auto\0Skybox\0Volumetric\0")) {
+                if (ImGui::Combo(Property("##Render mode"), &mode, "Auto\0Skybox\0Volumetric\0")) {
                     clouds.Mode = static_cast<CloudRenderMode>(mode);
                     changed = true;
                 }
                 changed = ImGui::Checkbox("Animate wind", &clouds.Animate) || changed;
-                drag("Ground shadow",clouds.ShadowStrength,.01f,0,1);
-                drag("Coverage",clouds.Coverage,.005f,0,1);
-                drag("Density",clouds.Density,.01f,0,3);
-                drag("Base height (m)",clouds.BaseHeightMeters,10,40,15000,"%.0f");
-                drag("Thickness (m)",clouds.ThicknessMeters,10,100,8000,"%.0f");
-                drag("Feature scale (m)",clouds.ScaleMeters,10,50,20000,"%.0f");
-                changed = ImGui::DragFloat2("Wind X/Z (m/s)",clouds.WindMetersPerSecond.data(),.1f,-60,60,
+                drag("##Ground shadow",clouds.ShadowStrength,.01f,0,1);
+                drag("##Coverage",clouds.Coverage,.005f,0,1);
+                drag("##Density",clouds.Density,.01f,0,3);
+                drag("##Base height (m)",clouds.BaseHeightMeters,10,40,15000,"%.0f");
+                drag("##Thickness (m)",clouds.ThicknessMeters,10,100,8000,"%.0f");
+                drag("##Feature scale (m)",clouds.ScaleMeters,10,50,20000,"%.0f");
+                changed = ImGui::DragFloat2(Property("##Wind X/Z (m/s)"),clouds.WindMetersPerSecond.data(),.1f,-60,60,
                     "%.1f",ImGuiSliderFlags_AlwaysClamp) || changed;
-                drag("Cloud time (s)",clouds.TimeSeconds,1,0,86400,"%.0f");
+                drag("##Cloud time (s)",clouds.TimeSeconds,1,0,86400,"%.0f");
                 ImGui::TreePop();
             }
             if (changed) { Report(Document.SetAtmosphereSky(sky)); }
         }
         ImGui::PopID();
     }
-    if (ImGui::CollapsingHeader("Water Surface")) {
+    if (Section(inspectorJump_,"Water Surface")) {
         auto water=Document.GetScene().GetWaterSurface();
         bool enabled=water.has_value();
         bool changed=ImGui::Checkbox("Enable water",&enabled);
         if (changed) { water=enabled ? std::optional<WaterSurface>{WaterSurface{}} : std::nullopt; }
         if (water) {
-            changed=VecInput("Water center",water->Center) || changed;
+            changed=VecInput(Property("##Water center"),water->Center) || changed;
             const auto drag=[&](const char* label,float& value,float speed,float low,float high) {
-                changed=ImGui::DragFloat(label,&value,speed,low,high,"%.2f",ImGuiSliderFlags_AlwaysClamp) || changed;
+                changed=ImGui::DragFloat(Property(label),&value,speed,low,high,"%.2f",ImGuiSliderFlags_AlwaysClamp) || changed;
             };
-            drag("Half width (m)",water->HalfSizeMeters[0],.25f,.1f,10000);
-            drag("Half length (m)",water->HalfSizeMeters[1],.25f,.1f,10000);
-            drag("Clarity (m)",water->ClarityMeters,.03f,.1f,100);
-            drag("Ripple strength",water->RippleStrength,.01f,0,1);
+            drag("##Half width (m)",water->HalfSizeMeters[0],.25f,.1f,10000);
+            drag("##Half length (m)",water->HalfSizeMeters[1],.25f,.1f,10000);
+            drag("##Clarity (m)",water->ClarityMeters,.03f,.1f,100);
+            drag("##Ripple strength",water->RippleStrength,.01f,0,1);
             changed=ImGui::Checkbox("Animate ripples",&water->Animate) || changed;
             const auto color=[&](const char* label,Vec3& value) {
                 float rgb[]{value.X,value.Y,value.Z};
-                if (ImGui::ColorEdit3(label,rgb)) { value={rgb[0],rgb[1],rgb[2]};changed=true; }
+                if (ImGui::ColorEdit3(Property(label),rgb)) { value={rgb[0],rgb[1],rgb[2]};changed=true; }
             };
-            color("Shallow color",water->ShallowColor);
-            color("Deep color",water->DeepColor);
+            color("##Shallow color",water->ShallowColor);
+            color("##Deep color",water->DeepColor);
         }
         if (changed) { Report(Document.SetWaterSurface(water)); }
     }
-    if (ImGui::CollapsingHeader("Environment Lighting")) {
+    if (Section(inspectorJump_,"Environment Lighting")) {
         auto light = Document.GetScene().GetEnvironmentLighting();
         bool changed = ImGui::Checkbox("Studio", &light.Studio);
         if (changed && light.Studio) { light.Map.reset(); }
         if (light.Studio || light.Map) {
-            changed = ImGui::SliderAngle("Rotation", &light.RotationRadians, -180, 180) || changed;
-            changed = ImGui::DragFloat("Environment intensity", &light.Intensity, .02f, 0, 16, "%.2f", ImGuiSliderFlags_AlwaysClamp) || changed;
+            changed = ImGui::SliderAngle(Property("##Rotation"), &light.RotationRadians, -180, 180) || changed;
+            changed = ImGui::DragFloat(Property("##Environment intensity"), &light.Intensity, .02f, 0, 16, "%.2f", ImGuiSliderFlags_AlwaysClamp) || changed;
         }
         if (changed) { Report(Document.SetEnvironmentLighting(std::move(light))); }
     }
-    if (ImGui::CollapsingHeader("Point / Spot / Rect Lights (Advanced)")) {
+    if (Section(inspectorJump_,"Point / Spot / Rect Lights")) {
         auto points=Document.GetScene().PointLights;auto spots=Document.GetScene().SpotLights;auto rects=Document.GetScene().RectLights;bool changed=false;
         if (points.size()+spots.size()+rects.size() < MaxLocalLights) {if (ImGui::Button("+ Point")) {points.push_back({});changed=true;}ImGui::SameLine();if (ImGui::Button("+ Spot")) {spots.push_back({});changed=true;}if(rects.size()<MaxRectLights){ImGui::SameLine();if(ImGui::Button("+ Rect")){rects.push_back({});changed=true;}}}
-        int resolution=0;for(int n=Document.GetScene().LocalShadowResolution;n>128;n/=2){++resolution;}if(ImGui::Combo("Local shadow face size",&resolution,"128\0" "256\0" "512\0" "1024\0")){Report(Document.SetLocalShadowResolution(128<<resolution));}
-        const auto editShadow=[&](LocalShadowSettings& s){bool c=ImGui::Checkbox("Cast shadow",&s.Enabled);if(s.Enabled){int filter=static_cast<int>(s.Filter);if(ImGui::Combo("Shadow filter",&filter,"Hard\0PCF\0")){s.Filter=static_cast<LocalShadowFilter>(filter);c=true;}c=ImGui::DragFloat("Shadow near",&s.NearPlane,.005f,.001f,100)||c;c=ImGui::DragFloat("Depth bias (world)",&s.DepthBias,.001f,0,10)||c;c=ImGui::DragFloat("Slope bias (world)",&s.SlopeBias,.001f,0,10)||c;}return c;};
-        const auto edit=[&](auto& l) {bool c=VecInput("Position",l.Position);float color[]{l.Color.X,l.Color.Y,l.Color.Z};if (ImGui::ColorEdit3("Color",color)) {l.Color={color[0],color[1],color[2]};c=true;}c=ImGui::DragFloat("Intensity",&l.Intensity,.05f,0,100) || c;c=ImGui::DragFloat("Range",&l.Range,.1f,.01f,10000) || c;return c;};
+        int resolution=0;for(int n=Document.GetScene().LocalShadowResolution;n>128;n/=2){++resolution;}if(ImGui::Combo(Property("##Local shadow face size"),&resolution,"128\0" "256\0" "512\0" "1024\0")){Report(Document.SetLocalShadowResolution(128<<resolution));}
+        const auto editShadow=[&](LocalShadowSettings& s){bool c=ImGui::Checkbox("Cast shadow",&s.Enabled);if(s.Enabled){int filter=static_cast<int>(s.Filter);if(ImGui::Combo(Property("##Shadow filter"),&filter,"Hard\0PCF\0")){s.Filter=static_cast<LocalShadowFilter>(filter);c=true;}c=ImGui::DragFloat(Property("##Shadow near"),&s.NearPlane,.005f,.001f,100)||c;c=ImGui::DragFloat(Property("##Depth bias (world)"),&s.DepthBias,.001f,0,10)||c;c=ImGui::DragFloat(Property("##Slope bias (world)"),&s.SlopeBias,.001f,0,10)||c;}return c;};
+        const auto edit=[&](auto& l) {bool c=VecInput(Property("##Position"),l.Position);float color[]{l.Color.X,l.Color.Y,l.Color.Z};if (ImGui::ColorEdit3(Property("##Color"),color)) {l.Color={color[0],color[1],color[2]};c=true;}c=ImGui::DragFloat(Property("##Intensity"),&l.Intensity,.05f,0,100) || c;c=ImGui::DragFloat(Property("##Range"),&l.Range,.1f,.01f,10000) || c;return c;};
         for (std::size_t i=0;i<points.size();++i) {ImGui::PushID(static_cast<int>(i));if (ImGui::TreeNode("Point","Point %zu",i)) {changed=edit(points[i]) || changed;if (ImGui::Button("Remove")) {points.erase(points.begin()+static_cast<std::ptrdiff_t>(i));changed=true;ImGui::TreePop();ImGui::PopID();break;}ImGui::TreePop();}ImGui::PopID();}
-        for (std::size_t i=0;i<spots.size();++i) {ImGui::PushID(static_cast<int>(i)+100);if (ImGui::TreeNode("Spot","Spot %zu",i)) {changed=edit(spots[i]) || changed;changed=VecInput("Direction",spots[i].Direction) || changed;changed=ImGui::SliderFloat("Inner cone",&spots[i].InnerConeRadians,0,1.55f) || changed;changed=ImGui::SliderFloat("Outer cone",&spots[i].OuterConeRadians,.01f,1.56f) || changed;if (ImGui::Button("Remove")) {spots.erase(spots.begin()+static_cast<std::ptrdiff_t>(i));changed=true;ImGui::TreePop();ImGui::PopID();break;}ImGui::TreePop();}ImGui::PopID();}
+        for (std::size_t i=0;i<spots.size();++i) {ImGui::PushID(static_cast<int>(i)+100);if (ImGui::TreeNode("Spot","Spot %zu",i)) {changed=edit(spots[i]) || changed;changed=VecInput(Property("##Direction"),spots[i].Direction) || changed;changed=ImGui::SliderFloat(Property("##Inner cone"),&spots[i].InnerConeRadians,0,1.55f) || changed;changed=ImGui::SliderFloat(Property("##Outer cone"),&spots[i].OuterConeRadians,.01f,1.56f) || changed;if (ImGui::Button("Remove")) {spots.erase(spots.begin()+static_cast<std::ptrdiff_t>(i));changed=true;ImGui::TreePop();ImGui::PopID();break;}ImGui::TreePop();}ImGui::PopID();}
         for(std::size_t i=0;i<points.size();++i){ImGui::PushID(static_cast<int>(i)+200);if(ImGui::TreeNode("Point shadows","Point %zu shadows",i)){changed=editShadow(points[i].Shadow)||changed;ImGui::TreePop();}ImGui::PopID();}
         for(std::size_t i=0;i<spots.size();++i){ImGui::PushID(static_cast<int>(i)+300);if(ImGui::TreeNode("Spot shadows","Spot %zu shadows",i)){changed=editShadow(spots[i].Shadow)||changed;ImGui::TreePop();}ImGui::PopID();}
-        for(std::size_t i=0;i<rects.size();++i){ImGui::PushID(static_cast<int>(i)+400);if(ImGui::TreeNode("Rect","Rect %zu",i)){auto& l=rects[i];changed=edit(l)||changed;changed=VecInput("Emission direction",l.Direction)||changed;changed=VecInput("Up",l.Up)||changed;changed=ImGui::DragFloat("Width",&l.Width,.05f,.001f,10000)||changed;changed=ImGui::DragFloat("Height",&l.Height,.05f,.001f,10000)||changed;changed=ImGui::Checkbox("Two sided",&l.TwoSided)||changed;if(ImGui::Button("Remove")){rects.erase(rects.begin()+static_cast<std::ptrdiff_t>(i));changed=true;ImGui::TreePop();ImGui::PopID();break;}ImGui::TreePop();}ImGui::PopID();}
+        for(std::size_t i=0;i<rects.size();++i){ImGui::PushID(static_cast<int>(i)+400);if(ImGui::TreeNode("Rect","Rect %zu",i)){auto& l=rects[i];changed=edit(l)||changed;changed=VecInput(Property("##Emission direction"),l.Direction)||changed;changed=VecInput(Property("##Up"),l.Up)||changed;changed=ImGui::DragFloat(Property("##Width"),&l.Width,.05f,.001f,10000)||changed;changed=ImGui::DragFloat(Property("##Height"),&l.Height,.05f,.001f,10000)||changed;changed=ImGui::Checkbox("Two sided",&l.TwoSided)||changed;if(ImGui::Button("Remove")){rects.erase(rects.begin()+static_cast<std::ptrdiff_t>(i));changed=true;ImGui::TreePop();ImGui::PopID();break;}ImGui::TreePop();}ImGui::PopID();}
         if (changed) {Report(Document.SetLocalLights(std::move(points),std::move(spots),std::move(rects)));}
     }
 }
@@ -921,6 +1209,7 @@ void EditorUI::QualitySettings() {
             }
             if (ImGui::Checkbox("HDR tone mapping",&s.PostProcessing)) {o.PostProcessing=s.PostProcessing;o.Fxaa=s.Fxaa;}
             if (ImGui::Checkbox("FXAA",&s.Fxaa)) {o.Fxaa=s.Fxaa;}
+            if (ImGui::Checkbox("Contact shading (SSAO)",&s.Ssao)) {o.Ssao=s.Ssao;}
             if (ImGui::Checkbox("Automatic rigid LOD",&s.Lod)) {o.Lod=s.Lod;}
             if (ImGui::SliderFloat("LOD bias",&s.LodBias,-4,4,"%.2f")) {o.LodBias=s.LodBias;}
             if (ImGui::Checkbox("Static GPU instancing",&s.Instancing)) {o.Instancing=s.Instancing;}
@@ -946,7 +1235,8 @@ void EditorUI::QualitySettings() {
             ImGui::Text("Texture limit: %d / %d",q.RequestedSettings.MaxTextureSize,effective.MaxTextureSize);
             ImGui::Text("Anisotropy: %d / %d",q.RequestedSettings.Anisotropy,effective.Anisotropy);
             ImGui::Text("Shadow mode / size requested: %d / %d | effective: %d / %d",static_cast<int>(q.RequestedSettings.Shadow),q.RequestedSettings.ShadowResolution,static_cast<int>(effective.Shadow),effective.ShadowResolution);
-            ImGui::Text("HDR / FXAA applied: %s / %s",effective.PostProcessing ? "on":"off",effective.Fxaa ? "on":"off");
+            ImGui::Text("HDR / FXAA / SSAO applied: %s / %s / %s",effective.PostProcessing ? "on":"off",
+                        effective.Fxaa ? "on":"off",effective.Ssao ? "on":"off");
             ImGui::Text("LOD bias requested / effective: %.2f / %.2f",q.RequestedSettings.LodBias,effective.LodBias);
             ImGui::Text("FPS target: %d | culling: %s",effective.TargetFps,effective.FrustumCulling ? "on":"off");
             const auto mask=effective.PostProcessing ? q.Capabilities.HdrSampleCounts:q.Capabilities.SampleCounts;
@@ -965,50 +1255,136 @@ void EditorUI::AssetBrowser() {
     const auto pos=ImGui::GetWindowPos(),size=ImGui::GetWindowSize();
     assetRect_[0]=pos.x;assetRect_[1]=pos.y;assetRect_[2]=pos.x+size.x;assetRect_[3]=pos.y+size.y;
     const float width=ImGui::GetContentRegionAvail().x;
-    const bool compact=width<540;
+    const bool compact=width<620;
+    std::filesystem::path target;
     if (Button(Icon::Import,compact ? nullptr:"Import","Import assets",Tone::Primary)) {FileDialog(Dialog::Import);}
     Divider();
-    if (Button(Icon::Layers,"Imported","Models in this scene",browsingFiles_ ? Tone::Quiet:Tone::Selected,Sky)) {browsingFiles_=false;}
+    if (Button(Icon::Layers,width<310 ? nullptr:"Imported","Models in this scene",browsingFiles_ ? Tone::Quiet:Tone::Selected,Sky)) {browsingFiles_=false;}
     ImGui::SameLine();
-    if (Button(Icon::Folder,"Files","Browse local models",browsingFiles_ ? Tone::Selected:Tone::Quiet,Amber)) {browsingFiles_=true;}
-    if (!compact) {ImGui::SameLine(width-std::min(300.f,width*.36f)+10);}
-    Search("assets",browsingFiles_ ? "Search files and folders":"Search imported assets",filter_);
+    if (Button(Icon::Folder,width<310 ? nullptr:"Files","Browse local models",browsingFiles_ ? Tone::Selected:Tone::Quiet,Amber)) {browsingFiles_=true;}
+    ImGui::SameLine();
+    if (browsingFiles_) {
+        if (Button(Icon::Folder,compact ? nullptr:"Browse...","Choose a folder to browse",Tone::Normal,Amber)) {
+            const FilePickerRequest request{FilePickerMode::Folder,FilePickerFilter::Model,directory_,{},"Browse model files"};
+            const auto selected=picker_ ? picker_(request):nativeFiles_.Choose(request);
+            if (Report(selected) && selected.Value() && !selected.Value()->empty()) {
+                target=selected.Value()->front();
+            }
+        }
+    } else {
+        constexpr const char* names[]{"All models","Animated","Static","Warnings"};
+        const bool filtered=assetFilter_!=AssetFilter::All;
+        if (Button(Icon::Tune,compact ? nullptr:names[static_cast<int>(assetFilter_)],"Filter models and change view",
+                   filtered ? Tone::Selected:Tone::Normal,filtered ? Sky:Muted,0,true)) {ImGui::OpenPopup("asset-options");}
+        if (BeginButtonPopup("asset-options")) {
+            ImGui::SeparatorText("Show");
+            for (const auto kind:{AssetFilter::All,AssetFilter::Animated,AssetFilter::Static,AssetFilter::Warnings}) {
+                if (ImGui::MenuItem(names[static_cast<int>(kind)],nullptr,kind==assetFilter_)) {assetFilter_=kind;}
+            }
+            ImGui::SeparatorText("View");
+            if (MenuItem(Icon::Grid,"Cards",nullptr,!assetList_)) {assetList_=false;}
+            if (MenuItem(Icon::Layers,"Compact rows",nullptr,assetList_)) {assetList_=true;}
+            ImGui::EndPopup();
+        }
+    }
+    if (width>=440) {
+        ImGui::SameLine();
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX()+std::max(0.f,ImGui::GetContentRegionAvail().x-320));
+    }
+    if (browsingFiles_) {Search("files","Search this folder",fileFilter_);}
+    else {Search("assets","Search imported models",filter_);}
     ImGui::Separator();
     if (browsingFiles_) {
-        ImGui::BeginDisabled(directory_==directory_.parent_path());
-        if (Button(Icon::Up,nullptr,"Parent folder",Tone::Quiet)) {directory_=directory_.parent_path();}
+        // Keep the current folder visible even when the path is much wider than the panel.
+        auto current=directory_;
+        if (current.filename().empty()) {current=current.parent_path();}
+        std::vector<std::filesystem::path> parents;
+        for (auto p=current;p.has_parent_path() && p!=p.parent_path();) {
+            p=p.parent_path();
+            parents.push_back(p);
+        }
+        ImGui::BeginDisabled(parents.empty());
+        if (Button(Icon::Up,nullptr,"Parent folder",Tone::Quiet)) {target=parents.front();}
         ImGui::EndDisabled();
         ImGui::SameLine();
         if (Button(Icon::Folder,nullptr,"Show folder in file manager",Tone::Quiet,Amber)) {Report(NativeFiles::OpenPath(directory_));}
         ImGui::SameLine();
-        ClippedText(Text(directory_).c_str(),ImGui::GetContentRegionAvail().x,Muted);
+        const auto leaf=[](const std::filesystem::path& path) {return Text(path.has_filename() ? path.filename():path);};
+        const auto name=leaf(current);
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,{3,5});
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,{5,ImGui::GetStyle().FramePadding.y});
+        ImGui::PushStyleColor(ImGuiCol_Button,IM_COL32(0,0,0,0));
+        const float divider=ImGui::CalcTextSize(">").x+6;
+        float room=ImGui::GetContentRegionAvail().x-ImGui::CalcTextSize(name.c_str()).x-4;
+        std::size_t shown=0;
+        for (;shown<parents.size();++shown) {
+            const float segment=ImGui::CalcTextSize(leaf(parents[shown]).c_str()).x+10+divider;
+            const float overflow=shown+1<parents.size() ? ImGui::GetFrameHeight()+2+divider : 0;
+            if (room<segment+overflow) {break;}
+            room-=segment;
+        }
+        auto separator=[]() {
+            ImGui::SameLine(); ImGui::AlignTextToFramePadding(); ImGui::TextDisabled(">"); ImGui::SameLine();
+        };
+        if (shown<parents.size()) {
+            if (Button(Icon::More,nullptr,"Parent folders",Tone::Quiet,Muted)) {ImGui::OpenPopup("parents");}
+            if (ImGui::BeginPopup("parents")) {
+                for (auto i=shown;i<parents.size();++i) {
+                    ImGui::PushID(static_cast<int>(i));
+                    if (MenuItem(Icon::Folder,Text(parents[i]).c_str(),nullptr,false,true,Amber)) {target=parents[i];}
+                    ImGui::PopID();
+                }
+                ImGui::EndPopup();
+            }
+            separator();
+        }
+        for (auto i=shown;i>0;--i) {
+            const auto& path=parents[i-1];
+            ImGui::PushID(static_cast<int>(i));
+            if (ImGui::Button(leaf(path).c_str())) {target=path;}
+            ImGui::SetItemTooltip("%s",Text(path).c_str());
+            ImGui::PopID();
+            separator();
+        }
+        ClippedText(name.c_str(),ImGui::GetContentRegionAvail().x,Amber);
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar(2);
+        if (!target.empty()) {
+            directory_=target;
+            fileFilter_.clear();
+            ImGui::SetNextWindowScroll({0,0});
+        }
     }
     ImGui::BeginChild(browsingFiles_ ? "##files":"##library",{0,0},ImGuiChildFlags_None,ImGuiWindowFlags_NoBackground);
     if (!browsingFiles_) {
         AssetId place=0,reimport=0;
-        bool found=false;
         const auto& models=Document.Assets();
         const float available=ImGui::GetContentRegionAvail().x;
-        const int columns=std::max(1,static_cast<int>((available+6)/295));
-        const float tileWidth=std::floor((available+6)/columns)-6;
+        const float gap=ImGui::GetStyle().ItemSpacing.x;
+        const bool rows=assetList_ || available<300;
+        const int columns=rows ? 1:std::max(1,static_cast<int>((available+gap)/(300+gap)));
+        const float tileWidth=std::floor((available+gap)/columns)-gap;
+        const float tileHeight=rows ? ImGui::GetFrameHeight()+6:64;
+        const bool actions=tileWidth>=245;
+        const float actionWidth=ButtonWidth();
+        const float hitWidth=std::max(1.f,tileWidth-(actions ? 3*actionWidth+8 : actionWidth+4));
         int count=0;
         for (const auto& model:models) {
-            const auto name=Text(model->SourcePath.filename());
+            const bool animated=!model->Animations.empty();
+            if ((assetFilter_==AssetFilter::Animated && !animated) || (assetFilter_==AssetFilter::Static && animated) ||
+                (assetFilter_==AssetFilter::Warnings && model->Warnings.empty())) {continue;}
+            const auto name=model->SourcePath.empty() ? "Model "+std::to_string(model->Id):Text(model->SourcePath.filename());
             if (!ContainsText(name,filter_)) {continue;}
-            found=true;
             if (count++ % columns) {ImGui::SameLine();}
             Id(model->Id);
             const bool selected=selectedAsset_==model->Id;
-            const bool animated=!model->Animations.empty();
             const auto accent=!model->Warnings.empty() ? Amber : animated ? Iris:Sky;
             const auto a=ImGui::GetCursorScreenPos();
-            const float tileHeight=64;
             const ImVec2 b{a.x+tileWidth,a.y+tileHeight};
             auto* d=ImGui::GetWindowDrawList();
             d->AddRectFilled(a,b,selected ? IM_COL32(36,70,107,255) : IM_COL32(43,53,66,255),5);
             if (selected) {d->AddRect(a,b,accent,5);}
             ImGui::BeginGroup();
-            const float hitWidth=std::max(40.f,tileWidth-100);
             if (ImGui::InvisibleButton("asset",{hitWidth,tileHeight},ImGuiButtonFlags_EnableNav)) {
                 selectedAsset_=model->Id;
             }
@@ -1016,52 +1392,80 @@ void EditorUI::AssetBrowser() {
                 d->AddRectFilled(a,b,IM_COL32(99,177,250,30),5);
                 if (ImGui::IsMouseDoubleClicked(0) && !Document.IsEditing()) {place=model->Id;}
             }
+            if (ImGui::IsItemVisible()) {
+                const float center=a.y+tileHeight*.5f;
+                const auto icon=animated ? Icon::Animation:Icon::Cube;
+                const float end=a.x+hitWidth-1;
+                if (rows) {
+                    DrawIcon(icon,{a.x+16,center},accent,18);
+                    if (hitWidth>35) {
+                        ImGui::RenderTextEllipsis(d,{a.x+32,center-ImGui::GetFontSize()*.5f},{end,b.y},end,name.c_str(),nullptr,nullptr);
+                    }
+                } else {
+                    d->AddRectFilled({a.x+7,a.y+7},{a.x+45,b.y-7},IM_COL32(20,30,43,255),4);
+                    DrawIcon(icon,{a.x+26,center},accent,26);
+                    ImGui::RenderTextEllipsis(d,{a.x+53,a.y+11},{end,a.y+30},end,name.c_str(),nullptr,nullptr);
+                    const auto subtitle=animated ? std::to_string(model->Animations.size())+(model->Animations.size()==1 ? " clip":" clips") :
+                        std::to_string(model->Meshes.size())+(model->Meshes.size()==1 ? " mesh":" meshes");
+                    d->PushClipRect({a.x+53,a.y},{end,b.y},true);
+                    d->AddText({a.x+53,a.y+35},Muted,(subtitle+"  /  "+std::to_string(model->Materials.size())+
+                                (model->Materials.size()==1 ? " material":" materials")).c_str());
+                    d->PopClipRect();
+                }
+            }
             if (ImGui::BeginDragDropSource()) {
                 ImGui::SetDragDropPayload("MVX_ASSET",&model->Id,sizeof(AssetId));
                 ImGui::TextUnformatted(name.c_str()); ImGui::EndDragDropSource();
             }
             if (ImGui::BeginItemTooltip()) {
                 ImGui::TextUnformatted(Text(model->SourcePath).c_str());
-                ImGui::TextDisabled("Double-click to place or drag to the viewport or hierarchy.");
+                ImGui::TextDisabled("Double-click to place or drag to the viewport or hierarchy.\nRight-click for more actions.");
                 for (const auto& warning:model->Warnings) {ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(Amber),"%s",warning.c_str());}
                 ImGui::EndTooltip();
             }
-            if (ImGui::BeginPopupContextItem()) {
+            ImGui::OpenPopupOnItemClick("actions");
+            ImGui::SameLine(0,4);
+            const float actionY=ImGui::GetCursorPosY()+(tileHeight-ImGui::GetFrameHeight())*.5f;
+            if (actions) {
+                ImGui::SetCursorPosY(actionY);
+                ImGui::BeginDisabled(Document.IsEditing());
+                if (Button(Icon::Plus,nullptr,"Place instance",Tone::Quiet,Aqua)) {place=selectedAsset_=model->Id;}
+                ImGui::EndDisabled();
+                ImGui::SameLine(0,2);
+                ImGui::SetCursorPosY(actionY);
+                if (Button(Icon::Tune,nullptr,"Inspect asset",Tone::Quiet,Sky)) {selectedAsset_=model->Id;ShowPanel(Panel::AssetInspector);}
+                ImGui::SameLine(0,2);
+            }
+            ImGui::SetCursorPosY(actionY);
+            if (Button(Icon::More,nullptr,"Asset actions",Tone::Quiet,Muted)) {ImGui::OpenPopup("actions");}
+            if (ImGui::BeginPopup("actions")) {
                 selectedAsset_=model->Id;
                 if (MenuItem(Icon::Plus,"Place instance",nullptr,false,!Document.IsEditing())) {place=model->Id;}
                 if (MenuItem(Icon::Tune,"Inspect asset")) {ShowPanel(Panel::AssetInspector);}
-                if (MenuItem(Icon::Reload,"Reimport",nullptr,false,!Document.IsEditing())) {reimport=model->Id;}
+                if (!model->SourcePath.empty()) {
+                    ImGui::Separator();
+                    if (MenuItem(Icon::Reload,"Reimport source",nullptr,false,!Document.IsEditing())) {reimport=model->Id;}
+                    if (MenuItem(Icon::Folder,"Show in Files",nullptr,false,model->SourcePath.has_parent_path(),Amber)) {
+                        directory_=model->SourcePath.parent_path();
+                        fileFilter_=name;
+                        browsingFiles_=true;
+                    }
+                    if (MenuItem(Icon::NewFile,"Copy source path")) {ImGui::SetClipboardText(Text(model->SourcePath).c_str());}
+                }
                 ImGui::EndPopup();
             }
-            if (ImGui::IsItemVisible()) {
-                const ImVec2 center{a.x+26,a.y+32};
-                d->AddRectFilled({a.x+7,a.y+7},{a.x+45,b.y-7},IM_COL32(20,30,43,255),4);
-                DrawIcon(animated ? Icon::Animation:Icon::Cube,center,accent,26);
-                const float end=a.x+hitWidth-1;
-                ImGui::RenderTextEllipsis(d,{a.x+53,a.y+11},{end,a.y+30},end,name.c_str(),nullptr,nullptr);
-                const auto subtitle=animated ? std::to_string(model->Animations.size())+" clips" :
-                    std::to_string(model->Meshes.size())+" meshes";
-                d->PushClipRect({a.x+53,a.y},{end,b.y},true);
-                d->AddText({a.x+53,a.y+35},Muted,(subtitle+"  /  "+std::to_string(model->Materials.size())+" materials").c_str());
-                d->PopClipRect();
-            }
-            ImGui::SameLine(0,4);
-            ImGui::SetCursorPosY(ImGui::GetCursorPosY()+(tileHeight-ImGui::GetFrameHeight())*.5f);
-            ImGui::BeginDisabled(Document.IsEditing());
-            if (Button(Icon::Plus,nullptr,"Place instance",Tone::Quiet,Aqua)) {place=selectedAsset_=model->Id;}
-            ImGui::EndDisabled();
-            ImGui::SameLine(0,2);
-            if (Button(Icon::Tune,nullptr,"Inspect asset",Tone::Quiet,Sky)) {selectedAsset_=model->Id;ShowPanel(Panel::AssetInspector);}
-            ImGui::SameLine(0,2);
-            ImGui::BeginDisabled(Document.IsEditing());
-            if (Button(Icon::Reload,nullptr,"Reimport source",Tone::Quiet,Muted)) {reimport=selectedAsset_=model->Id;}
-            ImGui::EndDisabled();
             ImGui::EndGroup();
             ImGui::PopID();
         }
-        if (!found) {
-            if (models.empty()) {EmptyState(Icon::Import,"No imported assets","Drop models here to import, or drop into the viewport to place them in the scene.");}
-            else {ImGui::TextDisabled("No matching assets");}
+        if (models.empty()) {
+            EmptyState(Icon::Import,"No imported assets","Drop models here to import, or drop into the viewport to place them in the scene.");
+            if (Button(Icon::Folder,"Browse local files","Find a model on disk",Tone::Quiet,Amber)) {browsingFiles_=true;}
+        } else if (!count) {
+            ImGui::TextDisabled("No matching models");
+            if (Button(Icon::Close,"Clear filters","Show all imported models",Tone::Quiet,Sky)) {
+                assetFilter_=AssetFilter::All;
+                filter_.clear();
+            }
         }
         if (place && Report(Document.PlaceModel(place))) {FrameScene();}
         if (reimport) {ReimportAsset(reimport);}
@@ -1071,34 +1475,61 @@ void EditorUI::AssetBrowser() {
             std::vector<File> files;
             for (const auto& entry:std::filesystem::directory_iterator(directory_,std::filesystem::directory_options::skip_permission_denied)) {
                 const bool folder=entry.is_directory();
-                if ((folder || ModelFile(entry.path())) && ContainsText(Text(entry.path().filename()),filter_)) {files.push_back({entry.path(),folder});}
+                if ((folder || ModelFile(entry.path())) && ContainsText(Text(entry.path().filename()),fileFilter_)) {files.push_back({entry.path(),folder});}
             }
             std::sort(files.begin(),files.end(),[](const File& a,const File& b) {
                 return a.Folder!=b.Folder ? a.Folder : a.Path<b.Path;
             });
-            if (files.empty()) {ImGui::TextDisabled("No matching folders or models");}
+            if (files.empty()) {
+                if (fileFilter_.empty()) {ImGui::TextWrapped("No folders or supported models here. Browse for a glTF, GLB, OBJ or FBX file.");}
+                else {
+                    ImGui::TextDisabled("No matching folders or models");
+                    if (Button(Icon::Close,"Clear search","Show all files in this folder",Tone::Quiet,Sky)) {fileFilter_.clear();}
+                }
+            }
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,{4,1});
             ImGuiListClipper clipper;
             clipper.Begin(static_cast<int>(files.size()));
             while (clipper.Step()) {
                 for (int i=clipper.DisplayStart;i<clipper.DisplayEnd;++i) {
                     const auto& file=files[static_cast<size_t>(i)];
                     const auto path=Text(file.Path), label=Text(file.Path.filename());
-                    ImGui::PushID(i);
+                    ImGui::PushID(path.c_str());
                     const auto a=ImGui::GetCursorScreenPos();
-                    if (ImGui::Selectable(("      "+label+"###entry").c_str(),false,ImGuiSelectableFlags_AllowDoubleClick,{0,22}) &&
-                        (ImGui::IsMouseDoubleClicked(0) || ImGui::IsKeyPressed(ImGuiKey_Enter))) {
-                        if (file.Folder) {directory_=file.Path;filter_.clear();ImGui::SetScrollY(0);}
-                        else {Import(file.Path,false);}
+                    const float h=ImGui::GetFrameHeight(), row=std::max(1.f,ImGui::GetContentRegionAvail().x-h-6);
+                    bool open=ImGui::Selectable("##entry",false,ImGuiSelectableFlags_AllowDoubleClick,{row,h}) &&
+                        (ImGui::IsMouseDoubleClicked(0) || ImGui::IsKeyPressed(ImGuiKey_Enter));
+                    DrawIcon(file.Folder ? Icon::Folder:Icon::Cube,{a.x+12,a.y+h*.5f},file.Folder ? Amber:Sky,16);
+                    if (row>30) {
+                        ImGui::RenderTextEllipsis(ImGui::GetWindowDrawList(),{a.x+28,a.y+ImGui::GetStyle().FramePadding.y},
+                            {a.x+row,a.y+h},a.x+row,label.c_str(),nullptr,nullptr);
                     }
-                    DrawIcon(file.Folder ? Icon::Folder:Icon::Cube,{a.x+10,a.y+9},file.Folder ? Amber:Sky,16);
-                    ImGui::SetItemTooltip(file.Folder ? "Double-click to open folder":"Double-click to import. Drag to the viewport to place.");
+                    ImGui::SetItemTooltip("%s\n%s",label.c_str(),file.Folder ? "Double-click to open folder":"Double-click to import. Drag to the viewport to place.");
                     if (!file.Folder && ImGui::BeginDragDropSource()) {
                         ImGui::SetDragDropPayload("MVX_FILE",path.c_str(),path.size()+1);
                         ImGui::TextUnformatted(label.c_str());ImGui::EndDragDropSource();
                     }
+                    ImGui::OpenPopupOnItemClick("actions");
+                    ImGui::SameLine();
+                    if (Button(Icon::More,nullptr,"File actions",Tone::Quiet,Muted)) {ImGui::OpenPopup("actions");}
+                    if (ImGui::BeginPopup("actions")) {
+                        if (file.Folder) {
+                            if (MenuItem(Icon::Folder,"Open folder",nullptr,false,true,Amber)) {open=true;}
+                        } else {
+                            if (MenuItem(Icon::Import,"Import to library")) {open=true;}
+                            if (MenuItem(Icon::Plus,"Import and place",nullptr,false,!Document.IsEditing(),Aqua)) {Import(file.Path,true);}
+                        }
+                        if (MenuItem(Icon::NewFile,"Copy path")) {ImGui::SetClipboardText(path.c_str());}
+                        ImGui::EndPopup();
+                    }
+                    if (open) {
+                        if (file.Folder) {directory_=file.Path;fileFilter_.clear();ImGui::SetScrollY(0);}
+                        else {Import(file.Path,false);}
+                    }
                     ImGui::PopID();
                 }
             }
+            ImGui::PopStyleVar();
         } catch (const std::exception& e) {ImGui::TextWrapped("%s",e.what());}
     }
     ImGui::EndChild();
@@ -1154,14 +1585,24 @@ void EditorUI::ViewportPanel() {
             const bool surfaceInput = !terrainInput && SurfaceInput(io.MousePos.x-imageMin.x,io.MousePos.y-imageMin.y,
                 {available.x,available.y},hovered,modal||uiBlocked||cameraDrag_);
             const bool toolOwnsInput = terrainInput || surfaceInput;
-            TransformTools(imageMin.x,imageMin.y,available.x,available.y,!modal&&!uiBlocked&&!cameraDrag_&&!toolOwnsInput,!toolOwnsInput);
+            TransformTools(imageMin.x,imageMin.y,available.x,available.y,!modal&&!uiBlocked&&!cameraDrag_&&!toolOwnsInput,!toolOwnsInput && !selectOnly_);
             if (!io.AppFocusLost && !modal && !uiBlocked) {
                 if (!toolOwnsInput && hovered && !gizmoBlockInput_ && !io.WantTextInput && ImGui::IsMouseClicked(0)) {try {Report(Document.Select(detail::PickSceneObject(Document.GetScene(),Viewport.Aspect(),(io.MousePos.x-imageMin.x)/available.x*2-1,1-(io.MousePos.y-imageMin.y)/available.y*2)));ImGui::SetWindowFocus();}catch (const std::exception& e) {ShowError({ErrorCode::InvalidArgument,e.what(),"Check the camera and visible model bounds.",{}});}}
                 if (!uiNumberFocus_ && !terrainStroke_ && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !io.WantTextInput && !gizmoEditing_ && !gizmoSuppressed_) {
                     if (cameraEditing_) {if (ImGui::IsKeyPressed(ImGuiKey_Escape,false)) {StopCameraEdit(true);}}
                     else {
-                        if (!io.KeyCtrl && !io.KeySuper) {if (ImGui::IsKeyPressed(ImGuiKey_W,false)) {SelectTransformTool(0);}if (ImGui::IsKeyPressed(ImGuiKey_E,false)) {SelectTransformTool(1);}if (ImGui::IsKeyPressed(ImGuiKey_R,false)) {SelectTransformTool(2);}}
-                        if (ImGui::IsKeyPressed(ImGuiKey_F,false)) {FrameScene(!io.KeyShift);}
+                        if (!io.KeyCtrl && !io.KeySuper && !io.KeyAlt) {
+                            if (ImGui::IsKeyPressed(ImGuiKey_Q,false)) {SelectTransformTool(-1);}
+                            if (ImGui::IsKeyPressed(ImGuiKey_W,false)) {SelectTransformTool(0);}
+                            if (ImGui::IsKeyPressed(ImGuiKey_E,false)) {SelectTransformTool(1);}
+                            if (ImGui::IsKeyPressed(ImGuiKey_R,false)) {SelectTransformTool(2);}
+                            if (ImGui::IsKeyPressed(ImGuiKey_G,false)) {grid_=!grid_;gridChosen_=true;}
+                            if (ImGui::IsKeyPressed(ImGuiKey_F,false)) {FrameScene(!io.KeyShift);}
+                            if (ImGui::IsKeyPressed(ImGuiKey_F2,false) && Document.Selection()) {
+                                ShowPanel(Panel::Hierarchy);
+                                BeginRename(Document.Selection());
+                            }
+                        }
                         if (ImGui::IsKeyPressed(ImGuiKey_Delete,false) && Document.Selection()) {deleteObject_=Document.Selection();}
                         if (!toolOwnsInput && ImGui::IsKeyPressed(ImGuiKey_Escape,false)) {Report(Document.Select(NoObject));controls_.Reset();cameraDrag_=false;}
                     }
@@ -1171,6 +1612,15 @@ void EditorUI::ViewportPanel() {
             DrawSurfaceMarks(imageMin.x,imageMin.y,{available.x,available.y});
             DrawGarmentOverlay(imageMin.x,imageMin.y,{available.x,available.y});
             Viewport.Render(Document.GetScene());
+            if (showStats_ && available.x>215 && available.y>64) {
+                char stats[96];
+                std::snprintf(stats,sizeof(stats),"%d x %d    %zu draws",Viewport.Width(),Viewport.Height(),Viewport.Stats().LastDrawCalls);
+                const auto extent=ImGui::CalcTextSize(stats);
+                const ImVec2 end{imageMin.x+available.x-9,imageMin.y+9+extent.y+10};
+                const ImVec2 top{end.x-extent.x-16,imageMin.y+9};
+                drawList->AddRectFilled(top,end,IM_COL32(12,17,24,214),4);
+                drawList->AddText({top.x+8,top.y+5},IM_COL32_WHITE,stats);
+            }
             drawList->ChannelsSetCurrent(0);
             const auto texture=Viewport.Texture();
             if (texture.id) {drawList->AddImage(simgui_imtextureid(texture),imageMin,{imageMin.x+available.x,imageMin.y+available.y});}
@@ -1192,20 +1642,133 @@ void EditorUI::DropFiles(const std::vector<std::filesystem::path>& paths,float x
 }
 void EditorUI::Console() {
     if (!console_) {return;}
-    if (ImGui::Begin("Console",&console_)) {
-        ImGui::Checkbox("Info",&consoleInfo_);ImGui::SameLine();ImGui::Checkbox("Warnings",&consoleWarnings_);ImGui::SameLine();ImGui::Checkbox("Errors",&consoleErrors_);ImGui::SameLine();if (ImGui::Button("Clear")) {consoleEntries_.clear();}
-        ImGui::InputTextWithHint("##console-filter","Filter messages",&consoleFilter_);ImGui::Separator();
-        std::filesystem::path reveal;ObjectId select=NoObject;
-        for (std::size_t i=0;i<consoleEntries_.size();++i) {
-            const auto& entry=consoleEntries_[i];if ((entry.Level == ConsoleLevel::Info && !consoleInfo_) || (entry.Level == ConsoleLevel::Warning && !consoleWarnings_) || (entry.Level == ConsoleLevel::Error && !consoleErrors_) || (!consoleFilter_.empty() && entry.Message.find(consoleFilter_) == std::string::npos)) {continue;}
-            ImGui::PushID(static_cast<int>(i));const auto color=entry.Level == ConsoleLevel::Error ? ImVec4{1,.4f,.35f,1}:entry.Level == ConsoleLevel::Warning ? ImVec4{1,.78f,.3f,1}:ImVec4{.75f,.82f,.9f,1};
-            ImGui::TextColored(color,"%s",entry.Level == ConsoleLevel::Error ? "ERROR":entry.Level == ConsoleLevel::Warning ? "WARNING":"INFO");ImGui::SameLine();ImGui::TextWrapped("%s",entry.Message.c_str());
-            if (!entry.Source.empty()) {ImGui::TextDisabled("%s",Text(entry.Source).c_str());if (ImGui::SmallButton("Open folder")) {reveal=entry.Source.parent_path();}}
-            if (entry.Object && Document.GetScene().Contains(entry.Object)) {ImGui::SameLine();if (ImGui::SmallButton("Select object")) {select=entry.Object;}}
-            ImGui::Separator();ImGui::PopID();
+    if (!ImGui::Begin("Console",&console_)) {ImGui::End();return;}
+    struct Level {const char* Name;bool* Enabled;ImU32 Color;int Count=0;};
+    Level levels[]{{"Info",&consoleInfo_,Sky},{"Warning",&consoleWarnings_,Amber},{"Error",&consoleErrors_,Rose}};
+    const auto levelOf=[&](const ConsoleEntry& entry) -> Level& {
+        return levels[entry.Level==ConsoleLevel::Error ? 2 : entry.Level==ConsoleLevel::Warning ? 1 : 0];
+    };
+    for (const auto& entry:consoleEntries_) {++levelOf(entry).Count;}
+
+    const float width=ImGui::GetContentRegionAvail().x;
+    const float gap=ImGui::GetStyle().ItemSpacing.x;
+    const float button=ButtonWidth();
+    const float check=ImGui::GetFrameHeight()+ImGui::GetStyle().ItemInnerSpacing.x;
+    float controls=button+2*gap+check+ImGui::CalcTextSize("Auto-scroll").x;
+    for (const auto& level:levels) {
+        controls+=gap+check+ImGui::CalcTextSize(level.Name).x+ImGui::CalcTextSize(" 256").x;
+    }
+    const bool compact=width<controls+195;
+    const bool filtered=!consoleInfo_ || !consoleWarnings_ || !consoleErrors_;
+    const float menuWidth=width>=240 ? ImGui::CalcTextSize("Filters").x+55 : button;
+    const float searchWidth=width-(compact ? menuWidth+gap : controls);
+    Search("console",searchWidth<194 ? "Search log":"Search messages and paths",consoleFilter_,searchWidth<48 ? width : searchWidth);
+    if (searchWidth>=48) {ImGui::SameLine();}
+    if (compact && Button(Icon::Tune,width>=240 ? "Filters":nullptr,"Console filters and settings",
+                          filtered ? Tone::Selected:Tone::Normal,Sky,menuWidth,width>=240)) {
+        ImGui::OpenPopup("filters");
+    }
+    bool jump=false;
+    if (!compact || BeginButtonPopup("filters")) {
+        for (const auto& level:levels) {
+            char label[48];
+            std::snprintf(label,sizeof(label),"%s %d###%s",level.Name,level.Count,level.Name);
+            ImGui::PushStyleColor(ImGuiCol_CheckMark,level.Color);
+            ImGui::Checkbox(label,level.Enabled);
+            ImGui::PopStyleColor();
+            if (!compact) {ImGui::SameLine();}
         }
-        if (select) {Report(Document.Select(select));}if (!reveal.empty()) {Report(NativeFiles::OpenPath(reveal));}
-    }ImGui::End();
+        if (compact) {ImGui::Separator();}
+        jump=ImGui::Checkbox("Auto-scroll",&consoleFollow_) && consoleFollow_;
+        ImGui::SetItemTooltip("Follow new messages at the bottom. Scroll up to pause.");
+        if (!compact) {ImGui::SameLine();}
+        ImGui::BeginDisabled(consoleEntries_.empty());
+        if (Button(Icon::Trash,compact ? "Clear log":nullptr,"Clear all console messages",Tone::Quiet,Rose)) {
+            consoleEntries_.clear();
+        }
+        ImGui::EndDisabled();
+        if (compact) {ImGui::EndPopup();}
+    }
+
+    std::filesystem::path reveal;
+    ObjectId select=NoObject;
+    if (ImGui::BeginChild("##messages",{0,0},ImGuiChildFlags_AlwaysUseWindowPadding)) {
+        const bool atEnd=ImGui::GetScrollY()>=ImGui::GetScrollMaxY()-1;
+        const float rowWidth=ImGui::GetContentRegionAvail().x;
+        const float labelWidth=ImGui::CalcTextSize("Warning").x+2*gap;
+        const bool stacked=rowWidth<labelWidth+3*(button+gap)+140;
+        bool found=false;
+        for (std::size_t i=0;i<consoleEntries_.size();++i) {
+            const auto& entry=consoleEntries_[i];
+            const auto& level=levelOf(entry);
+            if (!*level.Enabled) {continue;}
+            const auto path=Text(entry.Source);
+            if (!ContainsText(entry.Message,consoleFilter_) && !ContainsText(path,consoleFilter_)) {continue;}
+            if (found) {ImGui::Separator();}
+            found=true;
+            const bool hasObject=entry.Object && Document.GetScene().Contains(entry.Object);
+            const bool hasPath=!path.empty();
+            const float actions=button+(stacked ? 0 : (int(hasObject)+int(hasPath))*(button+gap));
+            const auto folder=[&] {reveal=entry.Source.has_parent_path() ? entry.Source.parent_path() : ".";};
+            const auto message=[&](float space) {
+                ImGui::BeginGroup();
+                ImGui::AlignTextToFramePadding();
+                ImGui::PushTextWrapPos(ImGui::GetCursorPosX()+space);
+                ImGui::TextUnformatted(entry.Message.c_str());
+                ImGui::PopTextWrapPos();
+                if (hasPath) {ClippedText(path.c_str(),space,Muted);}
+                ImGui::EndGroup();
+            };
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::PushID(entry.Message.c_str());
+            ImGui::BeginGroup();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(level.Color),"%s",level.Name);
+            if (!stacked) {
+                ImGui::SameLine(labelWidth);
+                message(rowWidth-labelWidth-actions-gap);
+            }
+            if (rowWidth>=labelWidth+actions) {ImGui::SameLine(rowWidth-actions);}
+            if (!stacked && hasPath) {
+                if (Button(Icon::Folder,nullptr,"Open folder",Tone::Quiet,Amber)) {folder();}
+                ImGui::SameLine();
+            }
+            if (!stacked && hasObject) {
+                if (Button(Icon::Focus,nullptr,"Select object",Tone::Quiet,Sky)) {select=entry.Object;}
+                ImGui::SameLine();
+            }
+            if (Button(Icon::More,nullptr,"Message actions",Tone::Quiet,Muted)) {ImGui::OpenPopup("actions");}
+            if (stacked) {message(rowWidth);}
+            ImGui::EndGroup();
+            if (ImGui::BeginPopupContextItem("actions")) {
+                if (ImGui::MenuItem("Copy message")) {
+                    ImGui::SetClipboardText(entry.Message.c_str());
+                    status_="Message copied";
+                }
+                if (hasPath && MenuItem(Icon::Folder,"Open folder",nullptr,false,true,Amber)) {folder();}
+                if (hasObject && MenuItem(Icon::Focus,"Select object")) {select=entry.Object;}
+                ImGui::EndPopup();
+            }
+            ImGui::PopID();
+            ImGui::PopID();
+        }
+        if (found) {
+            if (jump || (consoleFollow_ && atEnd)) {ImGui::SetScrollHereY(1);}
+        } else if (consoleEntries_.empty()) {
+            EmptyState(Icon::Console,"No messages","Editor messages, warnings and errors appear here.");
+        } else {
+            ImGui::TextDisabled("No matching messages");
+            if (Button(Icon::Reload,"Reset filters","Show all messages",Tone::Quiet,Sky)) {
+                consoleFilter_.clear();
+                consoleInfo_=consoleWarnings_=consoleErrors_=true;
+            }
+        }
+    }
+    ImGui::EndChild();
+    ImGui::End();
+    // Reporting a failed action may append another entry and evict the oldest one.
+    if (select && Report(Document.Select(select))) {inspectingWorld_=false;ShowPanel(Panel::Inspector);}
+    if (!reveal.empty()) {Report(NativeFiles::OpenPath(reveal));}
 }
 void EditorUI::Dialogs() {
     ProjectPicker();

@@ -332,6 +332,58 @@ std::shared_ptr<lv::ModelAsset> EnhancementPlane(float half=1) {
     auto model=std::make_shared<lv::ModelAsset>();lv::MeshPrimitive primitive;
     primitive.Geometry.Vertices={{{-half,-half,0},{0,0,1},{1,1,1,1},{0,0}},{{half,-half,0},{0,0,1},{1,1,1,1},{1,0}},{{half,half,0},{0,0,1},{1,1,1,1},{1,1}},{{-half,half,0},{0,0,1},{1,1,1,1},{0,1}}};primitive.Geometry.Indices={0,1,2,0,2,3};model->Meshes.push_back({"Plane",{primitive}});model->Materials.push_back({});model->Materials[0].DoubleSided=true;model->Parts.push_back({0});model->ModelBounds={{-half,-half,0},{half,half,0}};return model;
 }
+void RunContactShading() {
+    lv::Scene scene;
+    auto& camera=scene.MainCamera;
+    camera.Position={0,0,5};
+    camera.Target={};
+    camera.OrthographicHeight=4;
+    camera.NearPlane=.1f;
+    camera.FarPlane=50;
+    scene.Sun.Intensity=0;
+    scene.Sun.Ambient=.75f;
+    scene.AddModel(EnhancementPlane(4));
+    auto ledge=scene.AddModel(EnhancementPlane(.55f),{{0,0,.09f}});
+    lv::detail::RenderSurface surface;
+    auto profile=lv::MakeQualityProfile(lv::QualityPreset::Low);
+    profile.Overrides.TargetFps=0;
+    double clock=1;
+    const auto render=[&](bool ssao) {
+        profile.Overrides.Ssao=ssao;
+        surface.ApplyQuality(profile,scene,Size,Size).Value();
+        Require(surface.Render(scene,clock++,true,{0,0,0,.25f}),"Cannot render contact shading fixture.");
+        sg_commit();
+        return ReadImage(surface.ColorImage(),Size,Size);
+    };
+    for (auto projection:{lv::CameraProjection::Perspective,lv::CameraProjection::Orthographic}) {
+        camera.Projection=projection;
+        const auto flat=render(false),shaded=render(true);
+        int affected=0;
+        for (std::size_t i=0;i<flat.size();++i) {affected+=shaded[i][0]+8<flat[i][0];}
+        Check(affected>100 && shaded[64*Size+64]==flat[64*Size+64] && shaded[20*Size+20]==flat[20*Size+20],
+              "SSAO shades contacts while preserving flat surfaces");
+        Check(surface.Telemetry(lv::detail::RenderClockSeconds()).Resident.RenderTargetBytes==
+              lv::RenderTargetBytes(*surface.Quality().Effective,Size,Size),"SSAO depth is counted once");
+        surface.SetDebugOptions({lv::DebugView::Normal}).Value();
+        const auto diagnostic=render(true);
+        Check(render(false)==diagnostic,"SSAO does not alter diagnostic colors");
+        surface.SetDebugOptions({lv::DebugView::Lit}).Value();
+    }
+    scene.SetTransform(ledge,{{0,0,2}});
+    const auto distant=render(false);
+    Check(render(true)==distant,"disconnected surfaces do not cast screen-space halos");
+    scene.SetTransform(ledge,{{0,0,.09f}});
+    camera.Projection=lv::CameraProjection::Perspective;
+    camera.Cinematic.FocusMode=lv::DepthOfFieldMode::Auto;
+    camera.Cinematic.MaxBlurPixels=6;
+    (void)render(true);
+    Check(surface.Telemetry(lv::detail::RenderClockSeconds()).Resident.RenderTargetBytes==
+          lv::RenderTargetBytes(*surface.Quality().Effective,Size,Size),"SSAO and lens blur share a depth resolve");
+    camera.Cinematic.FocusMode=lv::DepthOfFieldMode::Off;
+    camera.Target={10,0,5};
+    const auto sky=render(false);
+    Check(render(true)==sky && sky[0][3]<100,"SSAO preserves the host clear alpha");
+}
 void RunPcss() {
     lv::Scene scene;scene.MainCamera.Position={0,0,5};scene.MainCamera.Target={};scene.MainCamera.Projection=lv::CameraProjection::Orthographic;scene.MainCamera.OrthographicHeight=4;
     scene.Sun.Direction={2,0,-1};scene.Sun.Intensity=2.236068f;scene.Sun.Ambient=0;
@@ -345,6 +397,17 @@ void RunPcss() {
     const auto debug=[&](lv::DebugView view) {Require(bool(surface.SetDebugOptions({view})),"Cannot select shadow diagnostic.");return render();};
     const auto partial=[](const auto& image) {int n=0;for (int y=48;y<80;++y) {for (int x=52;x<84;++x) {const auto v=image[y*Size+x][0];n+=v>12 && v<240;}}return n;};
     apply();const auto nearImage=render();Check(surface.Quality().Effective->Shadow == lv::ShadowMode::Pcss && surface.Stats().LastShadowDrawCalls == 2,"PCSS executes the shared Sun shadow pass");
+    auto paint=scene.GetMaterial(floor,0);
+    paint.BaseColor[0]=.25f;
+    scene.SetMaterial(floor,0,paint);
+    Check(render()!=nearImage && surface.Stats().LastShadowDrawCalls==0,
+          "repainting an opaque receiver invalidates color only");
+    paint.AlphaCutoff=.5f;
+    paint.BaseColor[3]=.2f;
+    scene.SetMaterial(floor,0,paint);
+    (void)render();
+    Check(surface.Stats().LastShadowDrawCalls==2,"alpha mask change regenerates shadow depth");
+    scene.ResetMaterial(floor,0);
     const auto nearRadius=debug(lv::DebugView::ShadowPenumbra);place(1);const auto farRadius=render();
     const auto peak=[](const auto& image) {int value=0;for (int y=52;y<76;++y) {for (int x=54;x<80;++x) {value=std::max(value,int(image[y*Size+x][0]));}}return value;};
     std::printf("PCSS radius near=%d far=%d\n",peak(nearRadius),peak(farRadius));
@@ -471,6 +534,13 @@ void RunOptimization() {
     Check(before.LastDrawCalls==1000 && after.LastDrawCalls==1 && after.LastTriangles==before.LastTriangles && after.Optimization.SavedDrawCalls==999 && difference<Size*Size/100,"1000 static instances reduce main draws to one while preserving rasterized geometry");
     std::vector<lv::ObjectId> outside;for (int i=0;i<100;++i) {lv::Transform t;t.Position={1000.0f+i,0,0};outside.push_back(scene.AddModel(model,t));}(void)render(scene);Check(surface.Stats().LastDrawCalls==1 && surface.Stats().LastCulledParts==100,"frustum culling excludes offscreen instances before batching");for (auto id:outside) {scene.RemoveObject(id);}
     profile.Overrides.Shadow=lv::ShadowMode::Basic;profile.Overrides.ShadowResolution=512;apply(scene);(void)render(scene);Check(surface.Stats().LastDrawCalls==1 && surface.Stats().LastShadowDrawCalls==1 && surface.Stats().Optimization.SavedDrawCalls==1998,"static instancing also reduces directional shadow submissions");
+    Check(surface.Stats().Optimization.InstanceBufferBytes==1000*sizeof(lv::Mat4),
+          "identical shadow and color instance transforms occupy one GPU buffer");
+    const auto offscreen=scene.AddModel(model,{{1000,0,0}});
+    (void)render(scene);
+    Check(surface.Stats().Optimization.InstanceBufferBytes==2001*sizeof(lv::Mat4),
+          "different caster and visible sets use independent transform streams");
+    scene.RemoveObject(offscreen);
     lv::Transform mirror;mirror.Scale={-.02f,.02f,.02f};scene.AddModel(model,mirror);(void)render(scene);Check(surface.Stats().LastDrawCalls==2 && surface.Stats().LastShadowDrawCalls==2,"mirrored static transforms retain separate winding groups");
     lv::Scene lodScene;lodScene.MainCamera=scene.MainCamera;lodScene.MainCamera.Position.Z=30;lodScene.Sun=scene.Sun;lodScene.AddModel(model);profile.Overrides.Shadow=lv::ShadowMode::Off;profile.Overrides.Instancing=false;profile.Overrides.Lod=true;apply(lodScene);(void)render(lodScene);const auto lod=surface.Stats();Check(lod.Optimization.LodDraws[3]==1 && lod.LastTriangles<primitive.Geometry.Indices.size()/3/2,"distant grid selects actual reduced GPU LOD indices");
     const auto lodEstimate=lv::EstimateQualityResources(profile,surface.Quality().Capabilities,lodScene,Size,Size);Check(lodEstimate && lodEstimate.Value().Cost.BufferBytes==surface.Stats().LogicalBufferBytes,"LOD index allocations are included in public resource costs");
@@ -993,7 +1063,7 @@ void Frame() {
         catch (const std::exception& error) { Check(false, error.what()); }
         sapp_request_quit(); return;
     }
-    try { Require(sg_isvalid(), "Sokol initialization failed."); if (qualityTests) {RunQuality();RunEnhancements();RunCompatibility();RunDebug();RunOptimization();RunCamera();RunBlend();RunTree();RunAdditive();RunPbr();RunMorph();RunPcss();} else if (pcssTests) {RunPcss();}else if (additiveTests) {RunAdditive();}else if (treeTests) {RunTree();}else if (morphTests) {RunMorph();}else if (pbrTests) {RunPbr();}else if (animationTests) { RunAnimation();RunBlend(); } else if (compatibilityTests) {RunCompatibility();}else { Run(); } }
+    try { Require(sg_isvalid(), "Sokol initialization failed."); if (qualityTests) {RunQuality();RunEnhancements();RunCompatibility();RunDebug();RunOptimization();RunCamera();RunBlend();RunTree();RunAdditive();RunPbr();RunMorph();RunContactShading();RunPcss();} else if (pcssTests) {RunPcss();}else if (additiveTests) {RunAdditive();}else if (treeTests) {RunTree();}else if (morphTests) {RunMorph();}else if (pbrTests) {RunPbr();}else if (animationTests) { RunAnimation();RunBlend(); } else if (compatibilityTests) {RunCompatibility();}else { Run(); } }
     catch (const std::exception& error) { Check(false, error.what()); }
     sapp_request_quit();
 }

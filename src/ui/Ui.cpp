@@ -100,6 +100,10 @@ void Blend(std::uint8_t* pixel,const UiColor& c,float coverage) {
     const float a=std::clamp(c[3]*coverage,0.0f,1.0f);for (int k=0;k<3;++k) {pixel[k]=static_cast<std::uint8_t>(std::lround(c[k]*a*255+pixel[k]*(1-a)));}pixel[3]=static_cast<std::uint8_t>(std::lround(a*255+pixel[3]*(1-a)));
 }
 void Composite(std::uint8_t* target,const std::uint8_t* source,float opacity) {
+    if (opacity==1 && (source[3]==255 || !(target[0]|target[1]|target[2]|target[3]))) {
+        std::memcpy(target,source,4);
+        return;
+    }
     const float alpha=source[3]/255.0f*opacity;for (int k=0;k<4;++k) {target[k]=static_cast<std::uint8_t>(std::lround(source[k]*opacity+target[k]*(1-alpha)));}
 }
 struct PixelRect {
@@ -164,20 +168,8 @@ PixelRect PaintBounds(const Geometry& g,const UiStyle& style,int width,int heigh
     return {static_cast<int>(std::clamp(std::floor(minX),0.0f,static_cast<float>(width))),static_cast<int>(std::clamp(std::floor(minY),0.0f,static_cast<float>(height))),
         static_cast<int>(std::clamp(std::ceil(maxX),0.0f,static_cast<float>(width))),static_cast<int>(std::clamp(std::ceil(maxY),0.0f,static_cast<float>(height)))};
 }
-PixelRect GlyphBounds(const Geometry& geometry,const std::vector<std::uint8_t>& pixels,
-                      int width,int height,float scale,PixelRect bounds) {
-    if (bounds.Empty()) {return {};}
-    PixelRect ink{width,height,0,0};
-    for (int y=0;y<height;++y) {
-        for (int x=0;x<width;++x) {
-            if (!pixels[(static_cast<std::size_t>(y)*width+x)*4+3]) {continue;}
-            ink.Left=std::min(ink.Left,x);
-            ink.Top=std::min(ink.Top,y);
-            ink.Right=std::max(ink.Right,x+1);
-            ink.Bottom=std::max(ink.Bottom,y+1);
-        }
-    }
-    if (ink.Empty()) {return {};}
+PixelRect ProjectGlyphs(const Geometry& geometry,PixelRect ink,float scale,PixelRect bounds) {
+    if (ink.Empty()||bounds.Empty()) {return {};}
     PixelRect result;
     for (const auto x : {ink.Left,ink.Right}) {
         for (const auto y : {ink.Top,ink.Bottom}) {
@@ -190,6 +182,30 @@ PixelRect GlyphBounds(const Geometry& geometry,const std::vector<std::uint8_t>& 
         }
     }
     return Intersect(result,bounds);
+}
+// Preserve the full ink bounds for future layout changes. If only the glyphs
+// changed, repaint consecutive changed rows, including pixels that disappeared.
+template<class Mark>
+PixelRect GlyphBounds(const Geometry& geometry,const std::vector<std::uint8_t>& pixels,
+                      int width,int height,float scale,PixelRect bounds,
+                      const std::vector<std::uint8_t>* previous,Mark&& mark) {
+    if (bounds.Empty()) {return {};}
+    PixelRect ink{},span{};
+    for (int y=0;y<height;++y) {
+        int first=width,last=-1;
+        const auto row=static_cast<std::size_t>(y)*width*4;
+        for (int x=0;x<width;++x) {
+            const auto offset=row+x*4;
+            if (pixels[offset+3]) {Include(ink,{x,y,x+1,y+1});}
+            if (previous && std::memcmp(pixels.data()+offset,previous->data()+offset,4)!=0) {
+                first=std::min(first,x);last=x;
+            }
+        }
+        if (first<=last) {Include(span,{first,y,last+1,y+1});}
+        else if (!span.Empty()) {mark(ProjectGlyphs(geometry,span,scale,bounds));span={};}
+    }
+    if (!span.Empty()) {mark(ProjectGlyphs(geometry,span,scale,bounds));}
+    return ProjectGlyphs(geometry,ink,scale,bounds);
 }
 std::vector<PaintClip> PaintClips(const std::vector<detail::UiResolved>& resolved,std::size_t index) {
     std::vector<PaintClip> clips;
@@ -570,6 +586,7 @@ Result<std::vector<UiCanvas::RasterRegion>> UiCanvas::RasterizeRegions(int width
             const bool sameText=before&&item.SameText(*before);
             const bool sameDecoration=sameGeometry&&item.Style==before->Style;
             const bool different=!sameDecoration||!sameText;
+            bool comparedGlyphs=false;
             cacheBytes+=sizeof(PaintItem)-sizeof(UiElement)+ElementBytes(item.Element)+item.Clips.capacity()*sizeof(PaintClip);
             if (item.Visible) {
                 const int tw=std::max(1,static_cast<int>(std::ceil(item.Width*scale)));
@@ -585,12 +602,14 @@ Result<std::vector<UiCanvas::RasterRegion>> UiCanvas::RasterizeRegions(int width
                                 detail::NativeText(item.Element,p.Directory,tw,th,scale,item.Style.Text,&p.TextContext));
                         }
                         cacheBytes+=item.Glyphs->size();
+                        comparedGlyphs=sameDecoration&&before->Glyphs&&before->Glyphs->size()==item.Glyphs->size();
                         item.TextBounds=sameGeometry&&item.Glyphs==before->Glyphs ? before->TextBounds:
-                            GlyphBounds(geometry,*item.Glyphs,tw,th,scale,item.Bounds);
+                            GlyphBounds(geometry,*item.Glyphs,tw,th,scale,item.Bounds,
+                                        comparedGlyphs?before->Glyphs.get():nullptr,markDamage);
                     } else {item.TextBounds=item.Bounds;}
                 }
             }
-            if (different) {
+            if (different&&!comparedGlyphs) {
                 markDamage(sameDecoration ? item.TextBounds:item.Bounds);
                 if (before) {markDamage(sameDecoration ? before->TextBounds:before->Bounds);}
             }
@@ -625,6 +644,10 @@ Result<std::vector<UiCanvas::RasterRegion>> UiCanvas::RasterizeRegions(int width
             const bool decorated=fill||border||shadow;
             if (!decorated&&text.empty()) {continue;}
             const float aa=1/(scale*std::min(g.SX,g.SY));
+            const bool solid=fill&&!shadow&&!border&&s.Fill[0]==s.Fill[1]&&s.Fill[0]==s.Fill[2]&&s.Fill[0]==s.Fill[3];
+            std::uint8_t background[4]{};
+            if (solid) {Blend(background,s.Fill[0],1);}
+            const float inset=*std::max_element(s.Radius.begin(),s.Radius.end())+aa;
             for (std::size_t regionIndex=0;regionIndex<regions.size();++regionIndex) {
                 auto& dirty=regions[regionIndex];
                 const auto area=Intersect(item.Bounds,damage[regionIndex]);
@@ -632,7 +655,7 @@ Result<std::vector<UiCanvas::RasterRegion>> UiCanvas::RasterizeRegions(int width
                 for (int y=area.Top;y<area.Bottom;++y) {
                     for (int x=area.Left;x<area.Right;++x) {
                         const float wx=(x+.5f)/scale,wy=(y+.5f)/scale;
-                        if (detail::UiClipped(resolved,index,wx,wy)) {continue;}
+                        if (!item.Clips.empty()&&detail::UiClipped(resolved,index,wx,wy)) {continue;}
                         const auto xy=g.Local(wx,wy);
                         const float lx=xy[0],ly=xy[1];
                         const std::uint8_t* glyph=nullptr;
@@ -643,7 +666,16 @@ Result<std::vector<UiCanvas::RasterRegion>> UiCanvas::RasterizeRegions(int width
                         }
                         const bool textPixel=glyph&&glyph[3]>0;
                         if (!decorated&&!textPixel) {continue;}
+                        auto* target=dirty.Pixels.data()+static_cast<std::size_t>(y-dirty.Y)*dirtyStride+(x-dirty.X)*4;
                         std::uint8_t layer[4]{};
+                        if (solid&&lx>=inset&&ly>=inset&&lx<=g.W-inset&&ly<=g.H-inset) {
+                            if (textPixel) {
+                                std::memcpy(layer,background,4);
+                                Composite(layer,glyph,1);
+                            }
+                            Composite(target,textPixel?layer:background,s.Opacity);
+                            continue;
+                        }
                         if (shadow) {
                             const float sd=Distance(lx-s.ShadowX,ly-s.ShadowY,g.W,g.H,s.Radius);
                             const float coverage=s.ShadowBlur>0 ? .5f*std::erfc(sd/(s.ShadowBlur*.70710678f)):std::clamp(.5f-sd/aa,0.0f,1.0f);
@@ -663,7 +695,6 @@ Result<std::vector<UiCanvas::RasterRegion>> UiCanvas::RasterizeRegions(int width
                             if (border) {Blend(layer,s.Border,std::clamp((distance+s.BorderWidth)/aa+.5f,0.0f,1.0f)*coverage);}
                             if (textPixel) {Composite(layer,glyph,coverage);}
                         }
-                        auto* target=dirty.Pixels.data()+static_cast<std::size_t>(y-dirty.Y)*dirtyStride+(x-dirty.X)*4;
                         Composite(target,layer,s.Opacity);
                     }
                 }

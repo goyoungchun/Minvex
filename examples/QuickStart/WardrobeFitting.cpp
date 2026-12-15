@@ -66,7 +66,9 @@ public:
                     const auto id=scene_.FindObjectByUserKey(SlotKeys[slot]);
                     if (!choice.File) { check(!id,"Clearing a garment left the slot occupied."); continue; }
                     const auto& object=scene_.GetObject(id);
+                    const bool denimSkirt=std::string_view(choice.File)=="denim-mini-skirt.glb";
                     check(object.Parent==fitting_.Wearer() && object.Model->Garment->Spec.Source->SourcePath.filename()==choice.File &&
+                          (object.Model->Garment->Spec.Fit.Fabric==GarmentFabric::BodyHugging)==denimSkirt &&
                           object.Model->Garment->Body==scene_.GetObject(fitting_.Wearer()).Model,
                           "Garment button did not fit the correct asset.");
                 }
@@ -299,6 +301,7 @@ int main(int argc,char** argv) try {
         for (unsigned slot=0;slot<3;++slot) {
             const auto& object=scene.GetObject(scene.FindObjectByUserKey(SlotKeys[slot]));
             if (object.Parent!=wearer || !object.Model->Garment ||
+                (slot==1 && object.Model->Garment->Spec.Fit.Fabric!=GarmentFabric::BodyHugging) ||
                 object.Model->Garment->Spec.Source->SourcePath.filename()!=Choices[slot][0].File) {
                 throw std::runtime_error("The sample scene did not preserve its garment references.");
             }

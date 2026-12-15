@@ -53,7 +53,7 @@ class StartupEvidenceTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix="minvex-startup-")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        versions = dict(baseline="2.0.0", candidate="2.1.0")
+        versions = dict(baseline="2.0.0", candidate="2.2.0")
         for role, version in versions.items():
             player(self.root, role, version)
         self.runs = []

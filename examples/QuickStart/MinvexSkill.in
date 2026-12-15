@@ -16,8 +16,12 @@ Read `@_sdk_share@/sdk-manifest.json` in this SDK. The `quickStart` entries name
 @_sdk_scene_table@
 Run the installed Quick Start configure command below with `-DMINVEX_LIST_EXAMPLES=ON`. It checks the catalog against consumer targets and prints unavailable components. Use `Minvex_AVAILABLE_PLUGIN_COMPONENTS` and `Minvex_<component>_FOUND` after `find_package(Minvex 2.1 CONFIG ...)`. An installed dynamics component also needs MuJoCo 4.1.0 on the consumer machine.
 
-- For rack placement, choose `rack` if available. Run `minvex_rack --exercise` with rack.behavior.json beside the executable. Check the 1.5 m snap, undo and redo.
-- For transit, choose `junction` if available. Run `minvex_lab --exercise` and check eight arrivals and zero road conflicts. The same viewer opens the temperature slice with `--thermal` and needs crowd for both modes.
+- Run the available viewers below with `--exercise` for input checks. For a single Low 1280×720 measurement, use `--benchmark output.json`. See **플러그인 장면의 성능 측정** in docs/API.md for each workload. The scenarios use synthetic data and simplified models.
+- `rack` · Keep rack.behavior.json next to `minvex_rack`. Press P for peak load and 1/2/3 to compare 5/7/10 active blades. F drops one feed, leaving six active in bay 3. Check the 1.5 m snap, undo and redo.
+- `geometry` · In `minvex_geometry_viewer`, stop the pump with E. Check the 52°C warning and 67°C cutoff. Restart with E and watch the load return below 51°C. L changes the heat input.
+- `datacenter` · In `minvex_datacenter`, select D and press Space. The hottest exhaust moves from E to B independently of selection. Seek back to 4 s for 42°C and 4.8 kW at B. Use `--cloud-benchmark output.json` for 65,536 points across the six outlets.
+- `site` · Keep site.geojson next to `minvex_site`. Press Space to pause, N to advance six hours, C for clouds, E for EV demand and B to bypass storage. Compare generation, battery charge and grid exchange.
+- `junction` · In `minvex_lab`, press C to cycle through transfer, curb and district views and N to step through boarding and arrivals. Use `minvex_scene_check` to check eight tracked arrivals and zero road conflicts. The same viewer opens the temperature field with `--thermal` and needs crowd for both modes.
 - For a build-only entry, build its target and minvex_scene_check first. Keep packaged assets in place. If the Editor is included, use `minvex_editor --list-templates` to see its separate editable templates.
 
 For road loads, slip or traction use minvex_vehicle_demo with the optional vehicle component and MuJoCo. Run --exercise with and without --bike.

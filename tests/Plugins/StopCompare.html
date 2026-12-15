@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Minvex · 정류장 비교</title>
+<style>
+*{box-sizing:border-box}
+body{background:#111719;color:#eaf0ef;margin:0;font:15px/1.6 system-ui,sans-serif;word-break:keep-all}
+main{width:min(1200px,94vw);margin:0 auto;padding:22px 0}
+header,nav,section{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+header,section{justify-content:space-between}header{border-bottom:1px solid #314143;padding-bottom:16px}
+b{font-size:20px}small{color:#9fb4b6;letter-spacing:.02em}
+h1{font-size:clamp(21px,2.5vw,30px);margin:18px 0 2px}p{color:#b1c2c2;margin:4px 0 14px}
+button{font:inherit;font-weight:600;border-radius:8px;border:1px solid #39494d;cursor:pointer;padding:7px 14px;color:#dae6e6;background:#1a2427}
+button:hover{border-color:#73cbb7}button[aria-pressed=true]{background:#99ecd3;border-color:#99ecd3;color:#102421}
+#views{margin:18px 0 10px}#views button{flex:1 1 auto}
+figure{position:relative;margin:0 auto;background:#243032;overflow:hidden;aspect-ratio:16/9;border-radius:12px;max-height:61vh;max-width:100%;--split:40%}
+img{display:block;width:100%;height:100%;position:absolute;inset:0}
+#left{clip-path:inset(0 calc(100% - var(--split)) 0 0)}
+input[type=range]{appearance:none;position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:ew-resize;margin:0}
+figure:focus-within{outline:2px solid #99ecd3;outline-offset:3px}
+#divider{position:absolute;top:0;left:var(--split);bottom:0;width:2px;background:white;pointer-events:none;box-shadow:0 0 8px #1118}
+#divider span{display:grid;place-items:center;color:#11211f;position:absolute;left:-17px;top:46%;width:36px;height:36px;background:white;border-radius:50%;font:700 20px system-ui}
+#legend{font-weight:650}#legend strong{color:#99ecd3}#description{margin:8px 0 0}
+#bottom{margin:12px 0}#bottom button{font-size:13px}
+@media(max-width:640px){body{font-size:13px}header small{display:none}button{padding:6px 10px}#views button{flex:1 0 45%}#divider span{width:26px;height:26px;left:-12px;font-size:14px}figure{border-radius:6px}}
+</style>
+<main>
+<header><b>Minvex　/　스마트 정류장</b><small>동일 시점 · 1280 × 720 · High</small></header>
+<h1>같은 정류장, 네 가지 외형</h1>
+<p>구분선을 움직여 경량 장면과 선택한 외형을 비교하세요. 전광판은 오른쪽 승강장 위에 있습니다.</p>
+<section><nav id="times" aria-label="수신 시점"></nav><span id="legend"></span></section>
+<figure>
+<img id="right" alt="선택한 외형"><img id="left" alt="경량 외형">
+<div id="divider"><span>↔</span></div>
+<input id="slider" type="range" min="0" max="100" value="40" aria-label="경량 화면 비율">
+</figure>
+<section id="bottom"><small id="caption">왼쪽 A　/　오른쪽 D</small><nav>
+<button id="a">경량만</button><button id="half">나란히</button><button id="full">선택한 외형만</button>
+</nav></section>
+<nav id="views" aria-label="비교할 외형"></nav>
+<p id="description"></p>
+</main>
+<script>
+'use strict';
+const pack=/*PACK*/null;
+const get=id=>document.getElementById(id);
+const times={hot:['2.5초','31.2 °C · 경고','#ff956a'],normal:['4.5초','29.4 °C · 정상','#8ee6ce'],
+    late:['6.1초','수신 지연','#f7c96f'],recovered:['7.1초','30.4 °C · 복구 후 경고','#ff956a']};
+const views={A:['경량','기본 모델과 단색 표면을 사용합니다.'],B:['도로 재질','아스팔트, 전용 차로와 보도에 색상·노멀·거칠기 맵을 적용했습니다.'],
+    C:['모델 상세','차체와 행선지 표시, 승객의 복장과 걸음걸이, 건물 전면과 가로수를 바꿨습니다.'],
+    D:['조명과 노출','C의 모델을 유지하면서 햇빛의 방향과 세기, 하늘 노출을 바꿨습니다.']};
+let look='D',state='hot';
+function buttons(id,items,title,action){
+    for(const key of Object.keys(items)){
+        const button=document.createElement('button');
+        button.textContent=title(key,items[key][0]);
+        button.dataset.key=key;
+        button.onclick=()=>{action(key);update()};
+        get(id).appendChild(button);
+    }
+}
+function split(value){
+    get('slider').value=value;
+    get('slider').parentNode.style.setProperty('--split',value+'%');
+    get('divider').hidden=value==0||value==100||look==='A';
+    get('caption').textContent=value==100||look==='A'?'A · 경량':value==0?look+' · '+views[look][0]:'왼쪽 A · 경량　/　오른쪽 '+look+' · '+views[look][0];
+}
+function update(){
+    for(const [id,key] of [['times',state],['views',look]])
+        for(const button of get(id).children)button.setAttribute('aria-pressed',button.dataset.key===key);
+    get('left').src=pack.images['stop-A-'+state];
+    get('right').src=pack.images['stop-'+look+'-'+state];
+    get('legend').textContent=times[state][1];
+    get('legend').style.color=times[state][2];
+    get('description').textContent=views[look][1];
+    split(get('slider').value);
+}
+if(pack){
+    buttons('times',times,(k,v)=>v,k=>state=k);
+    buttons('views',views,(k,v)=>k+'　'+v,k=>{look=k;if(get('slider').value==='100')split(40)});
+    get('slider').oninput=e=>split(e.target.value);
+    get('a').onclick=()=>split(100);
+    get('half').onclick=()=>split(50);
+    get('full').onclick=()=>split(0);
+    update();
+}
+</script></html>

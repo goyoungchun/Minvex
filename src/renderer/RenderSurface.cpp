@@ -506,10 +506,11 @@ Result<void> RenderSurface::ApplyQuality(const QualityProfile& profile,const Sce
         if (atlas.Faces && !caps.LocalShadowMapping) {return Fail({ErrorCode::UnsupportedFeature,"Local shadow mapping is unavailable.","Disable Point/Spot shadows or use a compatible native device.",{}});}
         if (atlas.Width() > caps.MaxRenderSize || atlas.Height() > caps.MaxRenderSize) {return Fail({ErrorCode::InsufficientResource,"Local shadow atlas exceeds the device extent.","Reduce Scene.LocalShadowResolution or shadowed light count.",{}});}
         const bool dof = debug_.View == DebugView::Lit && UsesDepthOfField(scene.MainCamera, settings.MsaaSamples);
-        const bool cinematic = dof || (debug_.View == DebugView::Lit && UsesCinematicPost(scene.MainCamera));
-        const bool post=settings.PostProcessing || settings.Fxaa;
+        const bool depthPost = dof || (debug_.View==DebugView::Lit && settings.Ssao);
+        const bool cinematic = depthPost || (debug_.View == DebugView::Lit && UsesCinematicPost(scene.MainCamera));
+        const bool post=settings.PostProcessing || settings.Fxaa || settings.Ssao;
         const auto extra = cinematic ?
-            CinematicTargetBytes(next.RenderWidth, next.RenderHeight, post, dof) : 0;
+            CinematicTargetBytes(next.RenderWidth, next.RenderHeight, post, dof && !settings.Ssao) : 0;
         const auto waterBytes=scene.GetWaterSurface() && settings.Lighting!=LightingMode::Unlit ?
             WaterTargetBytes(settings,next.RenderWidth,next.RenderHeight,CanReduceSceneDepth(settings.MsaaSamples)) : 0;
         if (width > 0 && height > 0 && RenderTargetBytes(settings,next.RenderWidth,next.RenderHeight)+atlas.Bytes()+extra+waterBytes > caps.RenderTargetBudgetBytes) {
@@ -524,7 +525,7 @@ Result<void> RenderSurface::ApplyQuality(const QualityProfile& profile,const Sce
             targets=std::make_unique<Targets>(next.RenderWidth,next.RenderHeight,settings.MsaaSamples,settings.PostProcessing,post);
             if (cinematic) {
                 cinematicPost = std::make_unique<CinematicPost>(next.RenderWidth,next.RenderHeight,settings.PostProcessing,post,
-                                                                dof ? targets->Depth : sg_image{});
+                                                                depthPost ? targets->Depth : sg_image{});
             }
         }
         std::unique_ptr<ShadowTargets> shadow;const bool replaceShadow=!shadow_ || !state_.Effective || settings.ShadowResolution != state_.Effective->ShadowResolution || settings.Shadow == ShadowMode::Off || width <= 0 || height <= 0;
@@ -589,23 +590,25 @@ bool RenderSurface::Render(const Scene& scene,double now,bool force,const std::a
     }();
     std::uint64_t signature=0;
     const auto mode=state_.Effective->OnDemand;
-    std::uint64_t pbrMaps=14695981039346656037ull;
+    std::uint64_t surfaces=14695981039346656037ull;
     const auto geometry = (shadow_ || mode != OnDemandMode::Off) ?
-        SceneGeometrySignature(scene,items,(state_.Effective->Pbr || HasEnvironmentLighting(scene,*state_.Effective)) &&
-            mode != OnDemandMode::Off ? &pbrMaps : nullptr) : 0;
+        SceneGeometrySignature(scene,items,mode != OnDemandMode::Off ? &surfaces : nullptr,
+                               state_.Effective->Pbr || HasEnvironmentLighting(scene,*state_.Effective)) : 0;
     if (mode != OnDemandMode::Off) {
         signature=SceneRenderSignature(scene,camera,geometry);
-        signature^=pbrMaps;signature*=1099511628211ull;
+        signature^=surfaces;signature*=1099511628211ull;
         for (float value:clear) {signature^=std::bit_cast<std::uint32_t>(value);signature*=1099511628211ull;}
         if (!scheduler_.NeedsRender(mode,signature,dirty_ || force || bypassPacing) && !SceneHasActiveAnimation(scene,items)) {return false;}
     }
     const auto layout=(shadow_&&state_.Effective->Lighting==LightingMode::Advanced) ? ShadowLayout(scene) : LocalShadowLayout{};
     const bool dof = lit && UsesDepthOfField(camera, state_.Effective->MsaaSamples);
-    const bool cinematic = dof || (lit && UsesCinematicPost(camera));
+    const bool ssao=lit && state_.Effective->Ssao;
+    const bool depthPost=dof || ssao;
+    const bool cinematic = depthPost || (lit && UsesCinematicPost(camera));
     const bool hdr = state_.Effective->PostProcessing;
     const bool post=targets_->PostAttachment.id!=0;
     const bool fxaa=lit && state_.Effective->Fxaa;
-    const auto extra = cinematic ? CinematicTargetBytes(Width(), Height(), post, dof) : 0;
+    const auto extra = cinematic ? CinematicTargetBytes(Width(), Height(), post, dof && !ssao) : 0;
     const auto aspect=static_cast<float>(std::max(1,outputWidth_))/std::max(1,outputHeight_);
     const auto& water=scene.GetWaterSurface();
     const auto& settings=*state_.Effective;
@@ -622,8 +625,8 @@ bool RenderSurface::Render(const Scene& scene,double now,bool force,const std::a
         throw std::length_error("Local shadows or cinematic effects exceed the attachment budget; reduce render or shadow resolution.");
     }
     if (!cinematic) { cinematicPost_.reset(); }
-    else if (!cinematicPost_ || cinematicPost_->HasDepthOfField() != dof) {
-        cinematicPost_ = std::make_unique<CinematicPost>(Width(), Height(), hdr, post, dof ? targets_->Depth : sg_image{});
+    else if (!cinematicPost_ || cinematicPost_->HasDepthTexture() != depthPost) {
+        cinematicPost_ = std::make_unique<CinematicPost>(Width(), Height(), hdr, post, depthPost ? targets_->Depth : sg_image{});
     }
     const bool overlay=debug_.View != DebugView::ShadowMap && (debug_.ShowSkeleton || debug_.ShowBounds || debug_.ShowReferencePose || debug_.View == DebugView::Skeleton || debug_.View == DebugView::BoundingBox || !debugDraw_.Lines().empty());
     if (overlay && !debugRenderer_) {debugRenderer_=std::make_unique<DebugRenderer>(*state_.Effective);}
@@ -735,7 +738,7 @@ bool RenderSurface::Render(const Scene& scene,double now,bool force,const std::a
     // Post, UI and presentation only read the resolved single-sample image.
     if (drawWater) {pass.action.colors[0].store_action=SG_STOREACTION_STORE;}
     else if (targets_->Resolve.id) {pass.action.colors[0].store_action=SG_STOREACTION_DONTCARE;}
-    if (dof || drawWater) { pass.action.depth.store_action=SG_STOREACTION_STORE; }
+    if (depthPost || drawWater) { pass.action.depth.store_action=SG_STOREACTION_STORE; }
     sg_begin_pass(pass);try {
         if (debug_.View == DebugView::ShadowMap) {sg_bindings b{};b.views[VIEW_debug_texture]=shadow_->Texture;b.samplers[SMP_debug_sampler]=shadow_->Sampler;sg_apply_pipeline(debugPreview_->Pipeline);sg_apply_bindings(b);sg_draw(0,3,1);}
         else {
@@ -757,7 +760,7 @@ bool RenderSurface::Render(const Scene& scene,double now,bool force,const std::a
         } catch (...) {sg_end_pass();throw;}
         sg_end_pass();
     }
-    if (cinematicPost_) {cinematicPost_->Draw(camera,aspect,targets_->Texture,presenter_->Sampler,targets_->PostAttachment,fxaa);}
+    if (cinematicPost_) {cinematicPost_->Draw(camera,aspect,targets_->Texture,presenter_->Sampler,targets_->PostAttachment,fxaa,dof,ssao);}
     else if (post) {
         sg_pass output{};
         output.attachments.colors[0]=targets_->PostAttachment;
@@ -783,7 +786,7 @@ bool RenderSurface::Render(const Scene& scene,double now,bool force,const std::a
     const auto cpuEnd=RenderClockSeconds();const auto stats=renderer_->GetStats();
     const auto extraDraws = (drawAtmosphere || drawPanorama ? 1u : 0u) +
         (skyReflectionUpdated ? static_cast<unsigned>(skyReflection_->Levels) : 0u) +
-        (post || cinematic ? 1u : 0u) + (dof ? 1u : 0u) + (uiRenderer_ ? 1u : 0u) + (drawWater && water_->Depth ? 1u : 0u);
+        (post || cinematic ? 1u : 0u) + (depthPost ? 1u : 0u) + (uiRenderer_ ? 1u : 0u) + (drawWater && water_->Depth ? 1u : 0u);
     frameMonitor_.Record(cpuEnd,(cpuEnd-cpuStart)*1000,(debug_.View == DebugView::ShadowMap ? 1:stats.LastDrawCalls+debugCalls_)+
         stats.LastShadowDrawCalls+extraDraws+lastWaterReflectionDraws_+(drawWater ? 1 : 0),
         (debug_.View == DebugView::ShadowMap ? 1:stats.LastTriangles)+stats.LastShadowTriangles+
@@ -817,7 +820,7 @@ TelemetrySnapshot RenderSurface::Telemetry(double now) {
     if (targets_ && state_.Effective) {result.Resident.RenderTargetBytes=RenderTargetBytes(*state_.Effective,state_.RenderWidth,state_.RenderHeight);}
     if (skyReflection_) {result.Resident.RenderTargetBytes+=skyReflection_->Bytes();}
     if (water_) {result.Resident.RenderTargetBytes+=water_->Bytes;}
-    if (cinematicPost_) {result.Resident.RenderTargetBytes+=CinematicTargetBytes(Width(),Height(),targets_->PostColor.id!=0,cinematicPost_->HasDepthOfField());}
+    if (cinematicPost_) {result.Resident.RenderTargetBytes+=CinematicTargetBytes(Width(),Height(),targets_->PostColor.id!=0,cinematicPost_->HasDepthTexture() && !state_.Effective->Ssao);}
     if (uiRenderer_) {result.Resident.RenderTargetBytes+=uiRenderer_->PixelBytes();result.Resident.TextureBytes+=uiRenderer_->PixelBytes();result.Resident.BufferBytes+=uiRenderer_->UploadBytes();}
     if(localShadow_) {result.Resident.RenderTargetBytes+=localShadow_->Bytes();}
     result.Resident.TotalBytes=result.Resident.TextureBytes+result.Resident.BufferBytes+result.Resident.RenderTargetBytes;
@@ -885,11 +888,11 @@ RenderDebugInfo RenderSurface::Inspect() const {
     if (targets_) {r.Passes.push_back({"Scene",debug_.View == DebugView::ShadowMap ? "debug_preview":"mesh / skin",DebugViewName(debug_.View),debug_.View == DebugView::ShadowMap ? 1:stats.LastDrawCalls,debug_.View == DebugView::ShadowMap ? 1:stats.LastTriangles});InspectImage(r.Resources,targets_->Color,"Resolved scene color",true);InspectImage(r.Resources,targets_->Msaa,"MSAA scene color",true);InspectImage(r.Resources,targets_->Depth,"Scene depth attachment",true);InspectImage(r.Resources,targets_->PostColor,"Final post output",true);}
     if (debugCalls_) {r.Passes.push_back({"Debug overlay","debug_lines",debug_.DepthTest ? "Depth-tested lines":"Always-visible lines",debugCalls_,0});}
     if (cinematicPost_) {
-        if (cinematicPost_->HasDepthOfField()) {
+        if (cinematicPost_->HasDepthTexture()) {
             r.Passes.push_back({"Focus depth","depth_reduce","Half-resolution scene depth",1,1});
             InspectImage(r.Resources,cinematicPost_->ReducedDepth(),"Focus depth",true);
         }
-        r.Passes.push_back({"Cinematic post",cinematicPost_->HasDepthOfField() ? "cinematic_dof" : "cinematic","Camera effects",1,1});
+        r.Passes.push_back({"Cinematic post",cinematicPost_->HasDepthTexture() ? "cinematic_dof" : "cinematic",state_.Effective->Ssao ? "Camera effects + SSAO" : "Camera effects",1,1});
         InspectImage(r.Resources,cinematicPost_->Image(),"Cinematic post output",true);
     } else if (targets_ && targets_->PostColor.id) {
         const auto& quality=*state_.Effective;

@@ -17,10 +17,13 @@ struct GarmentFigure {
     explicit GarmentFigure(const ModelAsset& body);
     Vec3 Joint(std::string_view name) const;
     GarmentSection Section(float y, int side = 0) const;
-    std::vector<Vec3> SkirtRing(float y,unsigned sides,float gap) const;
+    GarmentSection LowerBounds(float y,int side=0) const;
+    std::vector<Vec3> LowerRing(float y,unsigned sides,float gap,float width=1.f) const;
     GarmentSection Arm(float x) const;
     Bounds Foot(int side) const;
 };
+
+float GradedRadius(float bodyRadius,float width,float ease);
 
 struct GarmentPattern {
     struct SleeveVertex { std::uint32_t Index; int Side; std::uint32_t Armhole; };
@@ -47,6 +50,7 @@ struct SkirtCut { float Length, Flare; };
 SkirtCut MeasureSkirt(const ModelAsset& source,float waistWidth,SkirtCut fallback);
 void FinishGarmentMesh(MeshData& mesh,bool smoothSeams = false);
 void FitCloseFabric(MeshData& mesh,const MeshData& body,float gap);
+void ClearLowerPanels(MeshData& mesh,const MeshData& body);
 MeshData FitAuthoredGarment(const GarmentSpec& spec,const GarmentFigure& figure,const ModelAsset& body,
                             const GarmentPattern& pattern,GarmentSimulationMesh* simulation);
 

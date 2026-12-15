@@ -74,7 +74,8 @@ def verify_package(archive, tag, sha, version, build_digest):
         expected["macosDeploymentTarget"] = "14.0"
     for key, value in expected.items():
         require(info.get(key) == value, f"{archive.name}: incorrect {key}, expected {value}")
-    required = {"graphics", "plugins", "data_binding", "behavior", "robotics", "vehicle"}
+    required = {"graphics", "plugins", "project_profile", "signals", "rules",
+                "data_binding", "behavior", "robotics", "vehicle"}
     require(required.issubset(info.get("components", [])), f"Missing release components in {archive.name}")
     print(f"Verified {archive.name} SHA-256 {digest}")
 

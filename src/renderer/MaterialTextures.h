@@ -21,6 +21,7 @@ inline bool UsesEmission(const MaterialAsset& material) noexcept {
 
 struct MaterialTextures {
     std::optional<std::size_t> Base, Normal, MetallicRoughness, Emissive, Occlusion;
+    bool operator==(const MaterialTextures&) const = default;
 };
 
 inline bool HasSkyReflections(const Scene& scene, const RenderSettings& settings) noexcept {

@@ -331,6 +331,106 @@ void AbdomenEase() {
     }
 }
 
+void StaticLowerClearance(lv::HumanPreset preset) {
+    lv::Scene scene;
+    lv::AssetRegistry assets;
+    const auto wearer=scene.AddModel(lv::MakeHumanModel(preset));
+    for (const auto& entry:lv::GarmentCatalog()) {
+        if (lv::GetGarmentRegion(entry.Style)!=lv::GarmentRegion::LowerBody) { continue; }
+        lv::GarmentSpec spec;
+        spec.Style=entry.Style;
+        spec.Fit.SimulateCloth=false;
+        spec.Fit.Size=-1;
+        spec.Fit.Fabric=entry.DefaultFabric;
+        const auto check=[&] {
+            const auto worn=scene.WearGarment(wearer,spec);
+            const auto contact=scene.InspectGarmentContact(worn);
+            test::Check(contact.SampleCount>0 && contact.Penetrations.empty(),
+                        "the smallest grade clears the standing wearer without cloth simulation");
+            scene.RemoveObject(worn);
+        };
+        if (std::string_view(entry.Filename)==lv::GarmentSourceFilename(entry.Style)) { check(); }
+        spec.Source=assets.LoadModel(std::filesystem::path(MINVEX_GARMENT_FIXTURE_DIR)/entry.Filename);
+        check();
+    }
+}
+
+void LowerBodyEase(lv::HumanPreset preset,const lv::HumanMeasurements& shape={}) {
+    using lv::detail::GarmentContactSurface;
+    const auto body=lv::MakeHumanModel(preset,shape);
+    const auto rest=lv::ComposePose(body->Skeleton,lv::ReferencePoseBuffer(body->Skeleton));
+    const auto joint=[&](const char* name) {
+        return rest.Global[lv::FindSkeletonJoint(body->Skeleton,name)].TransformPoint({});
+    };
+    const GarmentContactSurface skin(*body,{},lv::Mat4::Identity());
+    const auto ease=[&](const GarmentContactSurface& fabric,bool calf,float hem) {
+        float sum=0;
+        for (const bool left:{true,false}) {
+            const auto knee=joint(left ? "Shin.L" : "Shin.R");
+            const auto a=calf ? knee : joint(left ? "Hip.L" : "Hip.R");
+            const auto b=calf ? joint(left ? "Foot.L" : "Foot.R") : knee;
+            // Keep both sections above the turned edge of short garments.
+            const float low=std::min(.50f,(a.Y-hem-.035f)/(a.Y-b.Y));
+            for (const float t:{low-.12f,low}) {
+                const lv::Vec3 center{std::lerp(a.X,b.X,t),std::lerp(a.Y,b.Y,t),std::lerp(a.Z,b.Z,t)};
+                // An inward ray could reach the opposite leg.
+                for (const auto direction:{lv::Vec3{left ? 1.f : -1.f,0,0},lv::Vec3{0,0,1},lv::Vec3{0,0,-1}}) {
+                    const float radius=skin.OutermostDistance(center,direction,.4f,true);
+                    const float outer=fabric.OutermostDistance(center,direction,.4f);
+                    test::Check(radius>0 && outer>=radius-.001f,"each leg section clears the wearer on the side, front and back");
+                    sum+=outer-radius;
+                }
+            }
+        }
+        return sum/12;
+    };
+    lv::AssetRegistry assets;
+    lv::Scene scene;
+    const auto wearer=scene.AddModel(body);
+    const auto measure=[&](const char* file,lv::GarmentStyle style,lv::GarmentFabric fabric) {
+        lv::GarmentSpec spec;
+        spec.Style=style;
+        spec.Source=assets.LoadModel(std::filesystem::path(MINVEX_GARMENT_FIXTURE_DIR)/file);
+        spec.Fit.Fabric=fabric;
+        const auto id=scene.WearGarment(wearer,spec);
+        for (int frame=0;frame<4;++frame) { scene.UpdateCloth(1./60); }
+        const auto& model=*scene.GetObject(id).Model;
+        const GarmentContactSurface cloth(model.Meshes.front().Primitives.front().Geometry,*scene.GetClothSurface(id));
+        const auto thigh=ease(cloth,false,model.ModelBounds.Min.Y);
+        const auto calf=style==lv::GarmentStyle::WideLegJeans ? ease(cloth,true,model.ModelBounds.Min.Y) : 0.f;
+        const auto contact=scene.InspectGarmentContact(id);
+        std::printf("Lower ease (%s, %.0f cm thigh, %s, %s): thigh %.1f mm",
+                    preset==lv::HumanPreset::Female ? "female" : "male",body->Human->Measurements.ThighCm,file,
+                    fabric==lv::GarmentFabric::Standard ? "standard" : "fitted",1000*thigh);
+        if (style==lv::GarmentStyle::WideLegJeans) { std::printf(", calf %.1f mm",1000*calf); }
+        std::printf(", penetration %.2f mm\n",1000*contact.MaxDepth);
+        test::Check(contact.SampleCount>0 && contact.Penetrations.empty(),"standing bottoms clear the pelvis and legs within 1 mm");
+        scene.RemoveObject(id);
+        return std::pair{thigh,calf};
+    };
+    float wideCalf=0,joggerCalf=0;
+    for (const auto& item:lv::GarmentCatalog()) {
+        const bool denimSkirt=std::string_view(item.Filename)=="denim-mini-skirt.glb";
+        test::Check((item.DefaultFabric==lv::GarmentFabric::BodyHugging)==denimSkirt,
+                    "only the denim skirt defaults to a body-hugging cut");
+        if (item.Style!=lv::GarmentStyle::WideLegJeans && item.Style!=lv::GarmentStyle::GymShorts) { continue; }
+        const auto [thigh,calf]=measure(item.Filename,item.Style,item.DefaultFabric);
+        test::Check(thigh>.002f && thigh<.027f,"the trouser legs follow the thigh without ballooning");
+        if (item.Style==lv::GarmentStyle::WideLegJeans) {
+            test::Check(calf>.002f && calf<.035f,"long trousers follow the calf with room for the cut");
+            if (std::string_view(item.Filename)=="jogger-sweatpants.glb") { joggerCalf=calf; }
+            else { wideCalf=calf; }
+        }
+    }
+    test::Check(wideCalf>joggerCalf+.004f,"wide denim preserves more calf room than joggers");
+    const auto skirt=[&](lv::GarmentFabric fabric) {
+        return measure("denim-mini-skirt.glb",lv::GarmentStyle::PleatedSkirt,fabric).first;
+    };
+    const auto standard=skirt(lv::GarmentFabric::Standard);
+    const auto fitted=skirt(lv::GarmentFabric::BodyHugging);
+    test::Check(fitted>.002f && fitted<.020f && fitted+.020f<standard,"the fitted denim skirt removes flare around the thighs");
+}
+
 void HoodieSettling(lv::HumanPreset preset, bool gravity, bool customCollar = false) {
     lv::Scene scene;
     const auto model = lv::MakeHumanModel(preset);
@@ -661,7 +761,7 @@ void MovingGarmentWithDistantBox() {
     }
 }
 
-void BentLegContact(lv::GarmentStyle style) {
+void BentLegContact(lv::GarmentStyle style,const char* source=nullptr) {
     lv::Scene scene;
     const auto body = lv::MakeHumanModel(lv::HumanPreset::Female);
     const auto human = scene.AddModel(body);
@@ -675,8 +775,9 @@ void BentLegContact(lv::GarmentStyle style) {
         shirt.Style=lv::GarmentStyle::FittedTee;
         shirt.Source=assets.LoadModel(std::filesystem::path(MINVEX_GARMENT_FIXTURE_DIR)/lv::GarmentSourceFilename(shirt.Style));
         top=scene.WearGarment(human,shirt);
-        spec.Source=assets.LoadModel(std::filesystem::path(MINVEX_GARMENT_FIXTURE_DIR)/lv::GarmentSourceFilename(style));
+        source=lv::GarmentSourceFilename(style);
     }
+    if (source) { spec.Source=assets.LoadModel(std::filesystem::path(MINVEX_GARMENT_FIXTURE_DIR)/source); }
     const auto worn = scene.WearGarment(human,spec);
     lv::ObjectId shoes=lv::NoObject;
     if (style==lv::GarmentStyle::WideLegJeans) {
@@ -698,7 +799,7 @@ void BentLegContact(lv::GarmentStyle style) {
         }
         scene.GetAnimation(human).ApplyPose(pose);
         scene.UpdateCloth(1.0/60);
-        if (shoes && frame%15==0) {
+        if (shoes) {
             test::Check(scene.InspectGarmentLayerContact(worn,shoes).CrossingCount==0,
                         "denim cuffs clear the shoes through the sitting transition");
         }
@@ -708,7 +809,7 @@ void BentLegContact(lv::GarmentStyle style) {
     const auto& mesh=scene.GetObject(worn).Model->Meshes.front().Primitives.front().Geometry;
     std::printf("Seated %s: %zu of %zu samples deeper than 1 mm, maximum %.3f mm\n",
                 lv::GarmentName(style),contact.Penetrations.size(),contact.SampleCount,1000*contact.MaxDepth);
-    test::Check(contact.SampleCount>mesh.Vertices.size() && contact.MaxDepth<(skirt ? .005f : .025f),
+    test::Check(contact.SampleCount>mesh.Vertices.size() && contact.MaxDepth<.005f,
                 "seated garment clears the thighs and pelvis");
     if (skirt) {
         const auto posed=scene.GetClothSurface(worn);
@@ -1749,6 +1850,12 @@ int main() {
         SeatedHeelContact(true);
         SeatedHeelContact(false);
         AbdomenEase();
+        StaticLowerClearance(lv::HumanPreset::Female);
+        StaticLowerClearance(lv::HumanPreset::Male);
+        LowerBodyEase(lv::HumanPreset::Female);
+        LowerBodyEase(lv::HumanPreset::Male);
+        LowerBodyEase(lv::HumanPreset::Female,{.ThighCm=46,.CalfCm=30});
+        LowerBodyEase(lv::HumanPreset::Male,{.ThighCm=62,.CalfCm=42});
         HoodieSettling(lv::HumanPreset::Male,true);
         HoodieSettling(lv::HumanPreset::Female,false);
         HoodieSettling(lv::HumanPreset::Male,true,true);
@@ -1758,6 +1865,8 @@ int main() {
         ArmIKWithClothing();
         MovingGarmentWithDistantBox();
         BentLegContact(lv::GarmentStyle::WideLegJeans);
+        BentLegContact(lv::GarmentStyle::WideLegJeans,"baggy-wide-leg-jeans.glb");
+        BentLegContact(lv::GarmentStyle::WideLegJeans,"jogger-sweatpants.glb");
         BentLegContact(lv::GarmentStyle::PleatedSkirt);
         GarmentLayers();
         FitAndPersistence();

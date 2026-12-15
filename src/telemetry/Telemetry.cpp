@@ -81,7 +81,7 @@ ResourceCost Cost(const Scene& scene,const QualityState& quality,std::uint64_t& 
         cost.TextureBytes=Add(cost.TextureBytes,texels*8); // Conservative RGBA16F footprint.
         detail::HashEnvironmentResources(signature,scene.GetEnvironmentLighting());
     }
-    detail::HashMaterialResources(signature,items);
+    detail::HashMaterialResources(signature,items,settings,environment);
     detail::HashLightAllocations(signature,scene,settings.Lighting==LightingMode::Advanced,settings.Shadow!=ShadowMode::Off);
     if (const auto& panorama = scene.GetEnvironmentPanorama().Image; panorama && !scene.GetAtmosphereSky()) {
         detail::HashResourceIdentity(signature, panorama.get());
@@ -183,7 +183,7 @@ Result<QualityEstimate> EstimateQualityResources(const QualityProfile& p,const Q
                 old.MsaaSamples == next.MsaaSamples && old.PostProcessing == next.PostProcessing) {
                 e.ReusedBytes=Add(e.ReusedBytes,oldSky);
             }
-            const bool samePostTarget=(old.PostProcessing || old.Fxaa)==(next.PostProcessing || next.Fxaa);
+            const bool samePostTarget=(old.PostProcessing || old.Fxaa || old.Ssao)==(next.PostProcessing || next.Fxaa || next.Ssao);
             if (!suspended && old.MsaaSamples == next.MsaaSamples && old.PostProcessing == next.PostProcessing && samePostTarget && current->Quality.RenderWidth == e.Quality.RenderWidth && current->Quality.RenderHeight == e.Quality.RenderHeight) {
                 e.ReusedBytes=Add(e.ReusedBytes,std::min(e.Cost.RenderTargetBytes-shadowBytes(next)-layout.Bytes()-newSky-e.WaterRenderTargetBytes,
                     current->Cost.RenderTargetBytes-shadowBytes(old)-oldLocal-oldSky-oldWater));

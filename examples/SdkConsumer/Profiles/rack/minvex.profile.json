@@ -1,0 +1,16 @@
+{
+  "format": "MinvexProjectProfile",
+  "version": 1,
+  "scene": {"factory": "server-room"},
+  "required": ["data_binding"],
+  "instances": [
+    {
+      "id": "rack-power", "component": "data_binding", "factory": "replay",
+      "settings": "bindings.json", "input": "power.json",
+      "writes": [
+        {"object":"rack", "property":"scale.y"},
+        {"object":"warning", "property":"visible"}
+      ]
+    }
+  ]
+}

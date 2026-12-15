@@ -141,10 +141,10 @@ int main(int argc, char** argv) try {
     Check(lv::Version == EXPECT_VERSION && lv::GetBuildInfo().Version == lv::Version, "Wrong SDK headers or runtime");
     if (mode == "write" && lv::Version == "2.0.0") {
         WriteProject(root);
-    } else if (mode == "upgrade" && lv::Version == "2.1.0") {
+    } else if (mode == "upgrade" && lv::Version == "2.2.0") {
         fs::create_directories(output);
         CheckProject(root, root, output);
-    } else if (mode == "reload" && lv::Version == "2.1.0") {
+    } else if (mode == "reload" && lv::Version == "2.2.0") {
         CheckProject(root, output, {});
     } else throw std::runtime_error("Mode does not match SDK");
     std::cout << "Minvex " << lv::Version << " " << mode << " passed\n";

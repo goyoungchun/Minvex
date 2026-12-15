@@ -122,6 +122,7 @@ int Capture(std::string_view option,const std::filesystem::path& sources,std::ar
             if ((bend && lv::GetGarmentRegion(spec.Style)!=lv::GarmentRegion::UpperBody) ||
                 (heelsOnly && spec.Style!=lv::GarmentStyle::HighHeel)) { continue; }
             spec.Source=catalogAssets.LoadModel(sources/entry.Filename);
+            spec.Fit.Fabric=entry.DefaultFabric;
             spec.Fit.SimulateCloth=!tPose;
             const bool female = spec.Style == lv::GarmentStyle::FittedTee || spec.Style == lv::GarmentStyle::PleatedSkirt ||
                                 spec.Style == lv::GarmentStyle::HighHeel || spec.Style == lv::GarmentStyle::Handbag ||

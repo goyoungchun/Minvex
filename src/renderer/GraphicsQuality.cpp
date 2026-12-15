@@ -1,4 +1,5 @@
 #include "GraphicsQuality.h"
+#include "CinematicPost.h"
 #include <sokol_gfx.h>
 #include <bit>
 #include <algorithm>
@@ -19,6 +20,8 @@ QualityCapabilities QueryQualityCapabilities() {
     const auto color=sg_query_pixelformat(defaults.color_format),depth=sg_query_pixelformat(defaults.depth_format);
     caps.GraphicsAvailable=color.render && color.sample && color.filter && depth.render;
     caps.PbrLighting=caps.GraphicsAvailable;
+    caps.DepthSampling=CanReduceSceneDepth(1);
+    caps.MsaaDepthSampling=CanReduceSceneDepth(2);
     caps.MaxRenderSize=std::min(8192,sg_query_limits().max_image_size_2d);caps.MaxTextureSize=sg_query_limits().max_image_size_2d;
     const auto shadow=sg_query_pixelformat(SG_PIXELFORMAT_R32F),shadowDepth=sg_query_pixelformat(SG_PIXELFORMAT_DEPTH),hdr=sg_query_pixelformat(SG_PIXELFORMAT_RGBA16F);
     caps.ShadowMapping=shadow.render && shadow.sample && shadowDepth.render;
@@ -54,9 +57,12 @@ QualityCapabilities QueryQualityCapabilities() {
 #endif
     return caps;
 }
-std::uint64_t SceneGeometrySignature(const Scene& scene,std::span<const RenderItem> items,std::uint64_t* pbrMaps) {
+std::uint64_t SceneGeometrySignature(const Scene& scene,std::span<const RenderItem> items,std::uint64_t* surfaces,bool pbr) {
     std::uint64_t hash=14695981039346656037ull;
-    const auto hashInteger=[](std::uint64_t& dst,std::uint64_t value){for (int i=0;i<8;++i) {dst^=(value>>(i*8))&255;dst*=1099511628211ull;}};
+    // Hash a whole scalar at a time. This signature is local to the live GPU cache.
+    const auto hashInteger=[](std::uint64_t& dst,std::uint64_t value) {
+        dst=std::rotl(dst ^ value,27)*0x9e3779b185ebca87ull+0x165667b19e3779f9ull;
+    };
     const auto integer=[&](std::uint64_t value){hashInteger(hash,value);};
     const auto scalar=[&](float value){integer(std::bit_cast<std::uint32_t>(value));};
     const auto vector=[&](Vec3 value){scalar(value.X);scalar(value.Y);scalar(value.Z);};
@@ -64,26 +70,40 @@ std::uint64_t SceneGeometrySignature(const Scene& scene,std::span<const RenderIt
     for (const auto& item:items) {
         integer(item.Object);integer(reinterpret_cast<std::uintptr_t>(item.Model.get()));
         integer(item.IsolatedPart ? *item.IsolatedPart+1 : 0);
-        if (item.MaterialOverrides) {
-            integer(item.MaterialOverrides->size());
+        if (item.MaterialOverrides && !item.MaterialOverrides->empty()) {
+            const auto color=[&](std::uint64_t value){hashInteger(*surfaces,value);};
+            const auto channel=[&](float value){color(std::bit_cast<std::uint32_t>(value));};
+            if (surfaces) {color(item.Object);color(item.MaterialOverrides->size());}
             for (std::size_t index=0;index<item.Model->Materials.size();++index) {
                 const auto found=item.MaterialOverrides->find(index);
                 if (found == item.MaterialOverrides->end()) {continue;}
-                integer(index);
                 const auto& m=found->second;
-                for (auto value:m.BaseColor) {scalar(value);}
-                scalar(m.AlphaCutoff);scalar(m.NormalScale);scalar(m.MetallicFactor);scalar(m.RoughnessFactor);
-                integer(static_cast<unsigned>(m.Shading));integer(m.Unlit);integer(m.DoubleSided);integer(m.AlphaBlend);
-                for (auto texture:{m.BaseColorTexture,m.NormalTexture,m.MetallicRoughnessTexture}) {
-                    integer(texture.has_value());integer(texture.value_or(0));
+                const auto& base=item.Model->Materials[index];
+                // Only depth-writing, winding and alpha masks affect a shadow caster.
+                // Even the first RGB override must leave a static shadow map valid.
+                const bool mask=m.AlphaCutoff>=0 && (m.BaseColor[3]!=base.BaseColor[3] ||
+                                                      m.BaseColorTexture!=base.BaseColorTexture);
+                const bool unlit=m.Unlit || m.Shading==ShadingModel::Unlit;
+                if (unlit!=(base.Unlit || base.Shading==ShadingModel::Unlit) ||
+                    mask || m.AlphaCutoff!=base.AlphaCutoff || m.DoubleSided!=base.DoubleSided ||
+                    m.AlphaBlend!=base.AlphaBlend) {
+                    integer(index);integer(unlit);integer(m.AlphaBlend);integer(m.DoubleSided);scalar(m.AlphaCutoff);
+                    scalar(m.BaseColor[3]);integer(m.BaseColorTexture ? *m.BaseColorTexture+1 : 0);
                 }
-                // Surface-only maps change the cached color, independently of the caster geometry.
-                if (pbrMaps && m.Shading == ShadingModel::Pbr && !m.Unlit) {
+                if (!surfaces) {continue;}
+                color(index);
+                for (auto value:m.BaseColor) {channel(value);}
+                channel(m.NormalScale);channel(m.MetallicFactor);channel(m.RoughnessFactor);
+                color(static_cast<unsigned>(m.Shading));color(m.Unlit);
+                for (auto texture:{m.BaseColorTexture,m.NormalTexture,m.MetallicRoughnessTexture}) {
+                    color(texture ? *texture+1 : 0);
+                }
+                if (pbr && m.Shading == ShadingModel::Pbr && !m.Unlit) {
                     for (auto value:{m.EmissiveFactor.X,m.EmissiveFactor.Y,m.EmissiveFactor.Z,m.EmissiveStrength,m.OcclusionStrength}) {
-                        hashInteger(*pbrMaps,std::bit_cast<std::uint32_t>(value));
+                        channel(value);
                     }
                     for (auto texture:{m.EmissiveTexture,m.OcclusionTexture}) {
-                        hashInteger(*pbrMaps,texture.has_value());hashInteger(*pbrMaps,texture.value_or(0));
+                        color(texture ? *texture+1 : 0);
                     }
                 }
             }

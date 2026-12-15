@@ -80,16 +80,18 @@ const names = {camera:'카메라',robot:'로봇 작업대',skin:'커넥터',surv
   rack:'서버 랙 배치',
   geometry:'냉각 모듈',
   datacenter:'데이터센터',
-  site:'건축·지도',
-  junction:'교차로와 보행자',thermal:'온도장',
+  site:'태양광과 전력 관리',
+  junction:'도시 버스와 보행자',thermal:'온도장',
   vehicle:'차량',car:'쿠페 · 프리뷰',bike:'모터사이클 · 프리뷰',route:'경로 탐색',physics:'물리 실험'};
 const poses = {
-  'rack-ready':'중앙 위치','rack-placed':'오른쪽으로 1.5 m',
-  'geometry-ready':'조립','geometry-open':'상부 배관 분리',
-  'dc-idle':'정상 · 0초','dc-peak':'과열 · 4초','dc-recovery':'회복 · 8초','dc-rewind':'역탐색 · 4초',
-  'site-assembled':'건물 전경','site-separated':'위층 분리',
-  'junction-start':'정류장 접근','junction-board':'승차 · 2.5초','junction-crossing':'셔틀과 횡단 · 5.5초',
-  'junction-transfer':'하차와 횡단 · 9.5초','junction-arrival':'목적지 도착','junction-reset':'초기화',
+  'rack-ready':'2번 베이 · 냉각 한도','rack-placed':'3번 베이 · 정상','rack-failover':'급전 한 회선 차단',
+  'geometry-ready':'정격 운전','geometry-stall':'펌프 정지 8초','geometry-recovery':'재기동 16초',
+  'dc-idle':'정상 · 0초','dc-peak':'과열 · 4초','dc-recovery':'회복 · 8초','dc-rewind':'역탐색 · 4초','dc-dense':'고밀도 배기 · 4초',
+  'site-noon':'정오 · 태양광 발전','site-charging':'흐림 · 차량 충전','site-night':'20시 · 야간 조명',
+  'junction-curb':'거리 신호 · 4.5초','junction-grid':'도시 전경 · 5.5초',
+  'junction-start':'정류장 접근','junction-board':'승차 · 2.5초','junction-crossing':'첫 우회전 · 5.5초',
+  'junction-split':'노선 분기 · 9.5초','junction-park':'공원 모퉁이 · 20초','junction-tower':'시계탑 모퉁이 · 24.3초',
+  'junction-return':'중앙 교차로 복귀 · 37.3초','junction-transfer':'하차 · 40.5초','junction-arrival':'목적지 도착','junction-reset':'초기화',
   'thermal-volume':'부피 전체 투영','thermal-slice':'가운데 단면',
   'studio-camera':'조립','camera-open':'분해','camera-amber':'색상 변경',
   'robot-ready':'대기','studio-robot':'이송 2초','robot-placed':'도착',
@@ -101,14 +103,22 @@ const poses = {
   'studio-car':'정차','studio-bike':'정차','car-chase':'주행 1초','bike-chase':'주행 1초'
 };
 const labels = {
-  rackTravel:'격자에 맞춘 이동 거리',
+  rackTravel:'격자에 맞춘 이동 거리',centralBlades:'중앙 베이 가동 수',fullBlades:'정상 가동 수',failedFeedBlades:'회선 차단 후 가동 수',
+  leftFeedBlades:'왼쪽 베이 가동 수',misalignedBlocked:'정렬 오류 차단',faultPixels:'회선 차단 전후 변화',
+  signalHeads:'차량 신호기',outerVehicles:'주변 도로 차량',outerCrossings:'주변 정지선 통과',gridMargin:'도시 전경 여백',
+  sidewalkArrivals:'주변 보도 도착 인원',doorOpening:'출입문 개방 거리',doorTravelError:'주행 중 출입문 틈',
+  walkingFramesInFirstSecond:'첫 1초 보행 프레임',
   crossings:'정지선 통과',population:'총인원',travelGroups:'동행 그룹',peakPassengers:'최대 탑승 인원',
-  rideDistance:'최소 승차 거리',pedestrianCrossings:'횡단 완료',completedTrips:'목적지 도착',roadConflicts:'통행 충돌',
+  parkRide:'공원 노선 승차 거리',towerRide:'시계탑 노선 승차 거리',routeMargin:'버스 화면 여백',seatError:'좌석 위치 오차',
+  pedestrianCrossings:'횡단 완료',completedTrips:'목적지 도착',roadConflicts:'통행 충돌',
   temperature:'중심 온도',boundaryError:'경계 온도 오차',volumeSamples:'복셀 수',slicePixels:'단면 픽셀 수',
   siteWidth:'건물 폭',siteDepth:'건물 깊이',windows:'창 수',doors:'문 수',treeCount:'수목 수',
-  tileCredit:'지도 출처 제공',storeyLift:'위층 이동 거리',siteReset:'복귀 오차',
+  tileCredit:'지도 출처 제공',noonPv:'정오 발전량',noonExport:'정오 송전 전력',shadeRetraction:'차양 수축 길이',
+  cloudImport:'흐린 날 수전 전력',batteryDelivery:'배터리 방전 전력',balanceError:'전력 수지 오차',energyDelivered:'누적 방전량',nightLighting:'야간 조명 강도',
   finCount:'방열판 수',finModels:'방열판 모델 수',finPitchError:'방열판 간격 최대 오차',
-  loopLift:'상부 배관 상승량',reseatError:'재조립 위치 오차',
+  steadyError:'정격 온도 오차',stallTemp:'정지 후 고온부',stallFlow:'정지 후 유량',stallAlarm:'과열 경보와 흐름 정지',
+  cutoff:'장시간 정지 시 부하 차단',restoredTemp:'재기동 후 고온부',restoredFlow:'복구 유량',coolingRestored:'순환 복구',
+  idleSource:'시작 최고 온도 랙 E',outletError:'배기구 위치 오차',thermalSync:'배기 색상·경보 동기화',exhaustPoints:'고밀도 배기 점 수',plumeError:'열점 중심 오차',
   rackCount:'서버 랙 수',idleTemp:'시작 온도',peakTemp:'최고 온도',peakPower:'최대 전력',peakAlarm:'과열 경고',
   peakBar:'최대 전력 막대 높이',recoveryTemp:'회복 온도',alarmCleared:'경고 해제',cameraError:'카메라 위치 오차',
   simulationError:'냉각팬 각도 오차',seekEvents:'역탐색 중 발생한 이벤트',rewindPixels:'동일 시점 픽셀 차이',
@@ -119,7 +129,7 @@ const labels = {
   mixedVertices:'혼합 정점',unweighted:'미할당 정점',maxWeightError:'가중치 오차',tipError45:'끝점 오차 45°',
   tipError90:'끝점 오차 90°',loopError:'반복 오차',width:'지형 폭',depth:'지형 깊이',waterLevel:'수면 높이',
   terrainLayers:'표면 레이어',heightError:'표고 오차',mapPickError:'선택 오차',
-  bodyChest:'가슴둘레',mediumEase:'M 가슴 여유',hipEase:'하의 엉덩이 여유',matchedSize:'추천 상의 · 18 cm',matchedPants:'추천 하의 · 17 cm',
+  bodyChest:'가슴둘레',mediumEase:'M 가슴 여유',hipEase:'하의 엉덩이 여유',matchedSize:'추천 상의 · 18 cm',matchedPants:'추천 하의 · 8 cm',
   easeGain:'M → XL 여유 증가',lengthGain:'총장 증가',sleeveGain:'소매 길이 증가',
   targetError:'목표 18 cm 편차',refitChest:'변경 후 가슴둘레',referenceFrozen:'기준 착장 유지',
   pauseHeld:'일시정지 유지',seatedDrop:'앉은 자세 골반 하강',seatedHold:'착석 후 정지 · A 유지',
@@ -134,7 +144,7 @@ const labels = {
   wheelbase:'축간거리',speedAt1s:'1초 후 속도',turnOffset:'왼쪽 이동량',brakingSpeed:'제동 1초 후 속도',
   steerDifference:'좌우 앞바퀴 조향각 차이',reverseSpeed:'후진 0.5초 후 속도'
 };
-const units = {bool:'',ratio:'',vertices:'개',slots:'개',layers:'개',units:'단위',mps:'m/s',kgmps:'kg·m/s',size:''};
+const units = {count:'개',C:'°C',bool:'',ratio:'',vertices:'개',slots:'개',layers:'개',units:'단위',mps:'m/s',kgmps:'kg·m/s',size:''};
 const num = x => x==null ? '누락' : (Number.isInteger(x) ? x.toLocaleString('ko-KR') : Number(x.toPrecision(6)).toString());
 const group = id => id==='car'||id==='bike' ? 'vehicle' : id;
 const tabs = [...new Set(report.checks.map(c => group(c.scene)))];

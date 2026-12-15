@@ -32,6 +32,9 @@ void EditorUI::ResetProjectState() {
 #endif
     surfaceHits_.clear();
     selectedAsset_=0;
+    renameTarget_=lastTreeSelection_=lastInspected_=NoObject;
+    hierarchyFilter_.clear();
+    if (!gridChosen_) {grid_=Document.GetScene().Size()==0;}
     controls_.Reset();
     welcome_=false;
     garmentSourceDirectory_=defaultGarments_;
@@ -154,21 +157,28 @@ void EditorUI::ExampleMenu() {
 
 void EditorUI::TemplateGrid(bool popup) {
     const float width=ImGui::GetContentRegionAvail().x;
-    const int columns=width>=650 ? 4 : width>=310 ? 2 : 1;
+    const int columns=width>=600 ? 4 : width>=310 ? 2 : 1;
     const float gap=10,card=std::max(20.f,std::floor((width-gap*(columns-1))/columns));
-    ImGui::SeparatorText("Example projects");
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextWrapped("Choose a template, then a parent folder for your copy.");
-    if (width>=650) { ImGui::SameLine(ImGui::GetCursorPosX()+width-232); }
+    const float left=ImGui::GetCursorPosX();
+    ImGui::PushFont(nullptr,21);
+    ImGui::TextUnformatted("Example projects");
+    ImGui::PopFont();
+    if (width>=445) {ImGui::SameLine(left+width-235);}
     ImGui::AlignTextToFramePadding();
     ImGui::TextDisabled("Vehicle");
     ImGui::SameLine();
     if (ImGui::RadioButton("Coupe",!motorcycle_)) { motorcycle_=false; }
     if (width>=240) { ImGui::SameLine(); }
     if (ImGui::RadioButton("Motorcycle",motorcycle_)) { motorcycle_=true; }
+    ImGui::PushStyleColor(ImGuiCol_Text,Muted);
+    ImGui::TextWrapped("Choose a template, then select a folder for your copy.");
+    ImGui::PopStyleColor();
     ImGui::Spacing();
-    const float room=ImGui::GetWindowHeight()-ImGui::GetCursorPosY()-ImGui::GetStyle().WindowPadding.y;
-    const float limit=columns==4 ? std::clamp((room-(popup?50.f:10.f))*.5f-36.f,85.f,170.f) : 142.f;
+    const float room=ImGui::GetContentRegionAvail().y-(popup ? 54.f : 12.f);
+    const bool summaries=!popup && card>=166 && room>340;
+    const bool wrap=summaries && card<199;
+    const float caption=summaries ? (wrap ? 72.f : 57.f) : 34.f;
+    const float limit=columns==4 ? std::clamp(room*.5f-caption,78.f,180.f) : 142.f;
     const float photo=std::min(limit,card*9/16);
     const float photoWidth=std::min(card,photo*16/9);
     for (std::size_t i=0;i<ProjectTemplates.size();++i) {
@@ -176,12 +186,14 @@ void EditorUI::TemplateGrid(bool popup) {
         if (i%columns) { ImGui::SameLine(0,gap); }
         ImGui::PushID(entry.Key);
         const auto p=ImGui::GetCursorScreenPos();
-        const auto size=ImVec2{card,photo+36};
+        const auto size=ImVec2{card,photo+caption};
         const bool bike=entry.Kind==ProjectKind::Vehicle && motorcycle_;
         const auto image=ThumbnailView(bike?8:i,bike?"studio-bike.png":entry.Image);
         const bool enabled=Available(entry.Kind);
         ImGui::BeginDisabled(!enabled);
+        ImGui::PushStyleColor(ImGuiCol_Button,IM_COL32(43,53,66,255));
         const bool hit=ImGui::Button("##project",size);
+        ImGui::PopStyleColor();
         const bool hover=ImGui::IsItemHovered();
         auto* draw=ImGui::GetWindowDrawList();
         const ImVec2 end{p.x+card,p.y+size.y};
@@ -191,12 +203,14 @@ void EditorUI::TemplateGrid(bool popup) {
                 enabled?IM_COL32_WHITE:IM_COL32(150,150,150,150),6,ImDrawFlags_RoundCornersTop);
         } else { DrawIcon(icons[i],{p.x+card/2,p.y+photo/2},Sky,32); }
         draw->PushClipRect(p,end,true);
-        draw->AddText({p.x+9,p.y+photo+8},enabled?IM_COL32_WHITE:Muted,
+        DrawIcon(icons[i],{p.x+16,p.y+photo+17},enabled ? Sky:Muted,16);
+        draw->AddText({p.x+30,p.y+photo+8},enabled?IM_COL32_WHITE:Muted,
                       entry.Kind==ProjectKind::Vehicle ? (bike?"Motorcycle":"Coupe") : entry.Title);
+        if (summaries) {draw->AddText(nullptr,0,{p.x+9,p.y+photo+31},Muted,entry.Summary,nullptr,card-18);}
         draw->PopClipRect();
         if (hover) { draw->AddRect(p,end,Sky,6,0,2); }
         ImGui::EndDisabled();
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled|ImGuiHoveredFlags_ForTooltip)) {
             if (enabled) { ImGui::SetTooltip("%s",entry.Summary); }
             else { ImGui::SetTooltip("Enable %s to include this example.",entry.Feature); }
         }

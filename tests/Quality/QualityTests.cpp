@@ -98,6 +98,20 @@ void Policy() {
     const auto constrained=lv::ResolveQuality(ldr,portable,60,40).Value();
     Check(!constrained.Effective->Fxaa && constrained.RenderWidth==60 && constrained.RenderHeight==40,
           "attachment pressure drops the optional FXAA target before reducing scene resolution");
+    auto contact=lv::MakeQualityProfile(lv::QualityPreset::Low);
+    contact.Overrides.Ssao=true;
+    Check(!lv::ResolveQuality(contact,portable,59,39),"SSAO requires sampleable depth");
+    portable.DepthSampling=true;
+    contact.AllowFallback=true;
+    auto limited=lv::ResolveQuality(contact,portable,59,39).Value();
+    Check(!limited.Effective->Ssao && limited.RenderWidth==59,"budget disables SSAO before reducing resolution");
+    portable.RenderTargetBudgetBytes=1024*1024;
+    auto cost=lv::ResolveQuality(contact,portable,59,39).Value();
+    Check(cost.Effective->Ssao && lv::RenderTargetBytes(*cost.Effective,59,39)==59*39*12+30*20*4,
+          "SSAO shares the post output and rounds odd depth extents up");
+    portable.SampleCounts|=1u<<2;
+    contact.Overrides.MsaaSamples=2;
+    Check(!lv::ResolveQuality(contact,portable,59,39).Value().Effective->Ssao,"MSAA depth sampling is a separate capability");
     auto profile=lv::MakeQualityProfile(lv::QualityPreset::Low);Check(bool(viewer.SetQuality(profile)) && viewer.GetQuality().Value().Requested.Base == lv::QualityPreset::Low,"Viewer quality can be changed without graphics");
     profile.Overrides.MsaaSamples=3;Check(!viewer.SetQuality(profile) && viewer.GetQuality().Value().Requested.Base == lv::QualityPreset::Low,"failed staging preserves prior request");
     Check(!viewer.GetQualityCapabilities() && bool(viewer.RequestRedraw()),"capability query requires a context; pre-Run redraw is harmless");
@@ -112,7 +126,7 @@ void Persistence() {
     auto legacyBrand=json;legacyBrand["format"]="MinuvexQuality";Write(file,legacyBrand.dump());
     loaded=lv::LoadQuality(file);Check(loaded && loaded.Value() == p,"pre-rename quality profiles remain readable");
     const auto rejects=[&](Json bad,const char* label){Write(file,bad.dump());auto result=lv::LoadQuality(file);Check(!result && result.Error().Code == lv::ErrorCode::InvalidData,label);};
-    auto bad=json;bad["version"]=4;rejects(bad,"future quality schema rejected");bad=json;bad["version"]=1.0;rejects(bad,"fractional version rejected");bad=json;bad["baseProfile"]="custom";rejects(bad,"Custom is not a base preset");
+    auto bad=json;bad["version"]=5;rejects(bad,"future quality schema rejected");bad=json;bad["version"]=1.0;rejects(bad,"fractional version rejected");bad=json;bad["baseProfile"]="custom";rejects(bad,"Custom is not a base preset");
     bad=json;bad["overrides"]["fxaa"]=false;rejects(bad,"Quality v2 cannot declare independent FXAA");
     bad=json;bad["overrides"]["typo"]=1;rejects(bad,"unknown overrides cannot silently change quality");bad=json;bad["overrides"]["targetFps"]=1.5;rejects(bad,"fractional integer option rejected");bad=json;bad["overrides"]["frustumCulling"]=1;rejects(bad,"nonboolean flag rejected");bad=json;bad["overrides"]["resolutionScale"]=nullptr;rejects(bad,"null override is not treated as missing");
     bad=json;bad.erase("format");bad["overrides"]["onDemandRendering"]=true;Write(file,bad.dump());loaded=lv::LoadQuality(file);Check(loaded && loaded.Value().Overrides.OnDemand == lv::OnDemandMode::On,"planning-document v1 boolean onDemand schema remains readable");
@@ -124,6 +138,10 @@ void Persistence() {
     Check(lv::SaveQuality(antialiasing,file) && Json::parse(Read(file))["version"]==3 &&
           lv::LoadQuality(file).Value()==antialiasing && !lv::ExpandQuality(antialiasing).Value().Fxaa,
           "Quality v3 round-trips explicit FXAA off and supersampling independently of HDR");
+    bad=json;bad["version"]=3;bad["overrides"]["ssao"]=true;rejects(bad,"SSAO cannot silently change v3");
+    antialiasing.Overrides.Ssao=true;
+    Check(lv::SaveQuality(antialiasing,file) && Json::parse(Read(file))["version"]==4 &&
+          lv::LoadQuality(file).Value()==antialiasing,"Quality v4 round-trips SSAO");
     Check(!lv::SaveQuality(lv::QualityProfile{},temp.File("missing")/"file.json"),"IO failure returns an Error");
     bool extra=false;for (const auto& entry:std::filesystem::directory_iterator(temp.Path)) {extra|=entry.path().filename().string().find(".tmp-") != std::string::npos;}Check(!extra,"failed profile write leaves no temporary file");
 }

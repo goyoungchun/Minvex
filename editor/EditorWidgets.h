@@ -8,7 +8,7 @@ enum class Icon {
     Brand, NewFile, Folder, Save, Import, Plus, Undo, Redo, Cube, Person, Terrain, Particles,
     Animation, Layout, Tune, Chart, Console, Layers, Camera, Sun, Move, Rotate, Scale, Globe,
     Focus, FrameAll, Measure, Grid, Help, Eye, Hidden, Trash, Search, Close, Up, Reload,
-    Play, Pause, Stop, Step, Check, More, Home, Magnet
+    Play, Pause, Stop, Step, Check, More, Home, Magnet, Cursor, Rename
 };
 enum class Tone { Quiet, Normal, Selected, Primary, Danger };
 
@@ -21,6 +21,8 @@ constexpr ImU32 Muted = IM_COL32(157, 174, 195, 255);
 
 void ApplyStyle();
 void DrawIcon(Icon icon, ImVec2 center, ImU32 color, float size = 18);
+float ButtonWidth(const char* label = nullptr, bool dropdown = false);
+bool BeginButtonPopup(const char* id, float width = 210);
 bool Button(Icon icon, const char* label, const char* help, Tone tone = Tone::Normal,
             ImU32 accent = 0, float width = 0, bool dropdown = false);
 bool MenuItem(Icon icon, const char* label, const char* shortcut = nullptr,

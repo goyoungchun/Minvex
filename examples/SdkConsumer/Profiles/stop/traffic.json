@@ -1,0 +1,9 @@
+{
+  "format": "MinvexBehavior",
+  "version": 1,
+  "steps": [
+    {"id":"open", "event":"walk", "actions":[
+      {"kind":"show", "object":"crossing", "visible":true}
+    ]}
+  ]
+}

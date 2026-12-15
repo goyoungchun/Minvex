@@ -41,6 +41,7 @@ struct RenderSettings {
     bool Instancing=true;
     TextureCompression Compression=TextureCompression::Auto;
     bool Pbr = false;
+    bool Ssao = false; // Screen-space contact shading, uses resolved scene depth.
     bool operator==(const RenderSettings&) const = default;
 };
 
@@ -65,6 +66,7 @@ struct QualityOverrides {
     std::optional<bool> Instancing;
     std::optional<TextureCompression> Compression;
     std::optional<bool> Pbr;
+    std::optional<bool> Ssao;
     bool Empty() const noexcept;
     bool operator==(const QualityOverrides&) const = default;
 };
@@ -88,6 +90,7 @@ struct QualityCapabilities {
     bool Bc3Textures=false;
     bool PbrLighting=false;
     bool RectAreaLighting=false,LocalShadowMapping=false;
+    bool DepthSampling=false, MsaaDepthSampling=false;
 };
 struct QualityAdjustment { std::string Field, Reason; };
 struct QualityState {
@@ -109,7 +112,7 @@ Result<RenderSettings> ExpandQuality(const QualityProfile& profile); // Syntacti
 Result<QualityState> ResolveQuality(const QualityProfile& profile, const QualityCapabilities& capabilities,
                                    int outputWidth, int outputHeight);
 std::uint64_t RenderTargetBytes(const RenderSettings& settings, int width, int height);
-// CPU-only profile IO. Independent FXAA or supersampling requires v3; readers accept v1..v3.
+// CPU-only profile IO. Independent FXAA or supersampling requires v3; explicit SSAO requires v4. Readers accept v1..v4.
 Result<void> SaveQuality(const QualityProfile& profile, const std::filesystem::path& path);
 Result<QualityProfile> LoadQuality(const std::filesystem::path& path);
 

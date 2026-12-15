@@ -7,6 +7,8 @@
 #include <array>
 #include <cmath>
 #include <numbers>
+#include <stdexcept>
+#include <string_view>
 
 namespace wardrobe {
 
@@ -28,6 +30,18 @@ inline std::filesystem::path SourceDirectory(const std::filesystem::path& execut
         }
     }
     return source;
+}
+
+inline lv::GarmentSpec CatalogSpec(lv::AssetRegistry& assets,const std::filesystem::path& directory,
+                                   std::string_view filename) {
+    const auto catalog=lv::GarmentCatalog();
+    const auto entry=std::ranges::find_if(catalog,[&](const auto& item){return item.Filename==filename;});
+    if (entry==catalog.end()) { throw std::invalid_argument("Unknown garment catalog item."); }
+    lv::GarmentSpec spec;
+    spec.Style=entry->Style;
+    spec.Source=assets.LoadModel(directory/entry->Filename);
+    spec.Fit.Fabric=entry->DefaultFabric;
+    return spec;
 }
 
 inline lv::Camera Camera(bool side, bool controls = false) {

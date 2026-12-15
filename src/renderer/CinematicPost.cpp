@@ -189,10 +189,9 @@ CinematicPost::CinematicPost(int width,int height,bool hdr,bool sharedPostTarget
 }
 CinematicPost::~CinematicPost()=default;
 
-void CinematicPost::Draw(const Camera& camera, float aspect, sg_view color, sg_sampler linear, sg_view sharedOutput, bool fxaa) const {
-    const bool dof = HasDepthOfField();
+void CinematicPost::Draw(const Camera& camera, float aspect, sg_view color, sg_sampler linear, sg_view sharedOutput, bool fxaa, bool dof, bool ssao) const {
 #if !defined(__EMSCRIPTEN__)
-    if (dof) {depth_->Draw();}
+    if (depth_) {depth_->Draw();}
 #endif
 
     const auto& c = camera.Cinematic;
@@ -204,10 +203,13 @@ void CinematicPost::Draw(const Camera& camera, float aspect, sg_view color, sg_s
     cinematic_params_t params{};
     params.frame_options = {1.f/width_, 1.f/height, hdr_ ? 1.f : 0.f, exposure};
     params.mask_options = {c.Vignette, bars, camera.Effects.FadeOpacity(), c.LensFlare};
-    params.lens_options = {c.FlareThreshold, c.Aperture, focalLength, std::min(12.f, c.MaxBlurPixels*height/720.f)};
-    params.filter_options = {fxaa ? 1.f : 0.f,0,0,0};
+    params.lens_options = {c.FlareThreshold, c.Aperture, focalLength, dof ? std::min(12.f, c.MaxBlurPixels*height/720.f) : 0.f};
+    const bool ortho = camera.Projection==CameraProjection::Orthographic;
+    const float span = ortho ? camera.OrthographicHeight : 2.f*std::tan(camera.VerticalFovRadians*.5f);
+    const float contact=ssao ? (dof || UsesCinematicPost(camera) ? 1.f : 2.f) : 0.f;
+    params.filter_options = {fxaa ? 1.f : 0.f,contact,ortho ? -span : span,aspect};
     focus_params_t focus{};
-    focus.focus_options = {camera.NearPlane, camera.FarPlane, c.FocusDistance, c.FocusMode == DepthOfFieldMode::Auto ? 1.f : 0.f};
+    focus.focus_options = {camera.NearPlane, camera.FarPlane, c.FocusDistance, dof && c.FocusMode == DepthOfFieldMode::Auto ? 1.f : 0.f};
 
     sg_pass pass{};
     pass.attachments.colors[0] = sharedOutput.id ? sharedOutput : output_.Attachment;
@@ -215,7 +217,7 @@ void CinematicPost::Draw(const Camera& camera, float aspect, sg_view color, sg_s
     sg_bindings bindings{};
     bindings.views[VIEW_rendered_texture] = color;
     bindings.samplers[SMP_rendered_sampler] = linear;
-    if (dof) {
+    if (depth_) {
         bindings.views[VIEW_focus_depth_texture] = bindings.views[VIEW_autofocus_depth_texture] = depth_->Texture();
         bindings.samplers[SMP_focus_depth_sampler] = bindings.samplers[SMP_autofocus_depth_sampler] = depth_->Sampler();
     }
@@ -223,7 +225,7 @@ void CinematicPost::Draw(const Camera& camera, float aspect, sg_view color, sg_s
     sg_apply_pipeline(effect_.Pipeline);
     sg_apply_bindings(bindings);
     sg_apply_uniforms(UB_cinematic_params,SG_RANGE(params));
-    if (dof) { sg_apply_uniforms(UB_focus_params,SG_RANGE(focus)); }
+    if (depth_) { sg_apply_uniforms(UB_focus_params,SG_RANGE(focus)); }
     sg_draw(0, 3, 1);
     sg_end_pass();
 }

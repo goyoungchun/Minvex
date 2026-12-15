@@ -76,6 +76,26 @@ void InputAndText() {
     ui.ProcessInput({UiInputType::Up,250,200},320,240).Value();MatchesFull(ui,"focused style restores pixels after release outside");
     ui.ProcessInput({UiInputType::Cancel},320,240).Value();MatchesFull(ui,"cancel restores normal pixels");
     {
+        UiCanvas meter,reference;
+        UiElement label;
+        label.Layout={11,18,294,154};
+        label.Normal.Fill.fill({.018f,.036f,.064f,.96f});
+        label.Normal.Radius.fill(8);
+        label.Normal.Text={.38f,1,.84f,1};
+        const auto id=meter.Add(label).Value();
+        // A sub-byte shadow takes the general paint path but rounds to zero.
+        label.Normal.Shadow={0,0,0,.0001f};
+        const auto full=reference.Add(label).Value();
+        for (auto text:{"08:00\nPV  5.6 kW\nStorage  2.0","08:09\nPV  5.6 kW\nStorage  3.0",
+                        "08:10\nPV  0\nStorage  3.0","08:10\n\nStorage  3.0",""}) {
+            meter.SetRuntimeText(id,text).Value();
+            reference.SetRuntimeText(full,text).Value();
+            reference.RefreshFonts().Value();
+            Check(meter.Rasterize(320,200).Value()==reference.Rasterize(320,200).Value(),
+                  "repainting changed meter rows matches a full layered paint including erased glyphs");
+        }
+    }
+    {
         UiCanvas cached;
         auto decorated=button;
         decorated.Layout={25,35,230,85};
