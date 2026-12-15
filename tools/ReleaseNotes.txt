@@ -1,6 +1,13 @@
 Minvex is a lightweight C++20 graphics SDK for Windows x64 / D3D11 and macOS 14+ / Apple Silicon arm64 / Metal.
 
-## New in 2.2.1
+## New in 2.2.2
+
+- The WebAssembly Quick Start renders the arm scene on demand. The **Turn left** and **Turn right** controls still show the first step immediately, and the viewer skips redundant scene renders while the arm is idle.
+- The browser check for **Turn right** now compares WebGL pixels directly before and after the click. This avoids repeated PNG encoding and reduces timeouts on systems that render WebGL in software.
+
+Build the browser example from the [v2.2.2 source](https://github.com/goyoungchun/Minvex/tree/v2.2.2/examples/QuickStart) using the [WebAssembly guide](https://github.com/goyoungchun/Minvex/blob/v2.2.2/docs/API.md#webassembly-binding).
+
+## Live graphs in the native viewer
 
 - Plot live data over a 3D scene. Press **G** in `bin/minvex_quickstart` to see frame submission intervals, or run `bin/minvex_smart_stop --look D` to watch the bundled temperature recording.
 - Use **T** to switch between area, curve, filled curve, step, bar, point and line charts. In Curve and Curve+ modes, **S** adjusts curvature. The curves pass through samples without overshooting or bridging marked gaps.
@@ -25,7 +32,7 @@ The Windows archive filename includes the required MSVC compiler major.minor (fo
 - Explore the rack, data center, geometry, site and traffic examples in `bin`. Use Window → Plugins in the Editor to configure replay and behavior.
 - Check `pluginCatalog` in `share/minvex/sdk-manifest.json` for installed components, example targets and settings. The plugin callback API and catalog format are both version 1.
 
-For data replay, request `find_package(Minvex 2.2.1 CONFIG REQUIRED COMPONENTS plugins data_binding)` and link `minvex::data_binding`. Use headers and static libraries from the same SDK and rebuild your application.
+For data replay, request `find_package(Minvex 2.2.2 CONFIG REQUIRED COMPONENTS plugins data_binding)` and link `minvex::data_binding`. Use headers and static libraries from the same SDK and rebuild your application.
 
 The native archives include the optional robotics and vehicle C++ components. To use them, point MINVEX_MUJOCO_ROOT at the separately downloaded MuJoCo 4.1.0 SDK for your platform. See the API guide for build settings and sample controls.
 

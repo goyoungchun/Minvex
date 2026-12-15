@@ -10,7 +10,7 @@ option(MINVEX_QUICKSTART_BUILD_EXTRAS "Build the representative scenes and captu
 option(MINVEX_LIST_EXAMPLES "Show the installed scene catalog and component availability" OFF)
 option(MINVEX_BUILD_COMPAT_EXAMPLES "Include regression and integration viewers with the representative scenes" OFF)
 set(_minvex_components viewer graphics)
-set(_minvex_sdk_version 2.2.1)
+set(_minvex_sdk_version 2.2.2)
 if(MINVEX_QUICKSTART_BUILD_EXTRAS)
     list(APPEND _minvex_components embedded scene_io)
     set(_minvex_optional OPTIONAL_COMPONENTS physics simulation fit_review vehicle robotics robotics_plugin vehicle_plugin interaction behavior geometry visualization timeline architecture gis exchange traffic field volume crowd audio rules data_binding)

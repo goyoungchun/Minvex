@@ -23,7 +23,7 @@
 
 | 항목 | 사양 |
 |---|---|
-| [C++ 통합](docs/API.md#sdk-연결) | Minvex 2.2.1 · C++20 · CMake 패키지 `Minvex` · 네임스페이스 `lv` |
+| [C++ 통합](docs/API.md#sdk-연결) | Minvex 2.2.2 · C++20 · CMake 패키지 `Minvex` · 네임스페이스 `lv` |
 | 실행 방식 | 독립 창 `minvex::viewer` · 앱 내부 렌더링 `minvex::embedded` · GPU 없이 모델을 검사하고 장면을 저장하는 CPU 전용 SDK |
 | 모델 입력 | [glTF·GLB·OBJ·FBX](docs/API.md#asset-로딩과-scene-구성) · IFC·STEP·IGES는 [오프라인 변환](docs/API.md#ifc와-cad-변환) 필요 |
 | [플러그인](docs/API.md#정적-플러그인과-데이터-연결) | C++ 정적 링크와 콜백 등록 · [Editor·Python·Web](docs/API.md#editor와-python-및-web에서-플러그인-사용)에서 JSON 데이터 재생과 이벤트 동작 지원 |
@@ -46,7 +46,7 @@
 
 ## 설치 SDK로 첫 장면 실행
 
-이 버전의 플러그인 예제에는 **Minvex 2.2.1 이상**과 `MINVEX_BUILD_PLUGINS=ON`이 필요합니다. 2.1에서 정적 플러그인을 도입했고 2.2에서 프로젝트 프로필, 신호와 규칙을 추가했습니다. 배포 목록에 사용 환경에 맞는 버전이 없으면 [소스에서 빌드](#소스에서-빌드-및-실행)하세요.
+이 버전의 플러그인 예제에는 **Minvex 2.2.2 이상**과 `MINVEX_BUILD_PLUGINS=ON`이 필요합니다. 2.1에서 정적 플러그인을 도입했고 2.2에서 프로젝트 프로필, 신호와 규칙을 추가했습니다. 배포 목록에 사용 환경에 맞는 버전이 없으면 [소스에서 빌드](#소스에서-빌드-및-실행)하세요.
 
 네이티브 Release SDK의 압축을 풀고 `bin/minvex_quickstart`(Windows는 `.exe`)를 실행하세요. 카메라 장면에서 `E`로 렌즈를 분해·조립하고 `Space`로 회전을 멈추거나 다시 시작합니다. 다른 모델을 열려면 실행 파일 뒤에 파일 경로를 붙이세요.
 

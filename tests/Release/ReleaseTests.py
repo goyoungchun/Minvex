@@ -17,9 +17,9 @@ import Release as release
 
 
 SHA = "a" * 40
-TAG = "v2.2.1-rc.2"
-WINDOWS = "Minvex-2.2.1-Windows-AMD64-native-MSVC-19.52-Release"
-MACOS = "Minvex-2.2.1-Darwin-arm64-native-AppleClang-Release"
+TAG = "v2.2.2-rc.2"
+WINDOWS = "Minvex-2.2.2-Windows-AMD64-native-MSVC-19.52-Release"
+MACOS = "Minvex-2.2.2-Darwin-arm64-native-AppleClang-Release"
 
 
 def package(root, windows, tag=TAG, sha=SHA, *, copies=1, **changes):
@@ -27,7 +27,7 @@ def package(root, windows, tag=TAG, sha=SHA, *, copies=1, **changes):
     folder = root / ("Windows" if windows else "macOS")
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / (base + (".zip" if windows else ".tar.gz"))
-    info = dict(format="MinvexSdk", version="2.2.1", flavor="native", configuration="Release",
+    info = dict(format="MinvexSdk", version="2.2.2", flavor="native", configuration="Release",
                 system="Windows" if windows else "Darwin", processor="AMD64" if windows else "arm64",
                 release={"commit": sha, "tag": tag}, msvcToolset="19.52" if windows else "",
                 macosDeploymentTarget="" if windows else "14.0",
@@ -122,7 +122,7 @@ class ReleaseTests(unittest.TestCase):
     def test_manifest_checks_even_with_matching_digests(self):
         for win in (True, False):
             for change, error in [
-                (dict(sha="b"*40), "incorrect release"), (dict(tag="v2.2.1"), "incorrect release"),
+                (dict(sha="b"*40), "incorrect release"), (dict(tag="v2.2.2"), "incorrect release"),
                 (dict(version="2.0.0"), "incorrect version"), (dict(processor="x86"), "incorrect processor"),
                 (dict(configuration="Debug"), "incorrect configuration"), (dict(flavor="cpu"), "incorrect flavor"),
                 (dict(components=[]), "Missing release components"), (dict(copies=0), "manifest"),
@@ -136,14 +136,14 @@ class ReleaseTests(unittest.TestCase):
             self.args[-3 if win else -1] = checksum(path)
 
     def test_input_and_archive_name_mismatch(self):
-        for tag in ("v2.2.1-rc.", "v2.2.1-beta.1", "v2.0.0", "v2.2.1\n"):
+        for tag in ("v2.2.2-rc.", "v2.2.2-beta.1", "v2.0.0", "v2.2.2\n"):
             self.args[3] = tag
             self.rejected("tag|Tag")
         self.args[3] = TAG
         self.args[5] = SHA[:8]
         self.rejected("Invalid release")
         self.args[5] = SHA
-        other = self.win.rename(self.win.with_name(self.win.name.replace("2.2.1", "2.0.0")))
+        other = self.win.rename(self.win.with_name(self.win.name.replace("2.2.2", "2.0.0")))
         self.win.with_name(self.win.name + ".sha256").rename(other.with_name(other.name + ".sha256"))
         self.rejected("filename")
 
@@ -154,7 +154,7 @@ class ReleaseTests(unittest.TestCase):
         self.git.assert_not_called()
 
     def test_publication_operations(self):
-        for tag in ("v2.2.1", TAG):
+        for tag in ("v2.2.2", TAG):
             for draft in (False, True):
                 with self.subTest(tag=tag, draft=draft):
                     self.args[3] = tag

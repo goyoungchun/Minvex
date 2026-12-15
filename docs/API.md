@@ -1,6 +1,6 @@
 # Minvex API
 
-**Minvex 2.2.1 · C++20 · 네임스페이스 `lv`**
+**Minvex 2.2.2 · C++20 · 네임스페이스 `lv`**
 
 **[첫 실행](../README.md) · [AI 스킬](#ai-스킬) · [에디터 템플릿](#예시-프로젝트로-시작하기) · [장면 설계와 검증](#장면-설계와-검증) · [작업별 예제](#작업별-예제-찾기) · [공개 헤더 색인](#모듈별-주요-api)**
 
@@ -112,14 +112,14 @@ cmake --build --preset windows-release --target minvex_scene_check
 ```cmake
 cmake_minimum_required(VERSION 3.24)
 project(MyViewer LANGUAGES CXX)
-find_package(Minvex 2.2.1 CONFIG REQUIRED COMPONENTS viewer graphics)
+find_package(Minvex 2.2.2 CONFIG REQUIRED COMPONENTS viewer graphics)
 include("${Minvex_DIR}/MinvexMSVCDependencies.cmake" OPTIONAL)
 add_executable(my_viewer main.cpp)
 target_compile_features(my_viewer PRIVATE cxx_std_20)
 target_link_libraries(my_viewer PRIVATE minvex::viewer)
 ```
 
-`CMAKE_PREFIX_PATH`에 SDK 루트를 지정하세요. CMake는 주 버전이 같고 요청한 버전 이상인 패키지를 선택합니다. 2.2.1만 허용하려면 `2.2.1 EXACT`를 사용하세요. SDK를 교체할 때는 같은 빌드의 헤더와 정적 라이브러리를 함께 사용하고, 새 빌드 폴더에서 앱과 관련 모듈을 다시 빌드하세요. [파일 형식 호환성](#저장-형식과-호환성)
+`CMAKE_PREFIX_PATH`에 SDK 루트를 지정하세요. CMake는 주 버전이 같고 요청한 버전 이상인 패키지를 선택합니다. 2.2.2만 허용하려면 `2.2.2 EXACT`를 사용하세요. SDK를 교체할 때는 같은 빌드의 헤더와 정적 라이브러리를 함께 사용하고, 새 빌드 폴더에서 앱과 관련 모듈을 다시 빌드하세요. [파일 형식 호환성](#저장-형식과-호환성)
 
 **2.0·2.1 앱을 2.2로 옮길 때** 기존 컴포넌트만 사용하는 앱은 `find_package(Minvex 2.0 CONFIG REQUIRED ...)`의 버전 조건을 유지할 수 있습니다. `2.0.0 EXACT`로 고정한 경우에는 버전 조건을 변경하세요. 버전이 다른 바이너리의 혼용은 지원하지 않습니다. 장면과 UI를 옮길 때는 외부 모델과 글꼴 폴더의 상대 위치를 유지하세요.
 
@@ -151,7 +151,7 @@ target_link_libraries(my_viewer PRIVATE minvex::viewer)
 
 ### 설치된 플러그인과 실행 예제
 
-플러그인 예제에는 **Minvex 2.2.1 이상**이 필요합니다. 2.0 SDK에는 플러그인 컴포넌트가 없습니다. `Minvex_PLUGIN_COMPONENTS`가 비어 있으면 `MINVEX_BUILD_PLUGINS=ON`으로 빌드한 SDK를 선택하세요. 사용할 모듈은 `find_package(Minvex 2.2.1 CONFIG REQUIRED COMPONENTS ...)`로 요청합니다. 동역학 어댑터는 MuJoCo가 설치되어 있어야 합니다.
+플러그인 예제에는 **Minvex 2.2.2 이상**이 필요합니다. 2.0 SDK에는 플러그인 컴포넌트가 없습니다. `Minvex_PLUGIN_COMPONENTS`가 비어 있으면 `MINVEX_BUILD_PLUGINS=ON`으로 빌드한 SDK를 선택하세요. 사용할 모듈은 `find_package(Minvex 2.2.2 CONFIG REQUIRED COMPONENTS ...)`로 요청합니다. 동역학 어댑터는 MuJoCo가 설치되어 있어야 합니다.
 
 `sdk-manifest.json`의 `pluginCatalog`는 플러그인을 제외한 빌드에서는 `null`입니다. 카탈로그 형식 `version`과 C++ 콜백 `apiVersion`은 각각 1입니다. `modules`의 키 앞에 `minvex::`를 붙이면 링크할 타깃 이름이 됩니다. 각 항목의 `headers`는 include 경로이고 `settings`는 C++ 설정 타입 또는 생성 함수입니다. `schemas`는 `examples/SdkConsumer` 기준의 JSON Schema 목록입니다. 빈 배열이면 C++ 설정이나 해당 모듈의 입력 형식을 사용하세요. `capability`, `limits`, `check`에서 지원 기능, 제약, 예제의 판정 기준을 확인할 수 있습니다.
 
@@ -198,7 +198,7 @@ python share/minvex/benchmarks/Minvex/PluginScenes.py compare windows-results ma
 python share/minvex/benchmarks/Minvex/PluginScenes.py assess verdict.json windows-results macos-results --pair --repeats 3 --require-baseline
 ```
 
-`assess`는 한 환경의 결과 또는 `--pair`로 지정한 Windows x64·macOS arm64 결과를 원본 측정 파일과 캡처까지 다시 대조합니다. `--version 2.2.1`과 `--repeats 3`으로 기대하는 SDK 버전과 반복 횟수를 지정할 수 있습니다. 결과 파일은 새 경로를 사용하세요.
+`assess`는 한 환경의 결과 또는 `--pair`로 지정한 Windows x64·macOS arm64 결과를 원본 측정 파일과 캡처까지 다시 대조합니다. `--version 2.2.2`과 `--repeats 3`으로 기대하는 SDK 버전과 반복 횟수를 지정할 수 있습니다. 결과 파일은 새 경로를 사용하세요.
 
 | `status` | 의미 |
 |---|---|
@@ -214,7 +214,7 @@ python share/minvex/benchmarks/Minvex/PluginScenes.py assess verdict.json window
 `MINVEX_BUILD_PLUGINS`의 기본값은 ON입니다. 설치 SDK의 `components`에 해당 모듈이 있어야 합니다. 앱에서 직접 등록하며 DLL 검색이나 런타임 코드 로드는 지원하지 않습니다. CPU 전용 SDK에서도 동작합니다.
 
 ```cmake
-find_package(Minvex 2.2.1 CONFIG REQUIRED COMPONENTS plugins data_binding)
+find_package(Minvex 2.2.2 CONFIG REQUIRED COMPONENTS plugins data_binding)
 include("${Minvex_DIR}/MinvexMSVCDependencies.cmake" OPTIONAL)
 target_link_libraries(my_viewer PRIVATE minvex::data_binding)
 ```
@@ -371,7 +371,7 @@ viewer.clearPlugins();
 [ReviewPlugins.h](../include/minvex/ReviewPlugins.h)는 로봇 기록 재생과 의상 검사를 [PluginRegistry](../include/minvex/Plugin.h)에 연결합니다. `MINVEX_BUILD_PLUGINS=ON`인 CPU와 네이티브 SDK에서 사용할 수 있습니다. 기존 C++20 타깃에 다음과 같이 연결하세요.
 
 ```cmake
-find_package(Minvex 2.2.1 CONFIG REQUIRED COMPONENTS review_plugins)
+find_package(Minvex 2.2.2 CONFIG REQUIRED COMPONENTS review_plugins)
 include("${Minvex_DIR}/MinvexMSVCDependencies.cmake" OPTIONAL)
 target_link_libraries(my_app PRIVATE minvex::review_plugins)
 ```
@@ -501,7 +501,7 @@ tool.Redo();
 [Geometry.h](../include/minvex/Geometry.h)는 치수, 단면, 경로를 삼각형 메시로 바꿉니다. `MINVEX_BUILD_PLUGINS=ON`으로 빌드한 C++ SDK에서 사용합니다. CPU만으로 생성할 수 있고 플러그인 등록은 필요 없습니다.
 
 ```cmake
-find_package(Minvex 2.2.1 CONFIG REQUIRED COMPONENTS geometry)
+find_package(Minvex 2.2.2 CONFIG REQUIRED COMPONENTS geometry)
 include("${Minvex_DIR}/MinvexMSVCDependencies.cmake" OPTIONAL)
 target_link_libraries(my_app PRIVATE minvex::geometry)
 ```
@@ -553,7 +553,7 @@ void AddCoolingParts(lv::Scene& scene) {
 [Visualization.h](../include/minvex/Visualization.h)의 `minvex::visualization`은 `minvex::geometry`를 포함합니다. 시간 제어가 필요하면 `minvex::timeline`도 연결하세요. 두 컴포넌트는 `MINVEX_BUILD_PLUGINS=ON`인 CPU 및 네이티브 C++ SDK에서 사용할 수 있습니다.
 
 ```cmake
-find_package(Minvex 2.2.1 CONFIG REQUIRED COMPONENTS visualization timeline)
+find_package(Minvex 2.2.2 CONFIG REQUIRED COMPONENTS visualization timeline)
 include("${Minvex_DIR}/MinvexMSVCDependencies.cmake" OPTIONAL)
 target_link_libraries(my_app PRIVATE minvex::visualization minvex::timeline)
 ```
@@ -716,7 +716,7 @@ lv::Result<void> ShowWave(lv::Viewer& viewer) {
 `MINVEX_BUILD_PLUGINS=ON`인 CPU 및 네이티브 SDK에서 세 컴포넌트를 각각 선택할 수 있습니다. 다음 예제는 기존 C++20 타깃 `my_app`에 연결합니다.
 
 ```cmake
-find_package(Minvex 2.2.1 CONFIG REQUIRED COMPONENTS architecture gis exchange)
+find_package(Minvex 2.2.2 CONFIG REQUIRED COMPONENTS architecture gis exchange)
 include("${Minvex_DIR}/MinvexMSVCDependencies.cmake" OPTIONAL)
 target_link_libraries(my_app PRIVATE minvex::architecture minvex::gis minvex::exchange)
 ```
@@ -795,7 +795,7 @@ minvex_site --model part.json
 C++20 타깃 `my_app`에서 필요한 컴포넌트만 선택할 수 있습니다. `crowd`는 Simulation이 필요합니다. 나머지 네 컴포넌트는 Simulation 없이도 사용할 수 있습니다.
 
 ```cmake
-find_package(Minvex 2.2.1 CONFIG REQUIRED COMPONENTS traffic crowd volume field audio)
+find_package(Minvex 2.2.2 CONFIG REQUIRED COMPONENTS traffic crowd volume field audio)
 include("${Minvex_DIR}/MinvexMSVCDependencies.cmake" OPTIONAL)
 target_link_libraries(my_app PRIVATE minvex::traffic minvex::crowd minvex::volume minvex::field minvex::audio)
 ```
@@ -2529,7 +2529,7 @@ CPython 3.12에서 `import minvex as mvx`로 C++ 엔진을 사용합니다. 아�
 
 ```sh
 python -m pip wheel . --wheel-dir out/wheels
-python -m pip install --no-index --find-links out/wheels --force-reinstall minvex==2.2.1
+python -m pip install --no-index --find-links out/wheels --force-reinstall minvex==2.2.2
 python python/examples/viewer.py examples/assets/MorphRibbon.gltf --frames 60
 ```
 
@@ -2623,7 +2623,7 @@ Viewer마다 독립 Wasm module·Canvas를 사용하며 같은 Canvas의 중복 
 
 콜백은 모두 선택 사항이며 Viewer마다 팩터리를 호출합니다. 상태는 콜백이 소유하고 Scene과 문자열 참조는 콜백 호출 중 사용합니다. 콜백은 브라우저 메인 스레드에서 실행되므로 같은 Viewer로 재진입하거나 렌더러를 직접 제어하지 않습니다. WebGL context 복구 시 Scene과 콜백 상태를 유지합니다. 해당 콜백이 없는 `sceneCommand`와 `sceneQuery`는 `UnsupportedFeature`를 반환합니다. 콜백이 반환한 실패는 `MinvexError`로 전달되며, 콜백이 던진 예외는 `CallbackFailure`, 메모리 할당 실패는 `InsufficientResource`가 됩니다.
 
-아래 명령을 Minvex 소스 루트에서 실행하면 네이티브 Quick Start의 `ProceduralScene.h`를 브라우저에서 재사용합니다. `http://localhost:8000/procedural.html`에서 관절을 돌릴 수 있습니다. 배포하려면 Web 컴포넌트를 설치한 뒤 `Web.html`을 설치된 `web` 폴더에 `procedural.html`로 복사합니다.
+아래 명령을 Minvex 소스 루트에서 실행하면 네이티브 Quick Start의 `ProceduralScene.h`를 브라우저에서 재사용합니다. `http://localhost:8000/procedural.html`에서 **Turn left**와 **Turn right**로 관절을 돌릴 수 있습니다. 이 예제는 `quality: {onDemand: true}`를 사용해 정지한 장면의 중복 렌더링을 줄입니다. 버튼을 누르면 `viewer.render(1 / 60)`으로 첫 동작을 즉시 표시하고 이후에는 프레임 루프에서 회전을 이어갑니다. 배포하려면 Web 컴포넌트를 설치한 뒤 `Web.html`을 설치된 `web` 폴더에 `procedural.html`로 복사합니다.
 
 ```sh
 emcmake cmake -S . -B out/build/web-scene -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DMINVEX_WEB_SCENE_SOURCES=examples/QuickStart/WebScene.cpp
@@ -2845,7 +2845,7 @@ macOS Metal 경로는 macOS 14.0 이상·Apple Silicon arm64를 대상으로 함
 
 ## 저장 형식과 호환성
 
-SDK 버전과 파일 형식 버전은 독립적입니다. **Minvex 2.2.1은 Scene v1–v31을 읽습니다.** 저장할 때는 사용하는 기능에 필요한 버전 중 가장 높은 버전을 기록합니다. 다른 앱과 장면을 교환할 때는 해당 앱이 파일에 기록된 버전을 읽을 수 있는지 확인하세요.
+SDK 버전과 파일 형식 버전은 독립적입니다. **Minvex 2.2.2은 Scene v1–v31을 읽습니다.** 저장할 때는 사용하는 기능에 필요한 버전 중 가장 높은 버전을 기록합니다. 다른 앱과 장면을 교환할 때는 해당 앱이 파일에 기록된 버전을 읽을 수 있는지 확인하세요.
 
 | 형식 | 읽기 | 저장 기준 |
 |---|---|---|
