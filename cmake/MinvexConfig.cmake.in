@@ -34,8 +34,15 @@ if(APPLE AND CMAKE_OSX_DEPLOYMENT_TARGET AND Minvex_MACOS_DEPLOYMENT_TARGET AND 
     set(Minvex_NOT_FOUND_MESSAGE "Minvex macOS deployment target is ${Minvex_MACOS_DEPLOYMENT_TARGET}; select that version or later in the consumer.")
     return()
 endif()
-set_and_check(Minvex_DATA_DIR "@PACKAGE_CMAKE_INSTALL_DATADIR@/minvex")
+set_and_check(Minvex_CURRENT_DATA_DIR "@PACKAGE_CMAKE_INSTALL_DATADIR@/minvex")
+set(Minvex_DATA_DIR "${Minvex_CURRENT_DATA_DIR}")
 set(Minvex_PLUGIN_COMPONENTS "@_sdk_plugin_components@")
+if(Minvex_FIND_VERSION VERSION_GREATER_EQUAL 2.1 AND Minvex_FIND_VERSION VERSION_LESS 2.2
+   AND NOT "project_profile" IN_LIST Minvex_FIND_COMPONENTS
+   AND NOT "signals" IN_LIST Minvex_FIND_COMPONENTS AND NOT "rules" IN_LIST Minvex_FIND_COMPONENTS)
+    set_and_check(Minvex_DATA_DIR "${Minvex_CURRENT_DATA_DIR}/compat/2.1")
+    list(REMOVE_ITEM Minvex_PLUGIN_COMPONENTS project_profile signals rules)
+endif()
 if(DEFINED CMAKE_SIZEOF_VOID_P AND NOT CMAKE_SIZEOF_VOID_P EQUAL Minvex_POINTER_BYTES)
     set(Minvex_FOUND FALSE)
     set(Minvex_NOT_FOUND_MESSAGE "Minvex pointer width differs from the consumer; install a matching architecture SDK.")

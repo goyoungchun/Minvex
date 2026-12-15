@@ -650,8 +650,14 @@ void Bottom(PatternBuilder& b, const GarmentFigure& f,const GarmentSpec& spec,co
     }
     const bool closeSkirt=skirt && spec.Fit.Fabric==GarmentFabric::BodyHugging;
     const bool fittedPants=!skirt && spec.Fit.FollowBody;
+    // Preserve the original relaxed seat of the catalog jeans without widening
+    // both legs. Identify the GLB by content so renamed copies keep their cut.
+    constexpr std::uint64_t wideDenim=0x9b911267fab79233ULL;
+    const bool relaxedSeat=jeans && spec.Source && spec.Source->ContentHash==wideDenim &&
+                           spec.Fit.Fabric==GarmentFabric::Standard;
+    const float seatWidth=relaxedSeat ? width/.91f : width;
     const auto fittedRing=[&](float y,float t,const auto& shade,float gap) {
-        const auto points=f.LowerRing(y,sides,closeSkirt ? .006f : gap,closeSkirt ? 1.f : width);
+        const auto points=f.LowerRing(y,sides,closeSkirt ? .006f : gap,closeSkirt ? 1.f : seatWidth);
         return b.SampleRing(sides,shade,t,[&](float a,unsigned i){
             auto p=points[i];
             if (fittedPants && !jeans) {

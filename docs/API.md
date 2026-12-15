@@ -143,7 +143,9 @@ target_link_libraries(my_viewer PRIVATE minvex::viewer)
 
 코드에서 사용하는 모듈은 `minvex::<모듈명>`으로 연결합니다. `graphics`는 네이티브 그래픽 지원 여부를 확인하는 컴포넌트라 연결할 타깃이 없습니다. CPU 전용 SDK에서도 `viewer`와 `embedded`를 연결할 수 있지만 창이나 GPU가 필요한 호출은 `UnsupportedFeature`를 반환합니다. MSVC와 Ninja를 함께 쓰면 `find_package()` 다음의 `include`로 헤더 의존성 추적을 설정합니다.
 
-`Minvex_DATA_DIR`은 예제와 라이선스 고지, `sdk-manifest.json`이 있는 디렉터리입니다. 매니페스트의 `components`에서 제공 모듈을, Windows의 `msvcToolset`에서 필요한 MSVC 주·부 버전을 확인하세요. `find_package()`가 컴파일러 불일치를 보고하면 호환 툴셋을 선택하거나 같은 릴리스의 SDK를 현재 컴파일러로 빌드하세요.
+`Minvex_CURRENT_DATA_DIR`에는 예제와 라이선스 고지, 전체 `sdk-manifest.json`이 있습니다. 매니페스트의 `components`에서 제공 모듈을, Windows의 `msvcToolset`에서 필요한 MSVC 주·부 버전을 확인하세요. `find_package()`가 컴파일러 불일치를 보고하면 호환 툴셋을 선택하거나 같은 릴리스의 SDK를 현재 컴파일러로 빌드하세요.
+
+`Minvex_DATA_DIR`은 기본적으로 같은 디렉터리를 가리킵니다. 최소 버전으로 2.1.x를 지정하고 `project_profile`, `signals`, `rules`를 요청하지 않은 경우에는 2.1 예제용 매니페스트가 있는 `compat/2.1`을 가리킵니다. 이때 `Minvex_PLUGIN_COMPONENTS`와 장면 목록에는 2.1에서 사용할 수 있는 예제만 표시됩니다. 설치된 리소스에 직접 접근할 때는 `Minvex_CURRENT_DATA_DIR`을 사용하세요.
 
 ### 설치된 플러그인과 실행 예제
 
@@ -1198,6 +1200,8 @@ glTF/GLB의 정적 `EXT_texture_webp` 텍스처는 내장 이미지, 데이터 U
 `GarmentCatalog()`는 기본 제공 GLB 23종의 이름, 파일명, 피팅 패턴과 권장 원단 설정을 반환합니다. 목록의 수명은 프로그램 실행 기간과 같습니다. `FindGarmentSourceDirectory() / entry.Filename`에서 원본을 읽고 `spec.Style = entry.Style`을 지정합니다. 같은 패턴을 공유하는 의상도 권장 설정이 다를 수 있습니다.
 
 새 의상을 체형에 맞출 때는 `spec.Fit.Fabric = entry.DefaultFabric`으로 카탈로그의 권장 설정을 적용할 수 있습니다. 데님 미니스커트는 `BodyHugging`, 나머지는 `Standard`입니다. 직접 만든 `GarmentSpec`의 기본값은 `Standard`이며 저장된 장면은 기존 원단 설정을 유지합니다. Editor에서는 **Garment fitting → Pattern fit → Fit to body**를 선택한 뒤 **Fabric fit**에서 **Standard** 또는 **Body-hugging**을 고르고 **Apply fitting**을 누릅니다.
+
+기본 남성 체형에서 `baggy-wide-leg-jeans.glb`의 M 사이즈는 기본 폭 100%일 때 힙 여유량이 약 18cm입니다. 피팅 스튜디오 예제는 이 청바지에 `spec.Fit.WidthPercent = 91`을 적용해 약 8cm로 시작합니다.
 
 | 외부 메시 | 패턴 | 착용 시 적용되는 동작 |
 |---|---|---|

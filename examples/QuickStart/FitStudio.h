@@ -113,6 +113,8 @@ inline constexpr std::array Sizes{"S","M","L","XL","XXL"};
 inline constexpr float ChestEaseCm=18, HipEaseCm=8;
 inline GarmentSpec Pattern(AssetRegistry& assets,const std::filesystem::path& directory,const Piece& piece,int size) {
     auto spec=wardrobe::CatalogSpec(assets,directory,piece.File);
+    // The studio starts with a closer cut than the original relaxed jeans.
+    if (std::string_view(piece.File)=="baggy-wide-leg-jeans.glb") { spec.Fit.WidthPercent=91; }
     spec.Fit.Size=static_cast<float>(size);
     return spec;
 }
