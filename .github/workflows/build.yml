@@ -270,7 +270,7 @@ jobs:
           -DRUN_PLUGIN_BENCHMARKS=OFF -DQUICKSTART_BIN_FILE=out/ci/quickstart-bin.txt
           -DVERIFY_KOREAN_NINJA=${{ runner.os == 'Windows' && matrix.plugins == 'ON' }} -P cmake/VerifySdk.cmake
       - name: Rebuild 2.1 applications and reopen relocated projects with the candidate SDK
-        if: needs.sdk-plan.outputs.tag && matrix.configuration == 'Release' && matrix.plugins == 'ON'
+        if: needs.sdk-plan.outputs.tag && matrix.configuration == 'Release'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -296,7 +296,7 @@ jobs:
           $prefix = @(Get-ChildItem -LiteralPath $prior -Directory | Where-Object { Test-Path (Join-Path $_.FullName 'share/minvex/sdk-manifest.json') })
           if ($prefix.Count -ne 1) { throw 'Expected one extracted SDK' }
           $generator = ((Get-Content out/ci/CMakeCache.txt | Select-String '^CMAKE_GENERATOR:INTERNAL=').Line -split '=',2)[1]
-          cmake '-DBUILD_DIR=out/ci' "-DGENERATOR=$generator" "-DLEGACY_SDK=$($prefix[0].FullName)" '-DEXPECT_PLUGINS=ON' -P cmake/VerifyUpgrade.cmake
+          cmake '-DBUILD_DIR=out/ci' "-DGENERATOR=$generator" "-DLEGACY_SDK=$($prefix[0].FullName)" '-DEXPECT_PLUGINS=${{ matrix.plugins }}' "-DRUN_SCENE_CHECK=$IsWindows" -P cmake/VerifyUpgrade.cmake
           exit $LASTEXITCODE
       - name: Retain verified installed SDK evidence
         if: needs.sdk-plan.outputs.tag
