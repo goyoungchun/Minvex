@@ -57,7 +57,8 @@ QualityCapabilities QueryQualityCapabilities() {
 #endif
     return caps;
 }
-std::uint64_t SceneGeometrySignature(const Scene& scene,std::span<const RenderItem> items,std::uint64_t* surfaces,bool pbr) {
+std::uint64_t SceneGeometrySignature(const Scene& scene,std::span<const RenderItem> items,
+                                     std::uint64_t* surfaces,bool includePbr) {
     std::uint64_t hash=14695981039346656037ull;
     // Hash a whole scalar at a time. This signature is local to the live GPU cache.
     const auto hashInteger=[](std::uint64_t& dst,std::uint64_t value) {
@@ -71,39 +72,43 @@ std::uint64_t SceneGeometrySignature(const Scene& scene,std::span<const RenderIt
         integer(item.Object);integer(reinterpret_cast<std::uintptr_t>(item.Model.get()));
         integer(item.IsolatedPart ? *item.IsolatedPart+1 : 0);
         if (item.MaterialOverrides && !item.MaterialOverrides->empty()) {
-            const auto color=[&](std::uint64_t value){hashInteger(*surfaces,value);};
-            const auto channel=[&](float value){color(std::bit_cast<std::uint32_t>(value));};
-            if (surfaces) {color(item.Object);color(item.MaterialOverrides->size());}
+            if (surfaces) {
+                hashInteger(*surfaces,item.Object);
+                hashInteger(*surfaces,item.MaterialOverrides->size());
+            }
             for (std::size_t index=0;index<item.Model->Materials.size();++index) {
                 const auto found=item.MaterialOverrides->find(index);
                 if (found == item.MaterialOverrides->end()) {continue;}
                 const auto& m=found->second;
-                const auto& base=item.Model->Materials[index];
-                // Only depth-writing, winding and alpha masks affect a shadow caster.
-                // Even the first RGB override must leave a static shadow map valid.
-                const bool mask=m.AlphaCutoff>=0 && (m.BaseColor[3]!=base.BaseColor[3] ||
-                                                      m.BaseColorTexture!=base.BaseColorTexture);
+                const auto& original=item.Model->Materials[index];
+                // The immutable model already identifies the default caster.
+                // Hash a delta only when this override changes shadow coverage.
                 const bool unlit=m.Unlit || m.Shading==ShadingModel::Unlit;
-                if (unlit!=(base.Unlit || base.Shading==ShadingModel::Unlit) ||
-                    mask || m.AlphaCutoff!=base.AlphaCutoff || m.DoubleSided!=base.DoubleSided ||
-                    m.AlphaBlend!=base.AlphaBlend) {
+                if (unlit!=(original.Unlit || original.Shading==ShadingModel::Unlit) ||
+                    m.AlphaBlend!=original.AlphaBlend || m.DoubleSided!=original.DoubleSided ||
+                    m.AlphaCutoff!=original.AlphaCutoff || (m.AlphaCutoff>=0 &&
+                    (m.BaseColor[3]!=original.BaseColor[3] || m.BaseColorTexture!=original.BaseColorTexture))) {
                     integer(index);integer(unlit);integer(m.AlphaBlend);integer(m.DoubleSided);scalar(m.AlphaCutoff);
-                    scalar(m.BaseColor[3]);integer(m.BaseColorTexture ? *m.BaseColorTexture+1 : 0);
+                    if (m.AlphaCutoff>=0) {
+                        scalar(m.BaseColor[3]);integer(m.BaseColorTexture.has_value());integer(m.BaseColorTexture.value_or(0));
+                    }
                 }
-                if (!surfaces) {continue;}
-                color(index);
-                for (auto value:m.BaseColor) {channel(value);}
-                channel(m.NormalScale);channel(m.MetallicFactor);channel(m.RoughnessFactor);
-                color(static_cast<unsigned>(m.Shading));color(m.Unlit);
+                if (!surfaces) continue;
+                const auto field=[&](std::uint64_t value){hashInteger(*surfaces,value);};
+                const auto channel=[&](float value){field(std::bit_cast<std::uint32_t>(value));};
+                field(index);
+                for (auto value:m.BaseColor) channel(value);
+                channel(m.AlphaCutoff);channel(m.NormalScale);channel(m.MetallicFactor);channel(m.RoughnessFactor);
+                field(static_cast<unsigned>(m.Shading));field(m.Unlit);field(m.DoubleSided);field(m.AlphaBlend);
                 for (auto texture:{m.BaseColorTexture,m.NormalTexture,m.MetallicRoughnessTexture}) {
-                    color(texture ? *texture+1 : 0);
+                    field(texture.has_value());field(texture.value_or(0));
                 }
-                if (pbr && m.Shading == ShadingModel::Pbr && !m.Unlit) {
+                if (includePbr && m.Shading == ShadingModel::Pbr && !m.Unlit) {
                     for (auto value:{m.EmissiveFactor.X,m.EmissiveFactor.Y,m.EmissiveFactor.Z,m.EmissiveStrength,m.OcclusionStrength}) {
                         channel(value);
                     }
                     for (auto texture:{m.EmissiveTexture,m.OcclusionTexture}) {
-                        color(texture ? *texture+1 : 0);
+                        field(texture.has_value());field(texture.value_or(0));
                     }
                 }
             }

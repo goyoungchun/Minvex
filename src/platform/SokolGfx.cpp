@@ -6,6 +6,13 @@
 #include <algorithm>
 
 namespace lv::detail {
+#if defined(MINVEX_FRAME_PROFILING) && defined(SOKOL_METAL)
+// The pinned Sokol backend exposes the queue but not its current command buffer.
+// Borrow it here, where the backend state is visible, before sg_commit clears it.
+const void* CurrentMetalTraceBuffer() noexcept {
+    return (__bridge const void*)_sg.mtl.cmd_buffer;
+}
+#endif
 namespace {
 GpuPoolDebugInfo peaks;
 

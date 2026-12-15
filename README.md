@@ -74,7 +74,7 @@ cmake --build --preset macos-release --target minvex_quickstart
 ./out/build/macos-release/bin/minvex_quickstart
 ```
 
-장면을 편집하려면 빌드 타깃과 실행 파일을 `minvex_editor`로 바꾸세요. `File → New Project...`에서 [예시 프로젝트](docs/API.md#예시-프로젝트로-시작하기)를 만들고 `Window → Plugins`에서 데이터와 이벤트 설정을 편집합니다.
+장면을 편집하려면 빌드 타깃과 실행 파일을 `minvex_editor`로 바꾸세요. `File → New Project...`에서 [예시 프로젝트](docs/API.md#예시-프로젝트로-시작하기)를 만들고 `Window → Plugins`에서 데이터와 이벤트 설정을 편집합니다. 프로젝트 안에 JSON을 저장하고 `Save project plugin settings`를 누르면 다음에 장면을 열 때 모듈 ID, 활성 여부와 파일 경로를 복원합니다.
 
 [SDK 설치](docs/API.md#소스에서-sdk-설치와-테스트) · [장면 검사기](docs/API.md#검사-실행과-확장) · [AI 스킬](docs/API.md#ai-스킬)
 

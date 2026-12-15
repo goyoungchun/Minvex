@@ -292,7 +292,9 @@ lv::ThresholdRule heat({{"tempC", lv::SignalUnit::Celsius, 36, 34}}, 2, "heat", 
 1. Hierarchy에서 객체를 선택하고 패널의 `User key`를 `target`으로 지정한 뒤 `Assign to selection`을 누릅니다. `EditorDocument::SetUserKey(object, key)`의 키는 장면 안에서 고유하며 128바이트 이내입니다. 빈 문자열로 해제할 수 있습니다.
 2. `Data binding`과 `Behavior script`를 펼쳐 인스턴스 ID와 JSON을 편집합니다. `Open...`으로 바인딩, 표본 배열, 동작 문서를 각각 불러올 수 있습니다. `Register enabled modules`는 선택한 모듈을 함께 검증합니다. 실패하면 기존 등록은 유지됩니다. 두 항목을 모두 해제하고 등록하면 목록을 비웁니다.
 3. 기본 설정에서 `Seconds`를 1로 두고 `Event`를 비운 채 `Apply once`를 누르면 대상의 Y축 배율이 2가 됩니다. `Event`에 `hide` 또는 `show`를 넣고 `Object key`를 `target`으로 두면 표시 상태도 바뀝니다. 적용할 때마다 시각 0에서 시작해 한 번 갱신한 뒤 정지합니다. 한 번의 실행 취소로 적용 전 장면을 복원합니다. 실행에 실패해도 변경을 되돌립니다.
-4. 장면에는 키와 적용 결과가 저장됩니다. 바인딩·표본·동작 JSON은 각각 `Save as...`로 저장하고, 경로가 정해진 파일은 `Save`로 갱신합니다. 등록 전에도 JSON 문법과 크기 제한을 만족하면 저장할 수 있습니다. 변경한 설정을 적용하려면 다시 등록하세요. 등록해도 미저장 파일에는 `Unsaved`가 표시됩니다. ID와 활성화 여부는 현재 세션에서만 유지됩니다.
+4. 장면에는 키와 적용 결과가 저장됩니다. 바인딩·표본·동작 JSON은 각각 `Save as...`로 저장하고, 경로가 정해진 파일은 `Save`로 갱신합니다. 등록 전에도 JSON 문법과 크기 제한을 만족하면 저장할 수 있습니다. 변경한 설정을 적용하려면 다시 등록하세요. 등록해도 미저장 파일에는 `Unsaved`가 표시됩니다.
+5. 프로젝트 폴더에 설정을 보존하려면 개별 JSON을 프로젝트 안에 저장한 뒤 `Save project plugin settings`를 누릅니다. Editor는 루트의 `minvex.plugins.json`에 ID와 활성 여부, JSON의 상대 경로를 기록합니다. 수정하지 않은 내장 예제는 별도 파일이 필요 없습니다. 외부 파일은 프로젝트 안에 사본을 저장하세요.
+6. 폴더를 옮길 때 `assets`, `scenes`, 플러그인 설정과 참조한 JSON을 함께 옮기세요. `scenes`의 장면을 열면 설정을 불러옵니다. 누락되었거나 읽을 수 없는 파일은 해당 모듈에서 `Reconnect...`로 연결하고 프로젝트 설정을 다시 저장하세요. 동작을 실행하려면 설정을 확인한 뒤 `Register enabled modules`와 `Apply once`를 선택합니다.
 
 `Open...`은 교체할 JSON의 변경만 확인합니다. 장면이나 프로젝트를 바꾸거나 Editor를 종료할 때는 비활성 모듈을 포함한 모든 미저장 JSON을 확인합니다.
 
@@ -2689,10 +2691,10 @@ Apple Silicon에서는 `macos-release` 프리셋과 확장자 없는 실행 파�
 
 ### Windows 앱의 시작 시간과 배포 크기
 
-Windows x64에서 Minvex 2.0.0과 2.2.x 네이티브 Release SDK를 각각 압축 해제합니다. 두 SDK의 MSVC 도구 집합과 동봉 모델이 같아야 합니다. D3D11을 사용할 수 있는 대화형 데스크톱에서 CMake, Ninja, Python 3.10 이상, PowerShell 7을 준비하고 Visual Studio x64 개발자 PowerShell을 엽니다. 아래 명령은 2.2 SDK 설치 폴더에서 실행합니다.
+Windows x64에서 Minvex 2.1.0과 2.2.x 네이티브 Release SDK를 각각 압축 해제합니다. 두 SDK의 MSVC 도구 집합과 동봉 모델이 같아야 합니다. D3D11을 사용할 수 있는 대화형 데스크톱에서 CMake, Ninja, Python 3.10 이상, PowerShell 7을 준비하고 Visual Studio x64 개발자 PowerShell을 엽니다. 아래 명령은 2.2 SDK 설치 폴더에서 실행합니다.
 
 ```powershell
-python share/minvex/benchmarks/Minvex/Startup.py --baseline C:/sdk/2.0 --candidate . --output C:/measure/startup
+python share/minvex/benchmarks/Minvex/Startup.py --baseline C:/sdk/2.1 --candidate . --output C:/measure/startup
 python share/minvex/benchmarks/Minvex/Startup.py --verify --output C:/measure/startup
 ```
 

@@ -11,6 +11,18 @@
 
 namespace capture {
 
+inline float LinearChannel(std::uint8_t srgb) {
+    static const auto table=[] {
+        std::array<float,256> values{};
+        for (std::size_t i=0;i<values.size();++i) {
+            const float v=static_cast<float>(i)/255.f;
+            values[i]=v<=.04045f ? v/12.92f:std::pow((v+.055f)/1.055f,2.4f);
+        }
+        return values;
+    }();
+    return table[srgb];
+}
+
 inline std::uint8_t SrgbByte(std::uint8_t linear) {
     static const auto table = [] {
         std::array<std::uint8_t,256> values{};

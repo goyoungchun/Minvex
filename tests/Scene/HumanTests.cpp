@@ -345,6 +345,12 @@ void StaticLowerClearance(lv::HumanPreset preset) {
         const auto check=[&] {
             const auto worn=scene.WearGarment(wearer,spec);
             const auto contact=scene.InspectGarmentContact(worn);
+            if (!contact.SampleCount || !contact.Penetrations.empty()) {
+                std::fprintf(stderr,"Small grade %s %s (%s): %zu/%zu penetrating, max depth %.4f mm\n",
+                    preset==lv::HumanPreset::Female?"female":"male",entry.Filename,
+                    spec.Source?"authored":"generated",contact.Penetrations.size(),
+                    static_cast<std::size_t>(contact.SampleCount),1000.*contact.MaxDepth);
+            }
             test::Check(contact.SampleCount>0 && contact.Penetrations.empty(),
                         "the smallest grade clears the standing wearer without cloth simulation");
             scene.RemoveObject(worn);

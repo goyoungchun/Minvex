@@ -176,7 +176,8 @@ struct RenderSurface::Atmosphere {
             pipeline.shader = Shader;
             pipeline.sample_count = Samples;
             pipeline.colors[0].pixel_format = Hdr ? SG_PIXELFORMAT_RGBA16F : sg_query_desc().environment.defaults.color_format;
-            pipeline.depth.compare = SG_COMPAREFUNC_ALWAYS;
+            // Only shade uncovered samples, including partial MSAA silhouettes.
+            pipeline.depth.compare = SG_COMPAREFUNC_EQUAL;
             pipeline.label = "atmosphere-sky";
             Pipeline = sg_make_pipeline(pipeline);
             RequireGpuResource(sg_query_pipeline_state(Pipeline), Pipeline.id, PipelinePool, "atmosphere pipeline");
@@ -309,6 +310,7 @@ struct RenderSurface::SkyReflection {
         params.sky_pass.Z = sg_query_backend() == SG_BACKEND_GLES3 ? -1.f : 1.f;
         params.sky_pass.W = 1;
         if (Previous && std::memcmp(&*Previous,&params,sizeof(params)) == 0) { return false; }
+        ProfileScope profileSkyReflection(FramePhase::SkyReflection);
         sg_bindings bindings{};
         bindings.views[VIEW_sky_radiance] = Texture;
         bindings.samplers[SMP_sky_radiance_sampler] = Sampler;
@@ -586,20 +588,23 @@ bool RenderSurface::Render(const Scene& scene,double now,bool force,const std::a
     const auto camera = lit ? scene.MainCamera.RenderPose() : scene.MainCamera;
     auto items = [&] {
         ProfileScope profilePrepare(FramePhase::Prepare);
+        ProfileScope profileCollect(FramePhase::Collect);
         return scene.CollectRenderItems();
     }();
+    ProfileScope profileHash(FramePhase::Hash);
     std::uint64_t signature=0;
     const auto mode=state_.Effective->OnDemand;
     std::uint64_t surfaces=14695981039346656037ull;
     const auto geometry = (shadow_ || mode != OnDemandMode::Off) ?
         SceneGeometrySignature(scene,items,mode != OnDemandMode::Off ? &surfaces : nullptr,
-                               state_.Effective->Pbr || HasEnvironmentLighting(scene,*state_.Effective)) : 0;
+            state_.Effective->Pbr || HasEnvironmentLighting(scene,*state_.Effective)) : 0;
     if (mode != OnDemandMode::Off) {
         signature=SceneRenderSignature(scene,camera,geometry);
         signature^=surfaces;signature*=1099511628211ull;
         for (float value:clear) {signature^=std::bit_cast<std::uint32_t>(value);signature*=1099511628211ull;}
         if (!scheduler_.NeedsRender(mode,signature,dirty_ || force || bypassPacing) && !SceneHasActiveAnimation(scene,items)) {return false;}
     }
+    profileHash.End();
     const auto layout=(shadow_&&state_.Effective->Lighting==LightingMode::Advanced) ? ShadowLayout(scene) : LocalShadowLayout{};
     const bool dof = lit && UsesDepthOfField(camera, state_.Effective->MsaaSamples);
     const bool ssao=lit && state_.Effective->Ssao;
@@ -634,8 +639,13 @@ bool RenderSurface::Render(const Scene& scene,double now,bool force,const std::a
     if (debug_.View == DebugView::ShadowMap && !debugPreview_) {debugPreview_=std::make_unique<DebugPreview>(*state_.Effective);}
     telemetry_->BeginGpu(cpuStart,frameMonitor_);
     struct EndGpu {GraphicsTelemetry& Telemetry;~EndGpu() {Telemetry.EndGpu();}} gpuScope{*telemetry_};
-    renderer_->SetDebugOptions(debug_);renderer_->SetViewport(static_cast<float>(std::max(1,outputWidth_))/std::max(1,outputHeight_),state_.RenderHeight);
-    {ProfileScope profilePrepare(FramePhase::Prepare);renderer_->Prepare(scene,std::move(items),camera);}
+    std::optional<Camera> mirrored;
+    if (drawWater) {mirrored=WaterRenderer::Mirror(camera,water->Center.Y);}
+    renderer_->SetDebugOptions(debug_);renderer_->SetViewport(aspect,state_.RenderHeight);
+    {
+        ProfileScope profilePrepare(FramePhase::Prepare);
+        renderer_->Prepare(scene,std::move(items),camera,mirrored ? &*mirrored : nullptr);
+    }
     const auto& environment = scene.GetEnvironmentPanorama();
     const auto& sky = scene.GetAtmosphereSky();
     if (sky && (!atmosphere_ || !atmosphere_->Matches(*state_.Effective))) {
@@ -674,6 +684,7 @@ bool RenderSurface::Render(const Scene& scene,double now,bool force,const std::a
         const auto sun=scene.Sun.Direction;
         const std::array direction{sun.X,sun.Y,sun.Z};
         if (!shadow_->Valid||shadow_->Signature!=geometry||shadow_->Direction!=direction) {
+            ProfileScope profileShadow(FramePhase::SunShadow);
             shadow_->ViewProjection=renderer_->ShadowViewProjection(scene,&shadow_->Extent);
             sg_pass p{};p.attachments.colors[0]=shadow_->ColorView;p.attachments.depth_stencil=shadow_->DepthView;p.action.colors[0].load_action=SG_LOADACTION_CLEAR;p.action.colors[0].clear_value={1,1,1,1};p.action.depth.load_action=SG_LOADACTION_CLEAR;p.action.depth.clear_value=1;sg_begin_pass(p);
             try {renderer_->DrawShadow(scene,shadow_->ViewProjection);}catch (...) {sg_end_pass();shadow_->Valid=false;throw;}
@@ -701,7 +712,6 @@ bool RenderSurface::Render(const Scene& scene,double now,bool force,const std::a
             panorama_->Draw(environment,view,aspect);
         }
     };
-    std::optional<Camera> mirrored;
     lastWaterReflectionDraws_=lastWaterReflectionTriangles_=0;
     if (drawWater) {
         if (RenderTargetBytes(settings,Width(),Height())+layout.Bytes()+extra+waterBytes+
@@ -711,8 +721,8 @@ bool RenderSurface::Render(const Scene& scene,double now,bool force,const std::a
         if (!water_ || !water_->Matches(Width(),Height(),settings,targets_->Depth)) {
             water_=std::make_unique<WaterRenderer>(Width(),Height(),settings,targets_->Depth);
         }
-        mirrored=WaterRenderer::Mirror(camera,water->Center.Y);
         const auto& reflection=water_->Reflection;
+        ProfileScope profileReflection(FramePhase::Reflection);
         sg_pass pass{};
         pass.attachments.colors[0]=reflection.Attachment;
         pass.attachments.resolves[0]=reflection.Resolve;
@@ -722,10 +732,11 @@ bool RenderSurface::Render(const Scene& scene,double now,bool force,const std::a
         if (reflection.Resolve.id) {pass.action.colors[0].store_action=SG_STOREACTION_DONTCARE;}
         sg_begin_pass(pass);
         try {
-            drawBackground(*mirrored,water_->ReflectionHeight);
+            if (drawPanorama) drawBackground(*mirrored,water_->ReflectionHeight);
             // Keep a narrow shore margin in the capture so filtering across its
             // clipped edge doesn't pull bright sky into the waterline.
-            renderer_->Draw(scene,*mirrored,aspect,shadow,skySample,SceneColorPhase::Reflection,water->Center.Y-.09f);
+            renderer_->Draw(scene,*mirrored,aspect,shadow,skySample,SceneColorPhase::Reflection,water->Center.Y-.09f,
+                [&] {if (drawAtmosphere) drawBackground(*mirrored,water_->ReflectionHeight);});
         } catch (...) {sg_end_pass();throw;}
         sg_end_pass();
         const auto reflected=renderer_->GetStats();
@@ -742,12 +753,18 @@ bool RenderSurface::Render(const Scene& scene,double now,bool force,const std::a
     sg_begin_pass(pass);try {
         if (debug_.View == DebugView::ShadowMap) {sg_bindings b{};b.views[VIEW_debug_texture]=shadow_->Texture;b.samplers[SMP_debug_sampler]=shadow_->Sampler;sg_apply_pipeline(debugPreview_->Pipeline);sg_apply_bindings(b);sg_draw(0,3,1);}
         else {
-            drawBackground(camera,state_.RenderHeight);
-            renderer_->Draw(scene,camera,aspect,shadow,skySample,drawWater ? SceneColorPhase::Opaque : SceneColorPhase::All);
+            const auto background=[&] {
+                ProfileScope profileSky(FramePhase::Sky);
+                drawBackground(camera,state_.RenderHeight);
+            };
+            if (drawPanorama) background();
+            renderer_->Draw(scene,camera,aspect,shadow,skySample,drawWater ? SceneColorPhase::Opaque : SceneColorPhase::All,
+                0,[&] {if (drawAtmosphere) background();});
             if (!drawWater && debugRenderer_) {debugRenderer_->Draw(camera.ViewProjection(aspect),debug_.DepthTest);}
         }
     }catch (...) {sg_end_pass();throw;}sg_end_pass();
     if (drawWater) {
+        ProfileScope profileWater(FramePhase::Water);
         water_->CaptureOpaque(targets_->Color);
         pass.action.colors[0].load_action=SG_LOADACTION_LOAD;
         if (targets_->Resolve.id) {pass.action.colors[0].store_action=SG_STOREACTION_DONTCARE;}
@@ -755,13 +772,18 @@ bool RenderSurface::Render(const Scene& scene,double now,bool force,const std::a
         sg_begin_pass(pass);
         try {
             water_->Draw(*water,camera,*mirrored,aspect,scene.Sun,presenter_->Sampler,settings.Textures);
+            profileWater.End();
             renderer_->Draw(scene,camera,aspect,shadow,skySample,SceneColorPhase::Transparent);
             if (debugRenderer_) {debugRenderer_->Draw(camera.ViewProjection(aspect),debug_.DepthTest);}
         } catch (...) {sg_end_pass();throw;}
         sg_end_pass();
     }
-    if (cinematicPost_) {cinematicPost_->Draw(camera,aspect,targets_->Texture,presenter_->Sampler,targets_->PostAttachment,fxaa,dof,ssao);}
+    if (cinematicPost_) {
+        ProfileScope profilePost(FramePhase::Post);
+        cinematicPost_->Draw(camera,aspect,targets_->Texture,presenter_->Sampler,targets_->PostAttachment,fxaa,dof,ssao);
+    }
     else if (post) {
+        ProfileScope profilePost(FramePhase::Post);
         sg_pass output{};
         output.attachments.colors[0]=targets_->PostAttachment;
         output.action.colors[0].load_action=SG_LOADACTION_DONTCARE;
@@ -799,6 +821,7 @@ bool RenderSurface::Render(const Scene& scene,double now,bool force,const std::a
     lastAtmosphereDrawn_ = drawAtmosphere;
     lastSkyboxDrawn_ = drawAtmosphere && UsesSkyboxClouds(sky->Clouds,*state_.Effective);
     lastSkyReflectionUpdated_ = skyReflectionUpdated;
+    FrameProfile::Rendered(assets);
     scheduler_.Submitted(now,signature);dirty_=false;++frames_;return true;
 }
 void RenderSurface::Present(bool hasDepth) const {

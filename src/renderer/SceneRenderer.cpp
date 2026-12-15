@@ -1,4 +1,5 @@
 #include "renderer/SceneRenderer.h"
+#include "platform/FrameProfiling.h"
 #include "optimization/IndexPacking.h"
 #include "platform/GpuResourceError.h"
 #include <cstring>
@@ -247,6 +248,7 @@ auto& bounds=MorphBounds[part.MeshIndex];bounds.resize(primitive.MorphTargets.si
         if (!index) {return;}const auto& texture=Asset->Textures.at(*index);const auto imageIndex=texture.ImageIndex+(linear ? Asset->Images.size():0);
         NeededImages.at(imageIndex)=true;NeededSamplers.at(*index)=true;auto& gpu=Images.at(imageIndex);
         if (!gpu.Image.id) {
+            ProfileScope upload(FramePhase::Upload);
             const auto packed=PackTexture(Asset->Images.at(texture.ImageIndex),std::min(settings.MaxTextureSize,sg_query_limits().max_image_size_2d),!linear,
                                           allowCompression && settings.Compression==TextureCompression::Bc3);
             sg_image_desc d{};d.width=packed.Width;d.height=packed.Height;d.num_mipmaps=packed.Levels;
@@ -360,6 +362,7 @@ struct SceneRenderer::ClothStream {
 
     void Update(const ClothSurface& surface, const MeshRenderer& mesh, std::vector<Vertex>& scratch, std::uint32_t frame) {
         if (Buffer.id && Frame == frame && Revision == surface.Revision) { return; }
+        ProfileScope upload(FramePhase::Upload);
         mesh.RemapVertices(surface.Vertices, scratch);
         const auto bytes = scratch.size()*sizeof(Vertex);
         // Sokol forbids rewriting a transient buffer after binding it in the same frame.
@@ -398,7 +401,7 @@ unsigned SceneRenderer::Lod(const Camera& c,const Bounds& b,const Mat4& world,st
     const float distance=std::max(c.NearPlane,std::hypot(center.X-c.Position.X,center.Y-c.Position.Y,center.Z-c.Position.Z)-radius);
     const float pixels=c.Projection == CameraProjection::Orthographic ? 2*radius*height_/c.OrthographicHeight:radius*height_/(std::tan(c.VerticalFovRadians*.5f)*distance);return std::isfinite(pixels) ? SelectMeshLod(pixels,settings_.LodBias,levels):0;
 }
-void SceneRenderer::PrepareBatches(const Camera& camera) {
+void SceneRenderer::PrepareBatches(const Camera& camera, const Camera* reflection) {
     stats_.Optimization={};
     instancingDiagnostics_.clear();
     coveredByBatch_.clear();
@@ -420,9 +423,11 @@ void SceneRenderer::PrepareBatches(const Camera& camera) {
         }
         return;
     }
+    ProfileScope cullBatch(FramePhase::CullBatch);
     for (auto& [key,batch]:batches_) {(void)key;batch->Transforms.clear();batch->Drawn=false;}
     const auto vp=camera.ViewProjection(aspect_);
     coveredByBatch_.reserve(items_.size());
+    const auto reflectionVp=reflection ? reflection->ViewProjection(aspect_) : Mat4{};
     std::vector<std::pair<std::size_t,BatchKey>> candidates;
     if (debug_.InspectInstancing) {instancingDiagnostics_.reserve(items_.size());}
     for (const auto& item:items_) {
@@ -452,6 +457,8 @@ void SceneRenderer::PrepareBatches(const Camera& camera) {
             const bool visible=!settings_.FrustumCulling || IntersectsFrustum(model.MeshBounds[part.MeshIndex],transform,vp);
             const bool mirrored=transform.LinearDeterminant()<0;
             bool covered=visible && item.VisibleParts().size()==1 && debug_.View!=DebugView::ShadowMap;
+            const bool reflected=reflection && (!settings_.FrustumCulling ||
+                IntersectsFrustum(model.MeshBounds[part.MeshIndex],transform,reflectionVp));
             for (std::size_t i=0;i<primitives.size();++i) {
                 const auto& primitive=primitives[i];
                 const bool alphaBlend=item.Model->Materials[primitive.MaterialIndex].AlphaBlend;
@@ -469,18 +476,23 @@ void SceneRenderer::PrepareBatches(const Camera& camera) {
                     if (!group) {group=std::make_unique<Batch>();}
                     if (group->Transforms.empty()) {
                         group->First=&item;
-                        if (!key.Shadow) {covered=false;}
+                        if (key.Pass==BatchPass::Main) {covered=false;}
                     }
                     group->Transforms.push_back(transform);
                 };
                 if (visible && debug_.View!=DebugView::ShadowMap) {
-                    const BatchKey key{mesh,Lod(camera,model.MeshBounds[part.MeshIndex],transform,primitive.Lods.size()),mirrored,false};
+                    const BatchKey key{mesh,Lod(camera,model.MeshBounds[part.MeshIndex],transform,primitive.Lods.size()),mirrored,BatchPass::Main};
                     append(key);
                     if (info) {candidates.emplace_back(index,key);}
                 } else if (info) {
                     record(*info,visible ? Outcome::PassUnavailable:Outcome::FrustumCulled);
                 }
-                if (settings_.Shadow!=ShadowMode::Off) {append({mesh,0,mirrored,true});}
+                // The water camera can see a different set of instances, even at the same LOD.
+                if (reflected) {
+                    const auto level=Lod(*reflection,model.MeshBounds[part.MeshIndex],transform,primitive.Lods.size());
+                    append({mesh,level,mirrored,BatchPass::Reflection});
+                }
+                if (settings_.Shadow!=ShadowMode::Off) {append({mesh,0,mirrored,BatchPass::Shadow});}
             }
             // Each primitive will be emitted by a preceding instance. No need
             // to transform, cull and bind every material again in the main pass.
@@ -491,6 +503,7 @@ void SceneRenderer::PrepareBatches(const Camera& camera) {
     for (const auto& [index,key]:candidates) {
         record(instancingDiagnostics_[index],batches_.contains(key) ? Outcome::Batched:Outcome::NoMatchingInstance);
     }
+    cullBatch.End();
     // Consecutive finishes, color and shadow draws often have identical lists.
     // First is just an index into candidates. Compare every byte before sharing.
     std::unordered_multimap<const RenderItem*,Batch*> streams;
@@ -503,6 +516,7 @@ void SceneRenderer::PrepareBatches(const Camera& camera) {
         if (shared!=last) {batch->Data=shared->second->Data;continue;}
         const auto bytes=batch->Transforms.size()*sizeof(Mat4);
         if (!batch->Data || !batch->Data->Matches(batch->Transforms)) {
+            ProfileScope upload(FramePhase::Upload);
             auto stream=std::make_shared<Batch::Stream>();
             stream->Uploaded=batch->Transforms;
             sg_buffer_desc desc{};
@@ -525,7 +539,8 @@ void SceneRenderer::Prepare(const Scene& scene, std::vector<RenderItem> items) {
     Prepare(scene, std::move(items), scene.MainCamera);
 }
 
-void SceneRenderer::Prepare(const Scene& scene, std::vector<RenderItem> items, const Camera& camera) {
+void SceneRenderer::Prepare(const Scene& scene, std::vector<RenderItem> items, const Camera& camera,
+                            const Camera* reflection) {
     items_ = std::move(items);
     scene.ValidateLighting();
     if (!sg_isvalid()) {throw std::logic_error("Initialize Sokol GFX before preparing a Scene.");}
@@ -542,13 +557,19 @@ void SceneRenderer::Prepare(const Scene& scene, std::vector<RenderItem> items, c
 
     std::unordered_set<const ModelAsset*> needed;
     std::uint64_t signature=14695981039346656037ull;
+    ProfileScope identityHash(FramePhase::Hash);
+    const ModelAsset* previous=nullptr;
     for (const auto& item : items_) {
+        if (previous==item.Model.get()) {continue;}
+        previous=item.Model.get();
         if (needed.insert(item.Model.get()).second) {HashResourceIdentity(signature,item.Model.get());}
     }
+    identityHash.End();
     // Retire assets removed from the Scene before allocating their replacements.
     std::erase_if(models_, [&needed](const auto& entry) { return !needed.contains(entry.first); });
     for (const auto& item : items_) {
         if (!models_.contains(item.Model.get())) {
+            ProfileScope upload(FramePhase::Upload);
             auto model = std::make_unique<GpuModel>();
             model->Upload(item.Model,settings_,extendedLighting_,pbrPipeline_,meshResources_);
             models_.emplace(item.Model.get(), std::move(model));
@@ -599,6 +620,7 @@ void SceneRenderer::Prepare(const Scene& scene, std::vector<RenderItem> items, c
         const auto& map = light.Studio ? StudioEnvironmentMap() : light.Map;
         const bool detailed = settings_.Textures != TextureQuality::Low && settings_.MaxTextureSize >= EnvironmentMap::DetailedWidth;
         if (!environment_ || environment_->Map != map || (environment_->Width==EnvironmentMap::DetailedWidth)!=detailed) {
+            ProfileScope upload(FramePhase::Upload);
             environment_ = std::make_unique<EnvironmentTexture>(map,detailed);
         }
         HashEnvironmentResources(signature,light);
@@ -608,9 +630,12 @@ void SceneRenderer::Prepare(const Scene& scene, std::vector<RenderItem> items, c
     for (auto& [key,model]:models_) {(void)key;model->EndMaterials();}
     if (debug_.View == DebugView::Wireframe) {for (auto& [key,model]:models_) {(void)key;for (std::size_t i=0;i<model->Meshes.size();++i) {for (std::size_t p=0;p<model->Meshes[i].size();++p) {model->Meshes[i][p]->PrepareWireframe(model->Asset->Meshes[i].Primitives[p].Geometry);}}}}
     stats_.ResidentModels = models_.size();
-    HashMaterialResources(signature,items_,settings_,useEnvironment);
-    HashLightAllocations(signature,scene,settings_.Lighting==LightingMode::Advanced,settings_.Shadow!=ShadowMode::Off);
-    stats_.ResidentAssetSignature=signature;
+    {
+        ProfileScope resourceHash(FramePhase::Hash);
+        HashMaterialResources(signature,items_,settings_,useEnvironment);
+        HashLightAllocations(signature,scene,settings_.Lighting==LightingMode::Advanced,settings_.Shadow!=ShadowMode::Off);
+        stats_.ResidentAssetSignature=signature;
+    }
     stats_.ResidentPrimitives = stats_.ResidentImages = 0;
     stats_.MaxResidentTextureSize=0;
     stats_.LogicalTextureBytes=0;
@@ -636,7 +661,7 @@ void SceneRenderer::Prepare(const Scene& scene, std::vector<RenderItem> items, c
         stats_.MaxResidentTextureSize=std::max(stats_.MaxResidentTextureSize,environment_->Width);
         stats_.LogicalTextureBytes+=environment_->Bytes;
     }
-    PrepareBatches(camera);
+    PrepareBatches(camera,reflection);
     if (!scene.HasParticleEffects()) { particles_.reset(); }
     else if (debug_.View == DebugView::Lit || debug_.View == DebugView::Unlit) {
         if (!particles_) { particles_ = std::make_unique<ParticleRenderer>(); }
@@ -654,26 +679,43 @@ void SceneRenderer::Draw(const Scene& scene,float aspect,const ShadowSampling& s
 }
 
 void SceneRenderer::Draw(const Scene& scene,const Camera& camera,float aspect,const ShadowSampling& shadow,
-                         const SkyReflectionSampling& sky,SceneColorPhase phase,float clipY) {
-    if (phase!=SceneColorPhase::Transparent) {
-        stats_.LastWireLines=0;
-        for (auto& [key,batch]:batches_) {if (!key.Shadow) {batch->Drawn=false;}}
-    }
+                         const SkyReflectionSampling& sky,SceneColorPhase phase,float clipY,
+                         const std::function<void()>& afterOpaque) {
     const auto previousOptimization=stats_.Optimization;
-    DrawImpl(scene, camera, camera.ViewProjection(aspect), false, shadow,{},sky,phase,clipY);
+    DrawImpl(scene, camera, camera.ViewProjection(aspect), false, shadow,{},sky,phase,clipY,afterOpaque);
     if (phase==SceneColorPhase::Reflection) {stats_.Optimization=previousOptimization;}
     if ((phase==SceneColorPhase::All || phase==SceneColorPhase::Transparent) && particles_ &&
         particles_->Count() && (debug_.View == DebugView::Lit || debug_.View == DebugView::Unlit)) {
+        ProfileScope profileParticles(FramePhase::Particles);
         stats_.LastDrawCalls += particles_->Draw(camera.ProjectionMatrix(aspect));
         stats_.LastTriangles += particles_->Triangles();
     }
 }
-void SceneRenderer::DrawShadow(const Scene& scene,const Mat4& matrix,ShaderVec4 radial,bool append) {if (!append) {stats_.LastShadowDrawCalls=stats_.LastShadowTriangles=0;}for (auto& [key,batch]:batches_) {if(key.Shadow){batch->Drawn=false;}}DrawImpl(scene,scene.MainCamera,matrix,true,{},radial);}
+void SceneRenderer::DrawShadow(const Scene& scene,const Mat4& matrix,ShaderVec4 radial,bool append) {
+    if (!append) {stats_.LastShadowDrawCalls=stats_.LastShadowTriangles=0;}
+    DrawImpl(scene,scene.MainCamera,matrix,true,{},radial);
+}
 void SceneRenderer::DrawImpl(const Scene& scene,const Camera& camera,const Mat4& viewProjection,bool shadowPass,
                              const ShadowSampling& shadow,ShaderVec4 radial,const SkyReflectionSampling& sky,
-                             SceneColorPhase phase,float clipY) {
+                             SceneColorPhase phase,float clipY,const std::function<void()>& afterOpaque) {
     scene.ValidateLighting();
-    if (!shadowPass && phase!=SceneColorPhase::Transparent) {stats_.LastDrawCalls=0;stats_.LastCulledParts=0;stats_.LastTriangles=0;if (settings_.Shadow == ShadowMode::Off) {stats_.LastShadowDrawCalls=stats_.LastShadowTriangles=0;}}
+    const auto batchPass=shadowPass ? BatchPass::Shadow :
+        (phase==SceneColorPhase::Reflection ? BatchPass::Reflection : BatchPass::Main);
+    // The combined color path queues transparent primitives during traversal.
+    // Timestamp its actual sort and draw below without introducing a second traversal.
+    ProfileScope profileOpaque(batchPass==BatchPass::Main && phase!=SceneColorPhase::Transparent ?
+                               FramePhase::Opaque : FramePhase::Count);
+    ProfileScope profileTransparent(!shadowPass && phase==SceneColorPhase::Transparent ?
+                                    FramePhase::Transparent : FramePhase::Count);
+    if (phase!=SceneColorPhase::Transparent) {
+        for (auto& [key,batch]:batches_) {
+            if (key.Pass==batchPass) {batch->Drawn=false;}
+        }
+        if (!shadowPass) {
+            stats_.LastWireLines=stats_.LastDrawCalls=stats_.LastCulledParts=stats_.LastTriangles=0;
+            if (settings_.Shadow==ShadowMode::Off) {stats_.LastShadowDrawCalls=stats_.LastShadowTriangles=0;}
+        }
+    }
 
     struct TransparentDraw {
         const RenderItem* Item;
@@ -797,10 +839,10 @@ void SceneRenderer::DrawImpl(const Scene& scene,const Camera& camera,const Mat4&
             if (!lighting.PackedOcclusion) { bindMap(textures.Occlusion,true,lighting.OcclusionTexture,lighting.OcclusionSampler); }
         }
         auto* renderer=model.Meshes.at(part.MeshIndex).at(i).get();const auto level=item.Cloth || part.SkinIndex || !weights.empty() ? 0:Lod(camera,model.MeshBounds[part.MeshIndex],transform,mesh.Primitives[i].Lods.size());lighting.Lod=level;
-        const bool eligible=phase!=SceneColorPhase::Reflection && !batches_.empty() && !material.AlphaBlend && (!item.MaterialOverrides || item.MaterialOverrides->empty()) && !mesh.Primitives[i].HasSkinning && !item.Pose && !item.Cloth;
+        const bool eligible=!batches_.empty() && !material.AlphaBlend && (!item.MaterialOverrides || item.MaterialOverrides->empty()) && !mesh.Primitives[i].HasSkinning && !item.Pose && !item.Cloth;
         std::size_t count=1;Mat4 drawTransform=transform;
         if (eligible) {
-            const BatchKey key{renderer,level,transform.LinearDeterminant()<0,false};
+            const BatchKey key{renderer,level,transform.LinearDeterminant()<0,batchPass};
             if (const auto group=batches_.find(key); group!=batches_.end()) {
                 auto& batch=*group->second;
                 if (batch.Drawn) {return;}
@@ -880,7 +922,7 @@ void SceneRenderer::DrawImpl(const Scene& scene,const Camera& camera,const Mat4&
                     const bool eligible = !batches_.empty() && (!item.MaterialOverrides || item.MaterialOverrides->empty()) &&
                         !mesh.Primitives[i].HasSkinning && !item.Pose && !item.Cloth;
                     if (eligible) {
-                        const BatchKey key{renderer,0,transform.LinearDeterminant()<0,true};
+                        const BatchKey key{renderer,0,transform.LinearDeterminant()<0,batchPass};
                         if (const auto group=batches_.find(key); group!=batches_.end()) {
                             auto& batch = *group->second;
                             if (batch.Drawn) { continue; }
@@ -914,6 +956,10 @@ void SceneRenderer::DrawImpl(const Scene& scene,const Camera& camera,const Mat4&
         }
     }
     if (!shadowPass) {
+        profileOpaque.End();
+        if (afterOpaque) afterOpaque();
+        ProfileScope queuedTransparent(phase==SceneColorPhase::All && !transparent.empty() ?
+                                       FramePhase::Transparent : FramePhase::Count);
         std::stable_sort(transparent.begin(), transparent.end(), [](const auto& a, const auto& b) { return a.Depth < b.Depth; });
         for (const auto& draw : transparent) {
             drawColor(*draw.Item, *draw.Part, *draw.Model, *draw.Material, draw.Primitive, draw.Transform,
@@ -978,7 +1024,14 @@ Mat4 SceneRenderer::ShadowViewProjection(const Scene& scene,Vec3* extent) const 
     const auto margin=std::max(.05f,radius*.02f);const float left=b.Min.X-margin,right=b.Max.X+margin,bottom=b.Min.Y-margin,top=b.Max.Y+margin,near=std::max(.01f,-b.Max.Z-margin),far=std::max(near+.01f,-b.Min.Z+margin);
     if (extent) {*extent={right-left,top-bottom,far-near};}
     Mat4 projection=Mat4::Identity();projection.Elements[0]=2/(right-left);projection.Elements[5]=2/(top-bottom);projection.Elements[10]=1/(near-far);projection.Elements[12]=-(right+left)/(right-left);projection.Elements[13]=-(top+bottom)/(top-bottom);projection.Elements[14]=near/(near-far);
-    return projection*view;
+    auto shadow=projection*view;
+    // Anchor the world origin to the shadow texel grid. The projection margin
+    // covers the half-texel adjustment without changing the depth interval.
+    const float halfSize=.5f*static_cast<float>(settings_.ShadowResolution);
+    if (halfSize>0) {
+        for (const int axis:{12,13}) shadow.Elements[axis]=std::round(shadow.Elements[axis]*halfSize)/halfSize;
+    }
+    return shadow;
 }
 void SceneRenderer::Clear() noexcept {
     particles_.reset();

@@ -901,7 +901,7 @@ ModelHandle MakeGarmentModel(const ModelHandle& body, const GarmentSpec& spec) {
             detail::FitCloseFabric(pattern.Mesh,figure.BodyMesh,fabric.Thickness+.003f);
         }
     } else if (fit.FollowBody && !custom && !authored && region==GarmentRegion::LowerBody) {
-        detail::ClearLowerPanels(pattern.Mesh,figure.BodyMesh);
+        detail::ClearLowerPanels(pattern.Mesh,figure.BodyMesh,fit.Size);
     }
     data->FittedShoeLengthMm = pattern.ShoeLengthMm;
     auto& fitReport = data->FitReport;

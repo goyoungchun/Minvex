@@ -17,17 +17,24 @@ public:
     const char* DefaultName;
     std::string Text;
     const std::filesystem::path& Path() const noexcept { return path_; }
+    const std::filesystem::path& Missing() const noexcept { return missing_; }
     bool Dirty() const noexcept { return Text != saved_; }
     void Discard() { Text = saved_; }
     Result<void> Open(const std::filesystem::path& path);
     Result<void> Save(const std::filesystem::path& path);
 private:
+    friend struct PluginSettings;
     std::size_t limit_;
     std::string saved_;
-    std::filesystem::path path_;
+    std::filesystem::path path_,missing_,boundRoot_;
 };
 
 struct PluginSettings {
+    static constexpr const char* Manifest="minvex.plugins.json";
+    // Explicit project metadata only. Registration and execution are separate.
+    Result<bool> LoadProject(const std::filesystem::path& root);
+    Result<void> SaveProject(const std::filesystem::path& root);
+    bool Managed=false;
     bool Replay = true, Behavior = true;
     std::string ReplayId = "replay", BehaviorId = "visibility";
     std::array<PluginFile,3> Files{{

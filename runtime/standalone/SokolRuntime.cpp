@@ -17,6 +17,7 @@
 #include <thread>
 
 #if defined(_WIN32)
+#include "NativeCadence.h"
 #include <windows.h>
 #endif
 
@@ -35,6 +36,7 @@ public:
 #endif
     }
     void Wait(std::chrono::milliseconds delay) noexcept {
+        ProfileScope profileWait(FramePhase::Wait);
 #if defined(_WIN32)
         if (Arm(static_cast<double>(delay.count()) / 1000) && WaitForSingleObject(timer_,INFINITE) == WAIT_OBJECT_0) {
             return;
@@ -46,6 +48,7 @@ public:
 #if defined(_WIN32)
     // Return to the native message pump immediately on input or resize.
     bool WaitForDeadline(double seconds) noexcept {
+        ProfileScope profileWait(FramePhase::Wait);
         if (Arm(seconds)) {
             const auto wait=MsgWaitForMultipleObjectsEx(1,&timer_,INFINITE,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
             if (wait!=WAIT_FAILED) {return wait==WAIT_OBJECT_0;}
@@ -77,6 +80,9 @@ struct Runtime {
     const ViewerRunOptions& Options;
     RenderSurface Surface;
     FrameWait Wait;
+#if defined(_WIN32)
+    NativeCadence NativeTicks;
+#endif
     double LastUpdate = 0;
 #if defined(__APPLE__)
     bool DisplayClock = false;
@@ -190,7 +196,11 @@ void SkipSceneFrame(Runtime& runtime, std::chrono::milliseconds delay) {
 #if defined(_WIN32)
     // Sokol calls DXGI Present even when the frame callback returns early.
     // A discard swapchain needs a new copy of the cached image in each buffer.
-    if (runtime.Surface.Texture().id) { Present(runtime); }
+    if (runtime.Surface.Texture().id) {
+        ProfileScope profileCache(FramePhase::CachePresent);
+        Present(runtime);
+        FrameProfile::Submitted(true);
+    }
     if (runtime.State.Options.VSync || delay.count()==0) { return; }
 #endif
     // Metal already gets paced by the display link or obscured-window timer.
@@ -226,18 +236,28 @@ void Frame(void* user) noexcept {
         auto remaining=runtime.Surface.SecondsUntilDue(now);
         // If the scene is due before the next native tick, presenting the
         // cached frame now can delay its replacement by a whole refresh.
-        // Use the smoothed cadence, bounded in case of a long stall. For
-        // longer gaps keep pumping native ticks and presenting the cache.
-        const double nextTick=std::min(sapp_frame_duration(),.05);
+        // Sokol's duration filter resets on a single outlier. Average actual
+        // callback intervals so an early return cannot force a redundant blit.
+        const double nextTick=runtime.NativeTicks.Observe(now);
         if (!runtime.State.Options.VSync || remaining<=nextTick) {
             while (remaining>0 && !runtime.Stop()) {
                 if (!runtime.Wait.WaitForDeadline(std::min(remaining,.008))) {
-                    // A synchronous SendMessage wakes the wait without posting
-                    // any input. Peek services it and leaves queued events for
-                    // Sokol. Only a return to its pump needs a cached blit.
+                    // Service synchronous queries and dispatch one pending pointer
+                    // move or leave through Sokol's own window procedure. Returning from
+                    // Frame for every move would present the cache and, with
+                    // VSync, can cost a whole refresh just before the deadline.
+                    // Leave other events (including resize/quit) to the outer pump.
                     MSG message{};
-                    if (PeekMessageW(&message,nullptr,0,0,PM_NOREMOVE) ||
-                        sapp_width()!=width || sapp_height()!=height || sapp_dpi_scale()!=dpi) {
+                    bool pump=PeekMessageW(&message,nullptr,0,0,PM_NOREMOVE)!=0;
+                    const auto type=message.message;
+                    if (pump && (type==WM_MOUSEMOVE || type==WM_MOUSELEAVE) &&
+                        message.hwnd==sapp_win32_get_hwnd() && PeekMessageW(&message,message.hwnd,type,type,PM_REMOVE)) {
+                        // WM_QUIT bypasses the filter, including on a nested send.
+                        if (message.message==WM_QUIT) {PostQuitMessage(static_cast<int>(message.wParam));}
+                        else {DispatchMessageW(&message);pump=false;}
+                    }
+                    if (runtime.Stop()) {sapp_quit();return;}
+                    if (pump || sapp_width()!=width || sapp_height()!=height || sapp_dpi_scale()!=dpi) {
                         SkipSceneFrame(runtime,std::chrono::milliseconds(0));
                         return;
                     }
@@ -262,25 +282,32 @@ void Frame(void* user) noexcept {
         if (!runtime.Surface.Due(cadence)) {SkipSceneFrame(runtime,std::chrono::milliseconds(1));return;}
         const auto elapsed=now-runtime.LastUpdate;runtime.LastUpdate=now;
         const ViewerFrameInfo info{runtime.Frames,std::isfinite(elapsed) ? std::clamp(elapsed,0.0,0.25) : 0.0,width,height};
-        if (runtime.Options.AdvanceCameraEffects) { runtime.State.World.MainCamera.Effects.Advance(info.DeltaTimeSeconds); }
-        if (runtime.Options.AdvanceAnimations) { runtime.State.World.UpdateAnimations(info.DeltaTimeSeconds); }
-        runtime.State.World.AdvanceAtmosphere(info.DeltaTimeSeconds);
-        runtime.State.World.AdvanceWater(info.DeltaTimeSeconds);
+        {
+            ProfileScope simulation(FramePhase::Simulation);
+            if (runtime.Options.AdvanceCameraEffects) { runtime.State.World.MainCamera.Effects.Advance(info.DeltaTimeSeconds); }
+            if (runtime.Options.AdvanceAnimations) { runtime.State.World.UpdateAnimations(info.DeltaTimeSeconds); }
+            runtime.State.World.AdvanceAtmosphere(info.DeltaTimeSeconds);
+            runtime.State.World.AdvanceWater(info.DeltaTimeSeconds);
+        }
         if (runtime.Options.OnFrame) {
             ProfileScope profileCallback(FramePhase::Callback);
             try { runtime.Options.OnFrame(runtime.Facade,info); }
             catch (...) { runtime.Capture(ErrorCode::CallbackFailure,"Handle exceptions inside OnFrame or return control without throwing."); }
         }
         if (runtime.Stop()) { sapp_quit(); return; }
-        if (runtime.Options.AdvanceCloth && runtime.State.World.HasGarmentDynamics()) {
-            runtime.State.World.UpdateCloth(info.DeltaTimeSeconds);
-        }
-        if (runtime.Options.AdvanceParticles && runtime.State.World.HasParticleEffects()) {
-            runtime.State.World.UpdateParticles(info.DeltaTimeSeconds);
+        {
+            ProfileScope simulation(FramePhase::Simulation);
+            if (runtime.Options.AdvanceCloth && runtime.State.World.HasGarmentDynamics()) {
+                runtime.State.World.UpdateCloth(info.DeltaTimeSeconds);
+            }
+            if (runtime.Options.AdvanceParticles && runtime.State.World.HasParticleEffects()) {
+                runtime.State.World.UpdateParticles(info.DeltaTimeSeconds);
+            }
         }
         const bool submitted=runtime.Surface.Render(runtime.State.World,cadence,runtime.Options.FrameLimit != 0 || bool(runtime.Options.OnFrame),runtime.State.Options.ClearColor);
         if (!submitted) {SkipSceneFrame(runtime,std::chrono::milliseconds(8));return;}
         Present(runtime);
+        FrameProfile::Submitted(false);
         ++runtime.Frames;
         if (runtime.Options.OnSubmitted) {
             try { runtime.Options.OnSubmitted(); }

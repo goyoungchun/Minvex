@@ -74,13 +74,17 @@ void EditorUI::ImportPreview() {
             ImGui::TreePop();
         }
         if (changed) {CancelPreviewJob();importCandidate_.reset();importError_.reset();}
-        if (ImGui::Button("Refresh Preview")) {RefreshImportPreview(importSettings_);}
+        if (ImGui::Button(importError_ ? "Retry preview":"Refresh Preview")) {RefreshImportPreview(importSettings_);}
         if (!projectRoot_.empty()) {ImGui::Checkbox("Copy source + dependencies into project assets",&copyImport_);if (!copyImport_) {ImGui::TextDisabled("External references: moving the project also requires moving source files.");}}
         else {ImGui::TextDisabled("External references (no project workspace). Quick Open also preserves the originals.");}
         ImGui::Separator();
         ImGui::BeginChild("Import result",{0,-45},ImGuiChildFlags_Borders);
         if (previewJob_) {ImGui::TextWrapped("Importing on the CPU worker... Parsing has no reliable percentage. Cancel discards publication; an active parser finishes privately.");}
-        else if (importError_) {ImGui::TextColored({1,.4f,.35f,1},"Import failed");ImGui::TextWrapped("%s\n%s",importError_->Message.c_str(),importError_->Hint.c_str());}
+        else if (importError_) {
+            ImGui::TextColored({1,.4f,.35f,1},"Import failed");
+            ImGui::TextWrapped("%s\n%s",importError_->Message.c_str(),importError_->Hint.c_str());
+            ImGui::TextWrapped("The current scene is unchanged. Fix the source or adjust the limits, then retry this file.");
+        }
         else if (importCandidate_) {Summary(*importCandidate_);Diagnostics(*importCandidate_);}
         else {ImGui::TextWrapped("Settings changed. Refresh Preview before importing.");}
         ImGui::EndChild();

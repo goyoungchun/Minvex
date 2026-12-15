@@ -1,6 +1,9 @@
 #pragma once
 #include "TransitStreet.h"
 #include "StopVehicle.h"
+#ifdef MINVEX_PROFILE_LAB
+#include "platform/FrameProfiling.h"
+#endif
 
 namespace lab {
 inline ObjectId Car(Scene& scene,Color paint) {
@@ -333,6 +336,9 @@ struct Junction {
     }
     ObjectId district=NoObject;
     void Update(Scene& scene,double fraction=1.) {
+#ifdef MINVEX_PROFILE_LAB
+        lv::detail::ProfileScope update(lv::detail::FramePhase::SceneUpdate);
+#endif
         using Stage=Transit::Stage;
         const bool commit=fraction>=1.;
         auto between=[&](Vec3 a,Vec3 b) {
@@ -434,8 +440,15 @@ struct Junction {
         motor=transit.Departed && !transit.Roads.Vehicles()[0].ArrivalTick;
         signals.Update(scene,transit);
     }
+    void StepTransit() {
+        if (tick!=transit.Tick) return;
+#ifdef MINVEX_PROFILE_LAB
+        lv::detail::ProfileScope simulation(lv::detail::FramePhase::Simulation);
+#endif
+        transit.Step();
+    }
     void Step(Scene& scene) {
-        if (tick==transit.Tick) transit.Step();
+        StepTransit();
         Update(scene);
     }
     double elapsed=0;
@@ -447,7 +460,7 @@ struct Junction {
             elapsed=std::max(0.,elapsed-.1);
         }
         if (elapsed>1e-10 && tick<Transit::EndTick) {
-            if (tick==transit.Tick) transit.Step();
+            StepTransit();
             Update(scene,elapsed/.1);
         }
     }

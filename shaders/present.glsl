@@ -35,11 +35,18 @@ vec3 fxaa(vec2 uv, vec2 pixel, vec3 center) {
     if (high-low<max(.043,high*.125)) {return center;}
     vec2 dir=vec2(-((lnw+lne)-(lsw+lse)),(lnw+lsw)-(lne+lse));
     float reduce=max((lnw+lne+lsw+lse)*.03125,.0078125);
-    dir=clamp(dir/(min(abs(dir.x),abs(dir.y))+reduce),vec2(-8),vec2(8))*pixel;
+    // Bound the span without rotating the edge direction at grazing angles.
+    dir=dir/max(min(abs(dir.x),abs(dir.y))+reduce,length(dir)*.33)*pixel;
     vec3 a=.5*(scene_color(uv-dir/6.0)+scene_color(uv+dir/6.0));
     vec3 b=a*.5+.25*(scene_color(uv-dir*.5)+scene_color(uv+dir*.5));
     float lb=edge_luma(b);
-    return (lb<low || lb>high) ? a:b;
+    // Avoid a discontinuous switch to the full filter on moving thin edges.
+    float strength=.6*smoothstep(max(.043,high*.125),max(.09,high*.25),high-low);
+    float outside=max(low-lb,lb-high);
+    vec3 filtered=mix(center,mix(b,a,smoothstep(0.0,.1*(high-low),outside)),strength);
+    // Suppress isolated subpixel highlights where the edge direction is uncertain.
+    vec3 neighbors=.25*(nw+ne+sw+se);
+    return mix(filtered,neighbors,.18*strength);
 }
 vec3 reinhard(vec3 hdr) {
     hdr=max(hdr,vec3(0));

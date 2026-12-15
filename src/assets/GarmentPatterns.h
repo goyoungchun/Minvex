@@ -50,7 +50,7 @@ struct SkirtCut { float Length, Flare; };
 SkirtCut MeasureSkirt(const ModelAsset& source,float waistWidth,SkirtCut fallback);
 void FinishGarmentMesh(MeshData& mesh,bool smoothSeams = false);
 void FitCloseFabric(MeshData& mesh,const MeshData& body,float gap);
-void ClearLowerPanels(MeshData& mesh,const MeshData& body);
+void ClearLowerPanels(MeshData& mesh,const MeshData& body,float size);
 MeshData FitAuthoredGarment(const GarmentSpec& spec,const GarmentFigure& figure,const ModelAsset& body,
                             const GarmentPattern& pattern,GarmentSimulationMesh* simulation);
 

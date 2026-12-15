@@ -3,7 +3,7 @@
 
 @block vertex_common
 layout(binding=0) uniform mesh_params {
-    mat4 mvp;
+    mat4 view_projection;
     mat4 normal_matrix;
     mat4 model_matrix;
     mat4 shadow_matrix;
@@ -13,7 +13,7 @@ in vec3 normal;
 in vec4 color0;
 in vec2 texcoord0;
 in vec4 tangent;
-out vec3 world_normal;
+centroid out vec3 world_normal;
 out vec3 world_position;
 out vec4 world_tangent;
 out vec4 shadow_position;
@@ -44,11 +44,11 @@ void apply_morph(inout vec4 p,inout vec3 n,inout vec3 t) {
 @include_block vertex_common
 void main() {
     vec4 p=vec4(position,1.0);
-    gl_Position=mvp*p;
-    world_position=(model_matrix*p).xyz;
+    vec4 world=model_matrix*p;
+    gl_Position=view_projection*world;world_position=world.xyz;
     world_normal=mat3(normal_matrix)*normal;
     world_tangent=vec4(mat3(model_matrix)*tangent.xyz,tangent.w*sign(determinant(mat3(model_matrix))));
-    shadow_position=shadow_matrix*p;color=color0;uv=texcoord0;bone_weight=0.0;
+    shadow_position=shadow_matrix*world;color=color0;uv=texcoord0;bone_weight=0.0;
     terrain_local=vec4(normal,position.y);
 }
 @end
@@ -64,9 +64,9 @@ void main() {
         n=abs(d) > 0.00000001 ? (mat3(a,b,c)*normal)/d:linear*normal;
         if (dot(n,n) < 0.00000001) {n=normal;}t=linear*t;handed*=sign(d);
     }
-    gl_Position=mvp*p;world_position=(model_matrix*p).xyz;world_normal=mat3(normal_matrix)*n;
+    vec4 world=model_matrix*p;gl_Position=view_projection*world;world_position=world.xyz;world_normal=mat3(normal_matrix)*n;
     world_tangent=vec4(mat3(model_matrix)*t,handed*sign(determinant(mat3(model_matrix))));
-    shadow_position=shadow_matrix*p;color=color0;uv=texcoord0;
+    shadow_position=shadow_matrix*world;color=color0;uv=texcoord0;
     bone_weight=skin_options.y < 0.0 ? max(max(joint_weights.x,joint_weights.y),max(joint_weights.z,joint_weights.w)):dot(joint_weights,vec4(equal(joint_indices,uvec4(uint(skin_options.y)))));
     if (skin_options.x < .5) {bone_weight=0.0;}
     terrain_local=vec4(n,p.y);
@@ -77,11 +77,11 @@ void main() {
 @include_block morph_common
 void main() {
     vec4 p=vec4(position,1.0);vec3 n=normal,t=tangent.xyz;apply_morph(p,n,t);
-    gl_Position=mvp*p;
-    world_position=(model_matrix*p).xyz;
+    vec4 world=model_matrix*p;
+    gl_Position=view_projection*world;world_position=world.xyz;
     world_normal=mat3(normal_matrix)*n;
     world_tangent=vec4(mat3(model_matrix)*t,tangent.w*sign(determinant(mat3(model_matrix))));
-    shadow_position=shadow_matrix*p;color=color0;uv=texcoord0;bone_weight=0.0;
+    shadow_position=shadow_matrix*world;color=color0;uv=texcoord0;bone_weight=0.0;
     terrain_local=vec4(n,p.y);
 }
 @end
@@ -98,9 +98,9 @@ void main() {
         n=abs(d) > 0.00000001 ? (mat3(a,b,c)*n)/d:linear*n;
         if (dot(n,n) < 0.00000001) {n=normal;}t=linear*t;handed*=sign(d);
     }
-    gl_Position=mvp*p;world_position=(model_matrix*p).xyz;world_normal=mat3(normal_matrix)*n;
+    vec4 world=model_matrix*p;gl_Position=view_projection*world;world_position=world.xyz;world_normal=mat3(normal_matrix)*n;
     world_tangent=vec4(mat3(model_matrix)*t,handed*sign(determinant(mat3(model_matrix))));
-    shadow_position=shadow_matrix*p;color=color0;uv=texcoord0;
+    shadow_position=shadow_matrix*world;color=color0;uv=texcoord0;
     bone_weight=skin_options.y < 0.0 ? max(max(joint_weights.x,joint_weights.y),max(joint_weights.z,joint_weights.w)):dot(joint_weights,vec4(equal(joint_indices,uvec4(uint(skin_options.y)))));
     if (skin_options.x < .5) {bone_weight=0.0;}
     terrain_local=vec4(n,p.y);
@@ -115,7 +115,7 @@ in vec4 instance3;
 void main() {
     mat4 m=mat4(instance0,instance1,instance2,instance3);mat3 linear=mat3(m);
     vec3 a=cross(linear[1],linear[2]),b=cross(linear[2],linear[0]),c=cross(linear[0],linear[1]);float d=dot(linear[0],a);
-    vec4 p=m*vec4(position,1);gl_Position=mvp*p;world_position=p.xyz;
+    vec4 p=m*vec4(position,1);gl_Position=view_projection*p;world_position=p.xyz;
     world_normal=(mat3(a,b,c)*normal)/d;world_tangent=vec4(linear*tangent.xyz,tangent.w*sign(d));
     shadow_position=shadow_matrix*p;color=color0;uv=texcoord0;bone_weight=0.0;
     terrain_local=vec4(normal,position.y);
@@ -203,7 +203,7 @@ layout(binding=7) uniform texture2D ltc_amplitude_texture;
 layout(binding=6) uniform sampler ltc_amplitude_sampler;
 #endif
 #endif
-in vec3 world_normal;
+centroid in vec3 world_normal;
 in vec3 world_position;
 in vec4 world_tangent;
 in vec4 shadow_position;
@@ -566,6 +566,11 @@ void terrain_project(int layer,vec2 p,vec2 dx,vec2 dy,float weight,float strengt
 void main() {
     vec4 albedo=base_color*color;
     vec3 geometric=normalize(world_normal),n=geometric;
+#if MINVEX_PBR
+    // Estimate normal variance before alpha testing or divergent material paths.
+    vec3 nx=dFdx(geometric),ny=dFdy(geometric);
+    float normal_variance=min((dot(nx,nx)+dot(ny,ny))/12.0,.008);
+#endif
     vec3 terrainRelief=vec3(0);
     bool shadowDebug=debug_options.x>9.5 && debug_options.x<13.5;
     bool shadingNormalDebug=debug_options.x>13.5;
@@ -631,15 +636,6 @@ void main() {
             shadow_plane=vec2(sx.z*uy.y-sy.z*ux.y,ux.x*sy.z-uy.x*sx.z)/determinant;
         }
     }
-#if MINVEX_PBR
-    // Integrate the geometric normal variation over the pixel before discard.
-    // Cap the added GGX variance to retain the finish of polished bevels.
-    float variance=0.0;
-    if (pbr_options.z>.5) {
-        vec3 nx=dFdx(geometric),ny=dFdy(geometric);
-        variance=min(.018,.08*(dot(nx,nx)+dot(ny,ny)));
-    }
-#endif
     if (options.x >= 0.0 && albedo.a < options.x) {discard;}
     if (dot(section_plane.xyz,world_position)<section_plane.w ||
         (reflection_clip.y>.5 && world_position.y<reflection_clip.x)) {discard;}
@@ -685,10 +681,9 @@ void main() {
             orm=textureGrad(sampler2D(metallic_roughness_texture,metallic_roughness_sampler),uv,duv1,duv2).rgb;
         }
         float metallic=clamp(pbr_options.x*orm.b,0.0,1.0),roughness=clamp((pbr_options.y*orm.g)*surfaceRoughness,.045,1.0);
-        if (variance>0.0) {
-            float alpha=roughness*roughness;
-            roughness=sqrt(sqrt(min(1.0,alpha*alpha+variance)));
-        }
+        // GGX alpha is roughness squared. Limit broadening to glossy metals.
+        float alpha2=roughness*roughness;
+        roughness=sqrt(sqrt(alpha2*alpha2+metallic*normal_variance*(1.0-smoothstep(.25,.55,roughness))));
         vec3 eye=debug_options.w>.5 ? view_direction.xyz:eye_position.xyz-world_position;
         vec3 v=dot(eye,eye)>.0000001 ? normalize(eye):n;
         vec3 diffuse=albedo.rgb*(1.0-metallic);
@@ -808,27 +803,27 @@ void main() {
 @program lit_simple_mesh_instances instance_vs mesh_simple_lighting_fs
 
 @vs shadow_vs
-layout(binding=0) uniform shadow_params {mat4 light_mvp;mat4 shadow_world;};
+layout(binding=0) uniform shadow_params {mat4 light_view_projection;mat4 shadow_world;};
 in vec3 position;in vec4 color0;in vec2 texcoord0;
 out vec2 shadow_uv;out float shadow_alpha;out vec3 shadow_world_position;
-void main() {gl_Position=light_mvp*vec4(position,1.0);shadow_world_position=(shadow_world*vec4(position,1.0)).xyz;shadow_uv=texcoord0;shadow_alpha=color0.a;}
+void main() {vec4 world=shadow_world*vec4(position,1.0);gl_Position=light_view_projection*world;shadow_world_position=world.xyz;shadow_uv=texcoord0;shadow_alpha=color0.a;}
 @end
 @vs shadow_skin_vs
-layout(binding=0) uniform shadow_params {mat4 light_mvp;mat4 shadow_world;};
+layout(binding=0) uniform shadow_params {mat4 light_view_projection;mat4 shadow_world;};
 @include_block skin_common
 in vec3 position;in vec4 color0;in vec2 texcoord0;
 out vec2 shadow_uv;out float shadow_alpha;out vec3 shadow_world_position;
 void main() {
     vec4 p=vec4(position,1.0);if (skin_options.x > .5) {p=(joint_weights.x*joint_matrices[joint_indices.x]+joint_weights.y*joint_matrices[joint_indices.y]+joint_weights.z*joint_matrices[joint_indices.z]+joint_weights.w*joint_matrices[joint_indices.w])*p;}
-    gl_Position=light_mvp*p;shadow_world_position=(shadow_world*p).xyz;shadow_uv=texcoord0;shadow_alpha=color0.a;
+    vec4 world=shadow_world*p;gl_Position=light_view_projection*world;shadow_world_position=world.xyz;shadow_uv=texcoord0;shadow_alpha=color0.a;
 }
 @end
 @vs shadow_instance_vs
-layout(binding=0) uniform shadow_params {mat4 light_mvp;mat4 shadow_world;};
+layout(binding=0) uniform shadow_params {mat4 light_view_projection;mat4 shadow_world;};
 in vec3 position;in vec4 color0;in vec2 texcoord0;
 in vec4 instance0;in vec4 instance1;in vec4 instance2;in vec4 instance3;
 out vec2 shadow_uv;out float shadow_alpha;out vec3 shadow_world_position;
-void main() {vec4 p=mat4(instance0,instance1,instance2,instance3)*vec4(position,1);gl_Position=light_mvp*p;shadow_world_position=(shadow_world*p).xyz;shadow_uv=texcoord0;shadow_alpha=color0.a;}
+void main() {vec4 p=mat4(instance0,instance1,instance2,instance3)*vec4(position,1);gl_Position=light_view_projection*p;shadow_world_position=p.xyz;shadow_uv=texcoord0;shadow_alpha=color0.a;}
 @end
 @fs shadow_fs
 layout(binding=1) uniform shadow_material {
@@ -852,20 +847,20 @@ void main() {
 
 @vs morph_shadow_vs
 @include_block morph_common
-layout(binding=0) uniform shadow_params {mat4 light_mvp;mat4 shadow_world;};
+layout(binding=0) uniform shadow_params {mat4 light_view_projection;mat4 shadow_world;};
 in vec3 position;in vec4 color0;in vec2 texcoord0;
 out vec2 shadow_uv;out float shadow_alpha;out vec3 shadow_world_position;
-void main() {vec4 p=vec4(position,1);vec3 n=vec3(0,0,1),t=vec3(1,0,0);apply_morph(p,n,t);gl_Position=light_mvp*p;shadow_world_position=(shadow_world*p).xyz;shadow_uv=texcoord0;shadow_alpha=color0.a;}
+void main() {vec4 p=vec4(position,1);vec3 n=vec3(0,0,1),t=vec3(1,0,0);apply_morph(p,n,t);vec4 world=shadow_world*p;gl_Position=light_view_projection*world;shadow_world_position=world.xyz;shadow_uv=texcoord0;shadow_alpha=color0.a;}
 @end
 @vs morph_shadow_skin_vs
-layout(binding=0) uniform shadow_params {mat4 light_mvp;mat4 shadow_world;};
+layout(binding=0) uniform shadow_params {mat4 light_view_projection;mat4 shadow_world;};
 @include_block skin_common
 @include_block morph_common
 in vec3 position;in vec4 color0;in vec2 texcoord0;
 out vec2 shadow_uv;out float shadow_alpha;out vec3 shadow_world_position;
 void main() {
     vec4 p=vec4(position,1.0);vec3 n=vec3(0,0,1),t=vec3(1,0,0);apply_morph(p,n,t);if (skin_options.x > .5) {p=(joint_weights.x*joint_matrices[joint_indices.x]+joint_weights.y*joint_matrices[joint_indices.y]+joint_weights.z*joint_matrices[joint_indices.z]+joint_weights.w*joint_matrices[joint_indices.w])*p;}
-    gl_Position=light_mvp*p;shadow_world_position=(shadow_world*p).xyz;shadow_uv=texcoord0;shadow_alpha=color0.a;
+    vec4 world=shadow_world*p;gl_Position=light_view_projection*world;shadow_world_position=world.xyz;shadow_uv=texcoord0;shadow_alpha=color0.a;
 }
 @end
 @program morph_shadow_mesh morph_shadow_vs shadow_fs

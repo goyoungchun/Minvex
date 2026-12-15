@@ -32,8 +32,27 @@ auto Edit(Function function) -> Result<decltype(function())> {
     }
 }
 }
-std::unique_ptr<EditorDocument::Snapshot> EditorDocument::Capture() const {
-    auto s=std::make_unique<Snapshot>();s->Registry=registry_;s->Library=library_;s->Selection=selection_;s->Revision=revision_;
+void EditorDocument::Snapshot::RestoreTransform(SceneObject& object) noexcept {
+    object.LocalTransform=Local;
+    object.Parent=Parent;
+    object.AttachmentSocket.swap(Socket);
+}
+std::unique_ptr<EditorDocument::Snapshot> EditorDocument::Capture(bool compact, ObjectId edited) const {
+    auto s=std::make_unique<Snapshot>();
+    s->Selection=selection_;
+    s->Revision=revision_;
+    s->Compact=compact;
+    if (compact) {
+        if (edited) {
+            const auto& object=world_.GetObject(edited);
+            s->Local=object.LocalTransform;
+            s->Parent=object.Parent;
+            s->Socket=object.AttachmentSocket;
+            s->Edited=edited;
+        }
+        return s;
+    }
+    s->Registry=registry_;s->Library=library_;
     s->World.objects_=world_.objects_;s->World.userKeys_=world_.userKeys_;s->World.order_=world_.order_;s->World.MainCamera=world_.MainCamera;s->World.Sun=world_.Sun;s->World.Ambient=world_.Ambient;s->World.LocalShadowResolution=world_.LocalShadowResolution;s->World.PointLights=world_.PointLights;s->World.SpotLights=world_.SpotLights;s->World.RectLights=world_.RectLights;
     s->World.panorama_=world_.panorama_;
     s->World.atmosphereSky_=world_.atmosphereSky_;
@@ -45,6 +64,13 @@ std::unique_ptr<EditorDocument::Snapshot> EditorDocument::Capture() const {
     return s;
 }
 void EditorDocument::Restore(std::unique_ptr<Snapshot> s) noexcept {
+    if (s->Compact) {
+        if (s->Edited) s->RestoreTransform(world_.objects_.at(s->Edited));
+        selection_=s->Selection;
+        revision_=s->Revision;
+        dirty_=revision_!=savedRevision_;
+        return;
+    }
     s->World.ReuseParticlePreviewsFrom(world_);
     registry_=std::move(s->Registry);world_=std::move(s->World);library_=std::move(s->Library);selection_=s->Selection;revision_=s->Revision;dirty_=revision_ != savedRevision_;
 }
@@ -52,9 +78,24 @@ void EditorDocument::KeepUndo(std::unique_ptr<Snapshot> s) noexcept {
     s->World.ClearAnimationEventQueues();undo_.push_back(std::move(s));if (undo_.size()>32) {undo_.erase(undo_.begin());}redo_.clear();
 }
 void EditorDocument::ClearHistory() noexcept {undo_.clear();redo_.clear();pendingEdit_.reset();revision_=savedRevision_=nextRevision_=0;}
-template<class Function> auto EditorDocument::Change(Function function) -> Result<decltype(function())> {
+void EditorDocument::PrepareChange(ObjectId transformObject) {
+    auto& before=*pendingEdit_;
+    if (!before.Compact || (transformObject && before.Edited==transformObject)) return;
+    // Promote before a second object or any other kind of mutation. Rebuild
+    // the original group state even if the first drag already moved the object.
+    auto next=Capture(transformObject && !before.Edited,transformObject);
+    if (before.Edited) before.RestoreTransform(next->World.objects_.at(before.Edited));
+    next->Selection=before.Selection;
+    next->Revision=before.Revision;
+    pendingEdit_=std::move(next);
+}
+template<class Function> auto EditorDocument::Change(Function function, ObjectId transformObject) -> Result<decltype(function())> {
     using T=decltype(function());
-    if (pendingEdit_) {auto result=Edit(function);if (!result) {(void)CancelEdit();}return result;}
+    if (pendingEdit_) {
+        auto result=Edit([&]() -> T { PrepareChange(transformObject); return function(); });
+        if (!result) (void)CancelEdit();
+        return result;
+    }
     return Edit([&]() -> T {
         auto before=Capture();undo_.reserve(undo_.size()+1);
         try {
@@ -64,11 +105,43 @@ template<class Function> auto EditorDocument::Change(Function function) -> Resul
     });
 }
 template<class Function> Result<void> EditorDocument::ChangeAnimation(ObjectId object,Function function) {return Change([&] {function(world_.GetAnimation(object));MarkChanged();});}
-Result<void> EditorDocument::BeginEdit() {return Edit([&] {if (pendingEdit_) {throw std::logic_error("An edit group is already active.");}auto before=Capture();undo_.reserve(undo_.size()+1);pendingEdit_=std::move(before);});}
+Result<void> EditorDocument::BeginEdit() {return BeginGroup(true);}
+Result<void> EditorDocument::BeginGroup(bool allowCompact) {
+    return Edit([&] {
+        if (pendingEdit_) throw std::logic_error("An edit group is already active.");
+        // Preview ticks on dynamic scenes also have to roll back on cancellation.
+        const bool compact=allowCompact && !world_.particles_ && !world_.atmosphereSky_ && !world_.water_
+            && world_.cloths_.empty() && world_.handbags_.empty()
+            && std::none_of(world_.objects_.begin(),world_.objects_.end(),
+                [](const auto& item) {return item.second.Animation.NeedsEvaluation();});
+        undo_.reserve(undo_.size()+1);
+        pendingEdit_=Capture(compact);
+    });
+}
 Result<void> EditorDocument::CommitEdit() {return Edit([&] {if (!pendingEdit_) {throw std::logic_error("No edit group is active.");}if (revision_ != pendingEdit_->Revision) {KeepUndo(std::move(pendingEdit_));}pendingEdit_.reset();});}
 Result<void> EditorDocument::CancelEdit() {return Edit([&] {if (!pendingEdit_) {throw std::logic_error("No edit group is active.");}Restore(std::move(pendingEdit_));world_.ClearAnimationEventQueues();});}
-Result<void> EditorDocument::Undo() {return Edit([&] {if (!CanUndo()) {throw std::logic_error("No committed edit is available to undo.");}auto current=Capture();current->World.ClearAnimationEventQueues();redo_.reserve(redo_.size()+1);redo_.push_back(std::move(current));auto before=std::move(undo_.back());undo_.pop_back();Restore(std::move(before));world_.ClearAnimationEventQueues();});}
-Result<void> EditorDocument::Redo() {return Edit([&] {if (!CanRedo()) {throw std::logic_error("No committed edit is available to redo.");}auto current=Capture();current->World.ClearAnimationEventQueues();undo_.reserve(undo_.size()+1);undo_.push_back(std::move(current));auto after=std::move(redo_.back());redo_.pop_back();Restore(std::move(after));world_.ClearAnimationEventQueues();});}
+Result<void> EditorDocument::Undo() {
+    return Edit([&] {
+        if (!CanUndo()) throw std::logic_error("No committed edit is available to undo.");
+        auto current=Capture(undo_.back()->Compact,undo_.back()->Edited);
+        current->World.ClearAnimationEventQueues();
+        redo_.push_back(std::move(current));
+        Restore(std::move(undo_.back()));
+        undo_.pop_back();
+        world_.ClearAnimationEventQueues();
+    });
+}
+Result<void> EditorDocument::Redo() {
+    return Edit([&] {
+        if (!CanRedo()) throw std::logic_error("No committed edit is available to redo.");
+        auto current=Capture(redo_.back()->Compact,redo_.back()->Edited);
+        current->World.ClearAnimationEventQueues();
+        undo_.push_back(std::move(current));
+        Restore(std::move(redo_.back()));
+        redo_.pop_back();
+        world_.ClearAnimationEventQueues();
+    });
+}
 Result<void> EditorDocument::ClearUndoHistory() {return Edit([&] {if (pendingEdit_) {throw std::logic_error("Finish the active edit before clearing history.");}undo_.clear();redo_.clear();});}
 void EditorDocument::New() {
     world_ = Scene{}; library_.clear(); registry_.Clear(); path_.clear(); selection_ = NoObject; dirty_ = false;
@@ -289,7 +362,7 @@ Result<void> EditorDocument::RenameObject(ObjectId object, std::string name) {
     return Change([&] { world_.SetName(object,std::move(name)); MarkChanged(); });
 }
 Result<void> EditorDocument::SetParent(ObjectId object, ObjectId parent) {
-    return Change([&] { world_.SetParent(object,parent); MarkChanged(); });
+    return Change([&] { world_.SetParent(object,parent); MarkChanged(); },object);
 }
 Result<void> EditorDocument::SetUserKey(ObjectId object, std::string key) {
     return Change([&] {
@@ -299,7 +372,7 @@ Result<void> EditorDocument::SetUserKey(ObjectId object, std::string key) {
     });
 }
 Result<void> EditorDocument::SetTransform(ObjectId object, const Transform& transform) {
-    return Change([&] { world_.SetTransform(object,transform); MarkChanged(); });
+    return Change([&] { world_.SetTransform(object,transform); MarkChanged(); },object);
 }
 Result<void> EditorDocument::SetSharedSkeleton(ObjectId object, SharedSkeletonHandle skeleton) { return Change([&] { world_.SetSharedSkeleton(object, std::move(skeleton)); MarkChanged(); }); }
 Result<void> EditorDocument::SetLeaderPose(ObjectId follower, ObjectId leader) { return Change([&] { world_.SetLeaderPose(follower, leader); MarkChanged(); }); }
@@ -309,7 +382,7 @@ Result<ObjectId> EditorDocument::CreateAttachmentNode(ObjectId parent, std::stri
 Result<void> EditorDocument::AttachToSocket(ObjectId object, ObjectId parent, std::string socket, const Transform& relative) { return Change([&] { world_.AttachToSocket(object, parent, std::move(socket), relative); MarkChanged(); }); }
 Result<void> EditorDocument::DetachFromSocket(ObjectId object, bool keepWorld) { return Change([&] { world_.DetachFromSocket(object, keepWorld); MarkChanged(); }); }
 Result<void> EditorDocument::SetWorldTransform(ObjectId object,const Mat4& world) {
-    return Change([&] {world_.SetWorldTransform(object,world);MarkChanged();});
+    return Change([&] {world_.SetWorldTransform(object,world);MarkChanged();},object);
 }
 Result<void> EditorDocument::SetVisible(ObjectId object, bool visible) {
     return Change([&] { world_.SetVisible(object,visible); MarkChanged(); });

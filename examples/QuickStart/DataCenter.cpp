@@ -1,5 +1,6 @@
 #include "PluginBenchmark.h"
 #include "DataCenterScene.h"
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 
@@ -156,7 +157,7 @@ int main(int argc,char** argv) try {
     std::uint64_t frames=0;
     run.OnFrame=[&](auto&,const auto& f) {
         if (exercise) ui.Exercise(f.FrameNumber);
-        if (benchmark) room.Apply(room.clock.Seek(double(f.FrameNumber)/minvex_examples::TargetFps));
+        if (benchmark) room.Apply(room.clock.Seek(std::fmod(double(f.FrameNumber)/minvex_examples::TargetFps,room.clock.Duration())));
         else if (room.clock.Playing()) room.Apply(room.clock.Advance(exercise?1.:f.DeltaTimeSeconds));
         ui.Refresh();
         ++frames;

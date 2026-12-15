@@ -125,16 +125,23 @@ private:
         std::vector<ModelHandle> Library;
         ObjectId Selection=NoObject;
         std::uint64_t Revision=0;
+        bool Compact=false;
+        ObjectId Edited=NoObject, Parent=NoObject;
+        Transform Local;
+        std::string Socket;
+        void RestoreTransform(SceneObject& object) noexcept;
     };
     std::vector<std::unique_ptr<Snapshot>> undo_,redo_;
     std::unique_ptr<Snapshot> pendingEdit_;
     std::uint64_t revision_=0,savedRevision_=0,nextRevision_=0;
-    std::unique_ptr<Snapshot> Capture() const;
+    std::unique_ptr<Snapshot> Capture(bool compact=false, ObjectId edited=NoObject) const;
+    Result<void> BeginGroup(bool allowCompact);
+    void PrepareChange(ObjectId transformObject);
     void Restore(std::unique_ptr<Snapshot> snapshot) noexcept;
     void MarkChanged() noexcept {revision_=++nextRevision_;dirty_=true;}
     void KeepUndo(std::unique_ptr<Snapshot> snapshot) noexcept;
     void ClearHistory() noexcept;
-    template<class Function> auto Change(Function function) -> Result<decltype(function())>;
+    template<class Function> auto Change(Function function, ObjectId transformObject=NoObject) -> Result<decltype(function())>;
     template<class Function> Result<void> ChangeAnimation(ObjectId object,Function function);
 };
 

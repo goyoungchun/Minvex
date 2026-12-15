@@ -18,6 +18,7 @@ struct material_params_t;
 namespace lv::detail {
 
 class MeshResourceCache;
+struct MeshGeometry;
 struct MeshFallback;
 std::shared_ptr<MeshResourceCache> CreateMeshResourceCache();
 void PruneMeshResourceCache(MeshResourceCache& cache);
@@ -120,20 +121,17 @@ private:
     sg_shader UseShader(const sg_shader_desc* desc, const char* name);
     const sg_shader_desc* ColorShader(bool instanced) const;
     sg_pipeline UsePipeline(const sg_pipeline_desc& desc, const char* name);
-    sg_buffer vertices_{};
-    sg_buffer indices_{};
-    std::vector<std::uint32_t> vertexRemap_;
+    std::shared_ptr<const MeshGeometry> geometry_;
+    const MeshPrimitive* source_=nullptr;
     bool extendedLighting_=false,pbr_=false;
     sg_shader shader_{};
     sg_pipeline pipelines_[2]{};
     sg_pipeline doubleSidedPipelines_[2]{},doubleSidedShadowPipelines_[2]{};
     sg_pipeline blendPipelines_[2][2]{};
     bool doubleSided_=false;
-    sg_buffer morphBuffer_{};sg_view morphView_{};
     std::size_t morphCount_=0,morphVertices_=0;
     void ApplyMorph(std::span<const float> weights) const;
 #if defined(__EMSCRIPTEN__)
-    const MeshPrimitive* webSource_=nullptr;std::vector<std::uint32_t> webRemap_;
     struct WebStream {sg_buffer Buffer{};std::vector<float> Weights;std::vector<Vertex> Vertices;std::uint32_t Frame=UINT32_MAX;};
     mutable std::map<std::pair<ObjectId,JointId>,WebStream> webStreams_;
     sg_buffer WebDeformation(const MeshLighting& lighting,std::span<const Mat4> cpuPalette) const;
@@ -144,7 +142,7 @@ private:
     sg_buffer edges_{};
     sg_pipeline wirePipelines_[2]{};
     int edgeIndexCount_=0;
-    std::vector<sg_buffer> lodBuffers_;std::vector<int> lodCounts_;
+    std::vector<int> lodCounts_;
     sg_shader instanceShader_{};sg_pipeline instancePipelines_[2]{};
     sg_shader shadowInstanceShader_{};sg_pipeline shadowInstancePipelines_[2]{};
 };

@@ -356,6 +356,131 @@ void LiveSkyPixels() {
           lv::EstimateQualityResources(h.Quality,telemetry.Quality.Capabilities,h.Scene,h.W,h.H,&estimate).Value().AdditionalBytes==0,
           "reflection attachment residency and reuse match the quality estimate");
 }
+struct WaterFrame {
+    std::vector<std::uint8_t> Pixels;
+    lv::DebugPass Main,Reflection;
+};
+WaterFrame CaptureWater(Host& h) {
+    h.Render();
+    WaterFrame result;
+    result.Pixels=h.Pixels();
+    const auto info=h.Renderer.GetRenderDebugInfo().Value();
+    for (const auto& pass:info.Passes) {
+        if (pass.Name=="Water reflection") result.Reflection=pass;
+        if (pass.Name=="Scene") result.Main=pass;
+    }
+    return result;
+}
+void SetWaterCamera(lv::Camera& camera) {
+    camera.Projection=lv::CameraProjection::Perspective;
+    camera.Position={0,1.8f,8};
+    camera.Target={};
+    camera.VerticalFovRadians=.36f;
+}
+void WaterInstancePixels() {
+    Host h(1280,720);
+    SetWaterCamera(h.Scene.MainCamera);
+    h.Quality=lv::MakeQualityProfile(lv::QualityPreset::Low);
+    h.Quality.Overrides.OnDemand=lv::OnDemandMode::Off;
+    h.Quality.Overrides.TargetFps=0;
+
+    auto cube=Model(lv::MakeCube());
+    auto& paint=cube->Materials.front();
+    paint.DoubleSided=false;
+    paint.Unlit=true;
+    paint.BaseColor={1,.025f,.025f,1};
+    // The center cube is outside the main frustum but visible in the mirror.
+    for (auto position:{lv::Vec3{-2,.8f,-1},lv::Vec3{2,.8f,-1},lv::Vec3{0,2.25f,-3}}) {
+        lv::Transform transform;
+        transform.Position=position;
+        h.Scene.AddModel(cube,transform);
+    }
+    lv::WaterSurface water;
+    water.Animate=false;
+    water.RippleStrength=0;
+    h.Scene.SetWaterSurface(water);
+
+    std::vector<std::uint8_t> reference;
+    for (bool cull:{true,false}) {
+        for (bool instance:{false,true}) {
+            h.Quality.Overrides.FrustumCulling=cull;
+            h.Quality.Overrides.Instancing=instance;
+            h.Renderer.SetQuality(h.Quality,h.Scene).Value();
+            const auto frame=CaptureWater(h);
+            if (reference.empty()) reference=frame.Pixels;
+            const auto changed=Changed(reference,frame.Pixels);
+            const auto& main=frame.Main;
+            const auto& reflection=frame.Reflection;
+            std::printf("Water cull=%d instances=%d main=%llu reflection=%llu changed=%zu\n",
+                cull,instance,static_cast<unsigned long long>(main.Triangles),
+                static_cast<unsigned long long>(reflection.Triangles),changed);
+            Check(reflection.Triangles==36 && reflection.DrawCalls==(instance ? 1u:3u),
+                  "reflection batches all three cubes independently of main visibility");
+            const unsigned visible=cull ? 2:3;
+            Check(main.Triangles==visible*12 && main.DrawCalls==(instance ? 1u:visible),
+                  "main camera keeps its own visible instance batch");
+            Check(changed==0,"water matches individual draws with and without frustum culling");
+        }
+    }
+
+    // Toggle reflection visibility without changing quality or rebuilding the renderer.
+    h.Quality.Overrides.FrustumCulling=true;
+    h.Renderer.SetQuality(h.Quality,h.Scene).Value();
+    const auto wet=CaptureWater(h);
+    const auto wetStats=h.Renderer.GetTelemetry().Value().Optimization;
+    Check(wetStats.InstancedObjects==2 && wetStats.InstanceDraws==1 && wetStats.SavedDrawCalls==1,
+          "reflection statistics do not inflate main view instancing");
+    water.Center.X=1000;
+    h.Scene.SetWaterSurface(water);
+    const auto dry=CaptureWater(h);
+    Check(dry.Reflection.Name.empty() && dry.Main.DrawCalls==1 && dry.Main.Triangles==24,
+          "offscreen water leaves only the main batch");
+    const auto stats=h.Renderer.GetTelemetry().Value().Optimization;
+    Check(stats.InstanceBufferBytes==2*sizeof(lv::Mat4) && stats.InstancedObjects==2,
+          "offscreen water retires the reflection instance buffer");
+    water.Center.X=0;
+    h.Scene.SetWaterSurface(water);
+    const auto restored=CaptureWater(h);
+    Check(restored.Reflection.DrawCalls==1 && restored.Reflection.Triangles==36 &&
+          Changed(wet.Pixels,restored.Pixels)==0 && Changed(reference,restored.Pixels)==0,
+          "returning water restores the reflection batch and its pixels");
+
+    // The two front cubes straddle the 256 px LOD threshold between the
+    // main and mirrored cameras. The rear pair is only visible in the mirror.
+    h.Scene=lv::Scene{};
+    SetWaterCamera(h.Scene.MainCamera);
+    h.Scene.SetWaterSurface(water);
+    auto masked=Model(lv::MakeCube());
+    masked->Materials.front()=paint;
+    masked->Materials.front().AlphaCutoff=.5f;
+    auto& primitive=masked->Meshes.front().Primitives.front();
+    for (auto& vertex:primitive.Geometry.Vertices) vertex.Color[3]=vertex.Position[0]+.5f;
+    // Keep only the front face at LOD1 so a wrong camera choice is observable.
+    primitive.Lods.emplace_back().Indices.assign(primitive.Geometry.Indices.begin(),primitive.Geometry.Indices.begin()+6);
+    for (float side:{-1.f,1.f}) {
+        lv::Transform transform;
+        transform.Position={side*2,.8f,-1};
+        transform.Scale.X=-1;
+        h.Scene.AddModel(masked,transform);
+        transform.Position={side,2.25f,-3};
+        transform.Scale.X=1;
+        h.Scene.AddModel(masked,transform);
+    }
+    h.Quality.Overrides.LodBias=1.55f;
+    h.Quality.Overrides.Instancing=false;
+    h.Renderer.SetQuality(h.Quality,h.Scene).Value();
+    const auto individual=CaptureWater(h);
+    Check(individual.Main.Triangles==24 && individual.Reflection.Triangles==8,
+          "individual draws use LOD0 in the main view and LOD1 in the reflection");
+    h.Quality.Overrides.Instancing=true;
+    h.Renderer.SetQuality(h.Quality,h.Scene).Value();
+    const auto batched=CaptureWater(h);
+    Check(batched.Main.DrawCalls==1 && batched.Main.Triangles==24 &&
+          batched.Reflection.DrawCalls==2 && batched.Reflection.Triangles==8,
+          "reflection separates opposite windings and selects the mirror camera LOD");
+    Check(Changed(individual.Pixels,batched.Pixels)==0,
+          "instanced alpha masks and negative scales match individual draws");
+}
 void WaterPixels() {
     Host h(200,146);
     h.Quality.Overrides.MsaaSamples=2;
@@ -541,6 +666,30 @@ int RunLightingPixels(int argc,char** argv){try{if(argc==2&&std::string_view(arg
     }
     h.Scene.SetTransform(floor,{});h.Scene.SetTransform(cube,t);h.Scene.MainCamera.Position={0,0,6};h.Scene.MainCamera.Up={0,1,0};h.Scene.PointLights[0].Position=point.Position;h.Render();
     const auto atlas=h.Resource("Local shadow atlas");h.Render();Check(h.ShadowCalls()==0&&h.Pixels()==shadow,"unchanged Sun and point shadow maps are reused");
+    auto finish=h.Scene.GetMaterial(cube,0);
+    finish.BaseColor={.8f,.1f,.2f,1};
+    h.Scene.SetMaterial(cube,0,finish);
+    h.Render();
+    const auto painted=h.Pixels();
+    Check(h.ShadowCalls()==0 && Changed(shadow,painted)>100,"first exterior paint override reuses sun and local depth");
+    finish.AlphaCutoff=.5f;
+    h.Scene.SetMaterial(cube,0,finish);
+    h.Render();
+    Check(h.ShadowCalls()>0 && h.Pixels()==painted,"explicit mask rebuild agrees with cached opaque depth");
+    finish.BaseColor[3]=.1f;
+    h.Scene.SetMaterial(cube,0,finish);
+    h.Render();
+    Check(h.ShadowCalls()>0 && Changed(painted,h.Pixels())>100,"changing masked coverage refreshes shadows immediately");
+    h.Scene.ResetMaterial(cube,0);
+    h.Render();
+    Check(h.ShadowCalls()>0 && h.Pixels()==shadow,"resetting masked coverage restores original pixels");
+    finish=h.Scene.GetMaterial(cube,0);
+    finish.BaseColor[0]=.1f;
+    h.Scene.SetMaterial(cube,0,finish);
+    h.Render();
+    h.Scene.ResetMaterial(cube,0);
+    h.Render();
+    Check(h.ShadowCalls()==0 && h.Pixels()==shadow,"removing a paint override preserves cached depth");
     const auto validQuality=h.Renderer.GetQuality().Value();
     h.Scene.PointLights[0].Range=-1;const auto badLight=h.Renderer.SetQuality(h.Quality,h.Scene);h.Scene.PointLights[0].Range=point.Range;
     Check(!badLight&&badLight.Error().Code==lv::ErrorCode::InvalidArgument,"quality application reports invalid lighting as an input error");
@@ -568,6 +717,7 @@ int RunLightingPixels(int argc,char** argv){try{if(argc==2&&std::string_view(arg
     h.Scene.RectLights[0].Width=.2f;h.Render();Check(Energy(h.Pixels())<Energy(area),"rectangle dimensions affect integrated energy");h.Scene.RectLights[0]=rect;h.Quality.Overrides.Pbr=true;auto material=h.Scene.GetMaterial(floor,0);material.Shading=lv::ShadingModel::Pbr;material.MetallicFactor=.8f;material.RoughnessFactor=.15f;h.Scene.SetMaterial(floor,0,material);h.Renderer.SetQuality(h.Quality,h.Scene).Value();h.Render();const auto glossy=h.Pixels();Check(Energy(glossy)>100000,"LTC GGX specular and diffuse paths render in PBR");material.RoughnessFactor=.8f;h.Scene.SetMaterial(floor,0,material);h.Render();Check(Changed(glossy,h.Pixels())>100,"LTC GGX lookup responds to material roughness");Check(h.Resource("Rect LTC matrix").Bytes==64*64*8,"rectangle lookup textures use binary16 coefficients");
     h.Quality.Overrides.OnDemand=lv::OnDemandMode::On;h.Renderer.SetQuality(h.Quality,h.Scene).Value();h.Render(false);Check(!h.Render(false).SceneRendered,"unchanged lighting keeps the On-Demand image");h.Scene.Ambient.Intensity=.1f;Check(h.Render(false).SceneRendered,"ambient edits invalidate On-Demand");h.Scene.RectLights[0].Position.X+=.5f;Check(h.Render(false).SceneRendered,"rectangle edits invalidate On-Demand");h.Scene.PointLights={point};h.Render(false);h.Scene.PointLights[0].Shadow.Enabled=true;Check(h.Render(false).SceneRendered,"local shadow enable invalidates On-Demand");
     CasterVariants(h);}
-    PointFaceBoundaries();PcssAndHdr();PanoramaAndTransparentMeshes();EnvironmentLightingPixels();AtmospherePixels();LiveSkyPixels();WaterPixels();SectionAndIsolationPixels();TerrainSplatPixels();
+    PointFaceBoundaries();PcssAndHdr();PanoramaAndTransparentMeshes();EnvironmentLightingPixels();AtmospherePixels();
+    LiveSkyPixels();WaterPixels();WaterInstancePixels();SectionAndIsolationPixels();TerrainSplatPixels();
 }catch(const std::exception& e){Check(false,e.what());}return Finish();}
 int main(int argc,char** argv){return GraphicsScope([&]{return RunLightingPixels(argc,argv);});}

@@ -206,7 +206,11 @@ private:
 
 // Allow the flat triangles between fitted corners to span curved thighs
 // even when simulation is disabled.
-constexpr float LowerClearance=.0055f;
+constexpr float LowerClearance(float size,bool close=false) {
+    // Grading down pulls wider triangles across a curved surface. Leave
+    // an extra millimetre at their corners to clear the skin between them.
+    return (close ? .003f : .0055f)+.001f*std::clamp(-size,0.f,1.f);
+}
 
 Vec3 FitClearance(Vec3 p,const MeshData& body,std::span<const Vec3> posed,const PatternSurface& surface,float clearance) {
     const auto nearest=surface.Nearest(p);
@@ -830,7 +834,7 @@ MeshData FitSewnPattern(const GarmentSpec& spec,const GarmentPattern& pattern,Ga
         if (simulation) { simulation->Attachments.push_back(hit); }
     }
     if (spec.Fit.FollowBody && GetGarmentRegion(spec.Style)==GarmentRegion::LowerBody) {
-        ClearLowerPanels(render,figure.BodyMesh);
+        ClearLowerPanels(render,figure.BodyMesh,spec.Fit.Size);
     }
     FinishGarmentMesh(render,true);
     return render;
@@ -838,13 +842,13 @@ MeshData FitSewnPattern(const GarmentSpec& spec,const GarmentPattern& pattern,Ga
 
 } // namespace
 
-void ClearLowerPanels(MeshData& mesh,const MeshData& body) {
+void ClearLowerPanels(MeshData& mesh,const MeshData& body,float size) {
     std::vector<Vec3> points;
     points.reserve(body.Vertices.size());
     for (const auto& v:body.Vertices) { points.push_back(Point(v)); }
     const PatternSurface skin(body,points);
     for (auto& v:mesh.Vertices) {
-        const auto q=FitClearance(Point(v),body,points,skin,LowerClearance);
+        const auto q=FitClearance(Point(v),body,points,skin,LowerClearance(size));
         v.Position={q.X,q.Y,q.Z};
     }
 }
@@ -1074,7 +1078,7 @@ MeshData FitAuthoredGarment(const GarmentSpec& spec,const GarmentFigure& figure,
         heelSurface.emplace(bodyMesh,posedBody);
         shoeSurface.emplace(original,sourcePoints);
     }
-    const float clearance=upper || footwear ? .006f : lower && !close ? LowerClearance : .003f;
+    const float clearance=upper || footwear ? .006f : lower ? LowerClearance(spec.Fit.Size,close) : .003f;
     const Vec3 userOffset{spec.OffsetMeters[0],spec.OffsetMeters[1],spec.OffsetMeters[2]};
     constexpr float degrees=std::numbers::pi_v<float>/180;
     const auto rz=spec.RotationDegrees[2]*degrees*.5f;

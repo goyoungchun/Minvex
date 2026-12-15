@@ -248,6 +248,22 @@ void HistoryAndOrthographic() {
     Check(bool(doc.SetWorldTransform(child,moved)) && Near(doc.GetScene().GetWorldTransform(child).Elements[12],moved.Elements[12]),"world-space gizmo edits preserve parent TRS");
     const auto identity=world.InverseAffine()*world;bool invertible=true;for (int i=0;i<16;++i) {invertible&=Near(identity.Elements[i],i%5 == 0 ? 1:0);}Check(invertible,"affine inverse handles translation, rotation, nonuniform and negative scale");
     const auto file=temp.File("History.mvxscene.json");Check(bool(doc.Save(file)) && !doc.IsDirty(),"history savepoint is clean");const auto saved=doc.GetScene().GetObject(child).LocalTransform;
+    doc.BeginEdit().Value();
+    doc.SetTransform(child,t).Value();
+    doc.SetParent(child,lv::NoObject).Value();
+    doc.SetVisible(parent,false).Value();
+    doc.CommitEdit().Value();
+    doc.Undo().Value();
+    Check(!doc.IsDirty() && doc.GetScene().GetObject(child).Parent==parent &&
+        doc.GetScene().GetObject(child).LocalTransform.Matrix().Elements==saved.Matrix().Elements &&
+        doc.GetScene().GetObject(parent).Visible,"mixed group restores state before its first transform");
+    doc.Redo().Value();
+    Check(!doc.GetScene().GetObject(parent).Visible && !doc.GetScene().GetObject(child).Parent,"mixed group redo");
+    doc.Undo().Value();
+    doc.BeginEdit().Value();
+    doc.SetTransform(parent,{}).Value();
+    Check(!doc.SetParent(parent,child) && !doc.IsEditing() && !doc.IsDirty() &&
+        doc.GetScene().GetObject(parent).LocalTransform.Matrix().Elements==t.Matrix().Elements,"cycle rolls back compact group");
     Check(bool(doc.BeginEdit()) && !doc.BeginEdit() && !doc.Save(file),"edit groups reject nesting and save before completion");
     auto edited=saved;edited.Position.X+=2;Check(bool(doc.SetTransform(child,edited)),"group first transform applies");edited.Position.Y+=3;Check(bool(doc.SetTransform(child,edited)) && bool(doc.CommitEdit()) && doc.CanUndo(),"group commits multiple changes as one step");
     Check(bool(doc.Undo()) && !doc.IsDirty() && Near(doc.GetScene().GetObject(child).LocalTransform.Position.X,saved.Position.X),"one undo restores group and savepoint");

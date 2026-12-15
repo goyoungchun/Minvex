@@ -46,7 +46,8 @@ bool EditorUI::SavePluginFile(PluginFile& file, bool saveAs) {
         return !other.empty() && (path.lexically_normal() == other.lexically_normal()
             || std::filesystem::equivalent(path, other, ec));
     };
-    bool inUse = sameFile(Document.Path()) || sameFile(UiDocumentPath());
+    bool inUse = sameFile(Document.Path()) || sameFile(UiDocumentPath()) ||
+        (!projectRoot_.empty() && sameFile(projectRoot_/PluginSettings::Manifest));
     for (const auto& other : pluginDraft_.Files) {
         if (&other != &file && sameFile(other.Path())) inUse = true;
     }
@@ -89,7 +90,12 @@ void EditorUI::PluginPanel() {
             for (const auto& dep : row.Dependencies) ImGui::BulletText("Requires %s", dep.c_str());
         }
     } else ImGui::TextDisabled("No modules registered");
-    ImGui::TextWrapped("Register the enabled modules to apply them. Save each JSON separately. IDs and enabled modules are session settings.");
+    ImGui::TextWrapped("Save each JSON separately. Register enabled modules before applying them.");
+    if (!projectRoot_.empty()) {
+        if (ImGui::Button("Save project plugin settings") && Report(pluginDraft_.SaveProject(projectRoot_)))
+            status_="Saved plugin IDs, enabled modules and relative JSON paths.";
+        ImGui::TextWrapped("Save JSON files inside the project first. Opening a project never runs actions.");
+    }
 
     ImGui::SeparatorText("Scene object");
     const auto selected = Document.Selection();
@@ -107,7 +113,9 @@ void EditorUI::PluginPanel() {
         ImGui::TextUnformatted(file.Label);
         if (ImGui::InputTextMultiline("##source",&file.Text,{-1,ImGui::GetTextLineHeight()*7},
                                       ImGuiInputTextFlags_AllowTabInput)) pluginNeedsRegistration_ = true;
-        if (ImGui::Button("Open...")) {
+        if (!file.Missing().empty())
+            ImGui::TextWrapped("Missing or unreadable: %s",PluginPath(file.Missing()).c_str());
+        if (ImGui::Button(file.Missing().empty()?"Open...":"Reconnect...")) {
             if (auto path = PickPluginFile(file, FilePickerMode::Open)) RequestOpenPlugin(input, *path);
         }
         ImGui::SameLine();
@@ -142,6 +150,7 @@ void EditorUI::PluginPanel() {
     if (ImGui::Button("Register enabled modules")) RegisterPlugins();
     if (pluginNeedsRegistration_) ImGui::TextWrapped("Register changes to enable Apply.");
     for (const auto& file : draft.Files) {
+        if (!file.Missing().empty()) ImGui::BulletText("Reconnect: %s",file.Label);
         if (file.Dirty()) ImGui::BulletText("Unsaved: %s",file.Label);
     }
 

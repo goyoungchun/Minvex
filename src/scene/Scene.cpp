@@ -632,8 +632,14 @@ std::vector<RenderItem> Scene::CollectRenderItems(const std::array<std::uint32_t
     std::unordered_map<ObjectId, State> parents;
     std::vector<const SceneObject*> pending;
     std::vector<RenderItem> result;
+    result.reserve(ids.size());
     const auto evaluate = [&](State state, const SceneObject& object) {
-        const auto local = object.LocalTransform.Matrix();
+        // Scene mutations already validate the TRS. A translated copy needs
+        // neither quaternion normalization nor two general matrix products.
+        const auto& t=object.LocalTransform;
+        const auto& q=t.Rotation;
+        const auto local = q.X==0 && q.Y==0 && q.Z==0 && q.W==1 && t.Scale.X==1 && t.Scale.Y==1 && t.Scale.Z==1
+            ? Mat4::Translation(t.Position) : t.Matrix();
         if (object.AttachmentSocket.empty()) {
             state.World = object.Parent ? state.World * local : local;
         } else {
@@ -649,7 +655,7 @@ std::vector<RenderItem> Scene::CollectRenderItems(const std::array<std::uint32_t
         if (colliderGroups && (!object.Model || !object.Visible || cloths_.contains(id) ||
             !(object.ParticleCollisionGroups & (*colliderGroups)[object.Model->Terrain ? 0 : 1]))) { continue; }
         State state;
-        if (const auto cached = parents.find(id); cached != parents.end()) {
+        if (const auto cached = parents.empty() ? parents.end() : parents.find(id); cached != parents.end()) {
             state = cached->second;
         } else {
             for (auto parent = object.Parent; parent;) {

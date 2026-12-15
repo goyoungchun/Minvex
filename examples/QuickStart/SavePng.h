@@ -13,18 +13,18 @@
 
 namespace capture {
 
-// NativeReadback supplies top-down linear RGBA8. Encode RGB for display,
-// keeping the alpha channel linear and unassociated on both platforms.
+// Encode linear RGB once. Alpha stays linear and unassociated on both platforms.
 inline void SavePng(const std::filesystem::path& path, int width, int height,
-                    std::span<const std::uint8_t> rgba) {
+                    std::span<const std::uint8_t> rgba, bool alreadySrgb=false) {
     if (width<=0 || height<=0 || rgba.size()!=std::uint64_t(width)*height*4 || rgba.size()>UINT32_MAX) {
         throw std::invalid_argument("Unexpected RGBA capture size.");
     }
     const auto encode = [&](std::uint8_t* pixels, bool bgr) {
+        const auto rgb=[&](std::uint8_t c) {return alreadySrgb ? c:SrgbByte(c);};
         for (std::size_t i=0; i<rgba.size(); i+=4) {
-            pixels[i] = SrgbByte(rgba[i+(bgr ? 2 : 0)]);
-            pixels[i+1] = SrgbByte(rgba[i+1]);
-            pixels[i+2] = SrgbByte(rgba[i+(bgr ? 0 : 2)]);
+            pixels[i] = rgb(rgba[i+(bgr ? 2 : 0)]);
+            pixels[i+1] = rgb(rgba[i+1]);
+            pixels[i+2] = rgb(rgba[i+(bgr ? 0 : 2)]);
             pixels[i+3] = rgba[i+3];
         }
     };

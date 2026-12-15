@@ -11,6 +11,9 @@
 #elif defined(__APPLE__)
 #import <Metal/Metal.h>
 #endif
+#if defined(MINVEX_FRAME_PROFILING)
+#include "FrameGpuTrace.h"
+#endif
 
 namespace lv::detail {
 struct GraphicsTelemetry::Impl {
@@ -26,12 +29,24 @@ struct GraphicsTelemetry::Impl {
         bool Pending=false;
         std::uint64_t Generation=0,Serial=0;
         double SubmittedAt=0;
+#if defined(MINVEX_FRAME_PROFILING)
+        FrameGpuTrace Trace;
+#endif
     };
+#if defined(MINVEX_FRAME_PROFILING)
+    // Offscreen submissions can lead the GPU by a whole 600-frame batch.
+    // Allocate once, before timing starts. Never flush to make room for a sample.
+    std::vector<Query> Queries{FrameProfile::Active ? 640u : 4u};
+    std::vector<Query*> Ordered;
+#else
     std::array<Query,4> Queries;
+#endif
     ID3D11DeviceContext* Context=nullptr;
     Query* Active=nullptr;
     std::uint64_t Generation=0,Serial=0,LatestSerial=0;
     bool Timing=false;
+#elif defined(__APPLE__) && defined(MINVEX_FRAME_PROFILING)
+    MetalFrameTrace Trace;
 #endif
     Impl() {
         Hardware.Capabilities=QueryQualityCapabilities();Hardware.Backend=Hardware.Capabilities.Backend;Hardware.ActiveGraphicsDevice=Hardware.Capabilities.GraphicsAvailable;
@@ -56,10 +71,23 @@ struct GraphicsTelemetry::Impl {
             (void)adapter.As(&Adapter);
         }
         Timing=device && Context;
-        for (auto& q:Queries) {
+#if defined(MINVEX_FRAME_PROFILING)
+        Ordered.reserve(Queries.size());
+#endif
+        for (std::size_t i=0;i<Queries.size();++i) {
+            auto& q=Queries[i];
             if (!Timing) {break;}
             D3D11_QUERY_DESC d{D3D11_QUERY_TIMESTAMP_DISJOINT,0};Timing=SUCCEEDED(device->CreateQuery(&d,&q.Disjoint));d.Query=D3D11_QUERY_TIMESTAMP;
             Timing=Timing && SUCCEEDED(device->CreateQuery(&d,&q.Start)) && SUCCEEDED(device->CreateQuery(&d,&q.End));
+#if defined(MINVEX_FRAME_PROFILING)
+            if (!Timing && i>=4) {
+                // Optional diagnostic capacity must not disable the normal ring.
+                Queries.resize(i);
+                Timing=true;
+                break;
+            }
+            if (Timing && FrameProfile::Active) {q.Trace.Initialize(device,Context);}
+#endif
         }
         if (Timing) {Time={std::nullopt,MetricStatus::Unavailable,"D3D11 scene GPU timestamp pending (asynchronous)"};}
 #elif defined(__APPLE__)
@@ -101,36 +129,94 @@ void GraphicsTelemetry::CollectGpu(FrameMonitor& frames) {
     (void)frames;
 #if defined(_WIN32)
     auto& p=*impl_;if (!p.Timing || p.Active) {return;}
+#if defined(MINVEX_FRAME_PROFILING)
+    const auto& ordered=p.Ordered;
+#else
     std::array<Impl::Query*,4> ordered;for (std::size_t i=0;i<ordered.size();++i) {ordered[i]=&p.Queries[i];}
     std::sort(ordered.begin(),ordered.end(),[](const auto* a,const auto* b) {return a->Serial < b->Serial;});
+#endif
     for (auto* query:ordered) {
         auto& q=*query;
         if (!q.Pending) {continue;}
         D3D11_QUERY_DATA_TIMESTAMP_DISJOINT d{};UINT64 start=0,end=0;
         const auto disjoint=p.Context->GetData(q.Disjoint.Get(),&d,sizeof(d),D3D11_ASYNC_GETDATA_DONOTFLUSH);
-        if (disjoint == S_FALSE) {continue;}
-        if (FAILED(disjoint)) {q.Pending=false;if (q.Generation == p.Generation && q.Serial > p.LatestSerial) {p.LatestSerial=q.Serial;p.Time={std::nullopt,MetricStatus::Unavailable,"GPU timestamp read failed"};}continue;}
+        if (disjoint == S_FALSE) {
+#if defined(MINVEX_FRAME_PROFILING)
+            // Same immediate context, oldest first. Retry on the next poll.
+            if (q.Trace.Row) {break;}
+#endif
+            continue;
+        }
+        if (FAILED(disjoint)) {
+#if defined(MINVEX_FRAME_PROFILING)
+            q.Trace.Discard("disjoint_read_failed");
+#endif
+            q.Pending=false;
+            if (q.Generation == p.Generation && q.Serial > p.LatestSerial) {
+                p.LatestSerial=q.Serial;p.Time={std::nullopt,MetricStatus::Unavailable,"GPU timestamp read failed"};
+            }
+            continue;
+        }
         const auto a=p.Context->GetData(q.Start.Get(),&start,sizeof(start),D3D11_ASYNC_GETDATA_DONOTFLUSH),b=p.Context->GetData(q.End.Get(),&end,sizeof(end),D3D11_ASYNC_GETDATA_DONOTFLUSH);
-        if (a == S_FALSE || b == S_FALSE) {continue;}q.Pending=false;
+        if (a == S_FALSE || b == S_FALSE) {continue;}
+        const bool valid=a==S_OK && b==S_OK && !d.Disjoint && d.Frequency && end>=start;
+#if defined(MINVEX_FRAME_PROFILING)
+        if (!valid) {
+            q.Trace.Discard(FAILED(a)||FAILED(b) ? "timestamp_read_failed" :
+                            d.Disjoint ? "disjoint" : "invalid_timestamp");
+        } else if (!q.Trace.Collect(start,end,d.Frequency)) {continue;}
+#endif
+        q.Pending=false;
         if (q.Generation == p.Generation && q.Serial > p.LatestSerial) {
             p.LatestSerial=q.Serial;
-            if (a == S_OK && b == S_OK && !d.Disjoint && d.Frequency && end >= start) {const auto ms=double(end-start)/double(d.Frequency)*1000;p.Time={ms,MetricStatus::Measured,"Asynchronous D3D11 scene GPU timestamps; excludes GUI/presentation"};frames.RecordGpu(q.SubmittedAt,ms);}
+            if (valid) {const auto ms=double(end-start)/double(d.Frequency)*1000;p.Time={ms,MetricStatus::Measured,"Asynchronous D3D11 scene GPU timestamps; excludes GUI/presentation"};frames.RecordGpu(q.SubmittedAt,ms);}
             else {p.Time={std::nullopt,MetricStatus::Unavailable,"Disjoint or invalid GPU timestamp sample discarded"};}
         }
     }
+#if defined(MINVEX_FRAME_PROFILING)
+    std::erase_if(p.Ordered,[](auto* query) {return !query->Pending;});
+#endif
+#elif defined(__APPLE__) && defined(MINVEX_FRAME_PROFILING)
+    impl_->Trace.Collect();
 #endif
 }
 void GraphicsTelemetry::BeginGpu(double now,FrameMonitor& frames) {
     (void)now;
     CollectGpu(frames);
 #if defined(_WIN32)
-    auto& p=*impl_;if (!p.Timing || p.Active) {return;}
-    for (auto& q:p.Queries) {if (!q.Pending) {q.Generation=p.Generation;q.Serial=++p.Serial;q.SubmittedAt=now;p.Active=&q;p.Context->Begin(q.Disjoint.Get());p.Context->End(q.Start.Get());break;}}
+    auto& p=*impl_;
+#if defined(MINVEX_FRAME_PROFILING)
+    if (auto* row=FrameProfile::CurrentRow()) {
+        row->GpuScope="d3d11_scene";
+        row->Missing(!p.Timing ? "queries_unavailable" : p.Active ? "query_active" : "query_pool_full");
+    }
+#endif
+    if (!p.Timing || p.Active) {return;}
+#if defined(MINVEX_FRAME_PROFILING)
+    if (p.Ordered.size()==p.Queries.size()) {return;}
+#endif
+    for (auto& q:p.Queries) {
+        if (q.Pending) {continue;}
+        q.Generation=p.Generation;q.Serial=++p.Serial;q.SubmittedAt=now;p.Active=&q;
+#if defined(MINVEX_FRAME_PROFILING)
+        q.Trace.Begin();
+        p.Ordered.push_back(&q);
+#endif
+        p.Context->Begin(q.Disjoint.Get());p.Context->End(q.Start.Get());
+        break;
+    }
+#elif defined(MINVEX_FRAME_PROFILING) && !defined(__APPLE__)
+    if (auto* row=FrameProfile::CurrentRow()) {row->Missing("unsupported_backend");}
 #endif
 }
 void GraphicsTelemetry::EndGpu() noexcept {
 #if defined(_WIN32)
+#if defined(MINVEX_FRAME_PROFILING)
+    if (FrameProfile::Active) {FrameProfile::Active->Writer=nullptr;}
+#endif
     auto& p=*impl_;if (p.Active) {p.Context->End(p.Active->End.Get());p.Context->End(p.Active->Disjoint.Get());p.Active->Pending=true;p.Active=nullptr;}
+#elif defined(__APPLE__) && defined(MINVEX_FRAME_PROFILING)
+    impl_->Trace.Capture();
 #endif
 }
 void GraphicsTelemetry::ResetGpu() {

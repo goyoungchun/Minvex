@@ -5,6 +5,7 @@
 #include "MeshRenderer.h"
 
 #include <memory>
+#include <functional>
 #include <unordered_map>
 
 namespace lv::detail {
@@ -45,11 +46,13 @@ public:
 
     void Prepare(const Scene& scene);
     void Prepare(const Scene& scene, std::vector<RenderItem> items);
-    void Prepare(const Scene& scene, std::vector<RenderItem> items, const Camera& camera);
+    void Prepare(const Scene& scene, std::vector<RenderItem> items, const Camera& camera,
+                 const Camera* reflection = nullptr);
     std::span<const RenderItem> Items() const noexcept { return items_; }
     void Draw(const Scene& scene, float aspect,const ShadowSampling& shadow={});
     void Draw(const Scene& scene, const Camera& camera, float aspect, const ShadowSampling& shadow,
-              const SkyReflectionSampling& sky = {},SceneColorPhase phase=SceneColorPhase::All,float clipY=0);
+              const SkyReflectionSampling& sky = {},SceneColorPhase phase=SceneColorPhase::All,float clipY=0,
+              const std::function<void()>& afterOpaque={});
     void DrawShadow(const Scene& scene,const Mat4& lightViewProjection,ShaderVec4 radial={},bool append=false);
     void ResetShadowStatistics() noexcept {stats_.LastShadowDrawCalls=stats_.LastShadowTriangles=stats_.LastLocalShadowDrawCalls=stats_.LastLocalShadowTriangles=0;}
     void SetLocalShadowStatistics(std::uint64_t calls,std::uint64_t triangles) noexcept {stats_.LastLocalShadowDrawCalls=calls;stats_.LastLocalShadowTriangles=triangles;}
@@ -83,18 +86,31 @@ private:
     SceneRenderStats stats_;
     RenderSettings settings_;
     DebugOptions debug_;
-    struct BatchKey {MeshRenderer* Mesh;unsigned Lod;bool Mirrored,Shadow;bool operator==(const BatchKey&) const = default;};
-    struct BatchHash {std::size_t operator()(const BatchKey& k) const noexcept {return reinterpret_cast<std::uintptr_t>(k.Mesh)^(k.Lod<<2)^(k.Mirrored ? 1:0)^(k.Shadow ? 2:0);}};
+    enum class BatchPass { Main, Reflection, Shadow };
+    struct BatchKey {
+        MeshRenderer* Mesh;
+        unsigned Lod;
+        bool Mirrored; // Negative model determinant, independent of the camera.
+        BatchPass Pass;
+        bool operator==(const BatchKey&) const = default;
+    };
+    struct BatchHash {
+        std::size_t operator()(const BatchKey& k) const noexcept {
+            return reinterpret_cast<std::uintptr_t>(k.Mesh) ^ (k.Lod<<3) ^
+                   (static_cast<std::size_t>(k.Pass)<<1) ^ static_cast<std::size_t>(k.Mirrored);
+        }
+    };
     struct Batch;
     std::unordered_map<BatchKey,std::unique_ptr<Batch>,BatchHash> batches_;
     std::vector<std::uint8_t> coveredByBatch_;
     std::vector<ObjectInstancingDebugInfo> instancingDiagnostics_;
     float aspect_=1;int height_=720;bool viewportKnown_=false;
-    void PrepareBatches(const Camera& camera);
+    void PrepareBatches(const Camera& camera, const Camera* reflection);
     unsigned Lod(const Camera& camera,const Bounds& bounds,const Mat4& world,std::size_t levels) const;
     void DrawImpl(const Scene& scene,const Camera& camera,const Mat4& viewProjection,bool shadowPass,
                   const ShadowSampling& shadow,ShaderVec4 radial={},const SkyReflectionSampling& sky={},
-                  SceneColorPhase phase=SceneColorPhase::All,float clipY=0);
+                  SceneColorPhase phase=SceneColorPhase::All,float clipY=0,
+                  const std::function<void()>& afterOpaque={});
 };
 
 } // namespace lv::detail

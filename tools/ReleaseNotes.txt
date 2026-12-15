@@ -14,6 +14,12 @@ Native SDK archives contain static libraries, public headers, CMake package conf
 
 The Windows archive filename includes the required MSVC compiler major.minor (for example, MSVC-19.51). Check your compiler with cl /Bv. If the versions differ, select the matching MSVC toolset or build the SDK from this release tag with your compiler.
 
+### Rendering and editing
+
+- Use the High profile for filtered metallic highlights, water reflections and depth-tested atmospheric skies. Changes to opaque paint can reuse cached sun and local shadows.
+- Search large hierarchies and group transform edits in the Editor. Import Preview keeps the current scene available after a missing file or resource limit.
+- Save plugin JSON files inside the project and choose `Save project plugin settings` to retain relative paths, IDs and enabled modules. Register and apply the settings explicitly after opening a project.
+
 ### Static C++ plugins
 
 - Bind CSV or JSON recordings to scene objects and run event-driven actions. The application controls registration, time and shutdown.
