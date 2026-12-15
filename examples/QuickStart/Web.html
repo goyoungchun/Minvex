@@ -17,7 +17,11 @@
 
   const report = error => { document.querySelector('#error').textContent = error.message; };
   try {
-    const viewer = await createViewer({canvas: document.querySelector('canvas'), onError: report});
+    const viewer = await createViewer({
+      canvas: document.querySelector('canvas'),
+      quality: {onDemand: true},
+      onError: report
+    });
     window.addEventListener('pagehide', event => { if (!event.persisted) viewer.dispose(); });
     for (const button of document.querySelectorAll('[data-turn]')) {
       button.disabled = false;

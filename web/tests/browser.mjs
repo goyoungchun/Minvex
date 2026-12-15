@@ -46,6 +46,31 @@ await new Promise(done => server.listen(0, '127.0.0.1', done));
 const url = `http://127.0.0.1:${server.address().port}`;
 const requested = process.env.MINVEX_BROWSERS?.split(',') ?? ['chromium'];
 const testScene = process.env.MINVEX_TEST_WEB_SCENE === '1';
+
+// Install after the viewer has created its WebGL context. Keep both frames
+// inside the page so the test only transfers the number of changed pixels.
+function installPixelChecks() {
+  const canvas = document.querySelector('canvas');
+  const gl = canvas.getContext('webgl2');
+  if (!gl) throw Error('Missing WebGL2 context');
+  window.readCanvas = () => {
+    if (gl.isContextLost()) throw Error('WebGL context lost during readback');
+    const data = new Uint8Array(canvas.width * canvas.height * 4);
+    gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    const code = gl.getError();
+    if (code !== gl.NO_ERROR) throw Error(`WebGL readback error ${code.toString(16)}`);
+    return data;
+  };
+  window.changed = (a, b) => {
+    if (a.length !== b.length) throw Error('Canvas size changed during comparison');
+    let count = 0;
+    for (let i = 0; i < a.length; i += 4) {
+      if (Math.abs(a[i]-b[i]) + Math.abs(a[i+1]-b[i+1]) + Math.abs(a[i+2]-b[i+2]) > 12) ++count;
+    }
+    return count;
+  };
+}
+
 try {
   for (const name of requested) {
     const launch = name === 'firefox' ? firefox.launch({headless: true, firefoxUserPrefs: {'webgl.force-enabled': true, 'gfx.webrender.software': true}}) : chromium.launch({headless: true, channel: name === 'edge' ? 'msedge' : name === 'chromium' ? undefined : 'chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-gpu-sandbox']});
@@ -71,12 +96,11 @@ try {
         viewer.render();
         viewer.setQuality({preset:'medium', shadow:'off', targetFps:0, pbr:true});
         window.check = check;window.expect = expect;
-        const gl = canvas.getContext('webgl2');check(gl, 'WebGL2 context');
-        window.pixels = () => {viewer.render();const data=new Uint8Array(canvas.width*canvas.height*4);gl.readPixels(0,0,canvas.width,canvas.height,gl.RGBA,gl.UNSIGNED_BYTE,data);const code=gl.getError();check(code===gl.NO_ERROR,`WebGL readback error ${code.toString(16)}`);return data;};
-        window.changed = (a,b) => {let n=0;for(let i=0;i<a.length;i+=4) if(Math.abs(a[i]-b[i])+Math.abs(a[i+1]-b[i+1])+Math.abs(a[i+2]-b[i+2])>12) n++;return n;};
+        window.pixels = () => {viewer.render();return readCanvas();};
         check(!crossOriginIsolated, 'Single-thread build must work without COOP/COEP');
         await expect('InvalidState',()=>createViewer({canvas}));
       });
+      await page.evaluate(installPixelChecks);
       if (testScene) {
         await page.evaluate(async () => {
           const {createViewer} = await import('/minvex.js');
@@ -115,16 +139,26 @@ try {
           check(changed(initial, pixels()) === 0, 'A new Viewer inherited the previous C++ scene');
           viewer.dispose();
         });
+        // Bound software rendering cost on CI. The example's 24px side
+        // margins give a 320x180 canvas with both controls in view.
+        await page.setViewportSize({width:368,height:480});
         await page.goto(`${url}/procedural.html`);
         const turn = page.getByRole('button', {name: 'Turn right'});
-        await page.waitForFunction(() => !document.querySelector('[data-turn="right"]').disabled);
-        const canvas = page.locator('canvas');
-        const before = await canvas.evaluate(element => element.toDataURL());
+        const alert = page.getByRole('alert');
+        await page.waitForFunction(() => !document.querySelector('[data-turn="right"]').disabled ||
+          document.querySelector('[role="alert"]').textContent);
+        assert.equal(await alert.textContent(), '');
+        await page.evaluate(installPixelChecks);
+        const before = await page.evaluateHandle(() => readCanvas());
         await turn.click();
-        await page.waitForFunction(initial => document.querySelector('canvas').toDataURL() !== initial, before);
-        assert.equal(await page.getByRole('alert').textContent(), '');
+        // The click handler renders the first step synchronously. Read the
+        // preserved drawing buffer once, without waiting for another rAF.
+        assert.equal(await alert.textContent(), '');
         assert.equal(errors.length,0,errors.join('\n'));
-        console.log(JSON.stringify({browser:name,cppScene:true,contextRestored:true,disposed:true}));
+        const turnPixels = await page.evaluate(initial => changed(initial, readCanvas()), before);
+        await before.dispose();
+        assert.ok(turnPixels > 100, `Turn right changed only ${turnPixels} pixels`);
+        console.log(JSON.stringify({browser:name,cppScene:true,contextRestored:true,disposed:true,turnPixels}));
         continue;
       }
       const rack = {};
