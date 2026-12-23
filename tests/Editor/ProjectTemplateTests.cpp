@@ -1,4 +1,5 @@
 #include "ProjectTemplates.h"
+#include "../../src/core/FileRetry.h"
 #include <minvex/EditorDocument.h>
 
 #include <chrono>
@@ -18,7 +19,9 @@ void Exercise(const fs::path& dir,const fs::path& garments,std::string_view key,
     const auto file=CreateProject(key,dir,garments);
     const auto root=file.parent_path().parent_path();
     const auto moved=dir/("moved "+root.filename().string());
-    fs::rename(root,moved);
+    std::error_code error;
+    detail::RetryFileAccess([&] { fs::rename(root,moved,error); return error.value(); });
+    Check(!error,"Cannot move the created project.");
     EditorDocument doc;
     Require(doc.Open(moved/"scenes"/file.filename()));
     const auto& scene=doc.GetScene();

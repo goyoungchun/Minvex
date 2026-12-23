@@ -101,14 +101,14 @@ std::vector<float> EvaluateBlendWeights(const BlendTreeAsset& tree,float x,float
     result[nearest[0]]=static_cast<float>(1-factor);result[nearest[1]]=static_cast<float>(factor);return result;
 }
 namespace detail {
-PoseBuffer SampleBlendTree(const ModelAsset& model,const BlendTreeAsset& tree,std::span<const float> weights,double phase) {
+PoseBuffer SampleBlendTree(const ModelAsset& model,Rig rig,const BlendTreeAsset& tree,std::span<const float> weights,double phase) {
     PoseBuffer result;double total=0;
-    for (std::size_t i=0;i<weights.size();++i) {if (weights[i]<=0) {continue;}const auto& clip=model.Animations[tree.Description().Samples[i].Clip];auto pose=SampleAnimation(model.Skeleton,&clip,phase*clip.Duration);const auto next=total+weights[i];if (total==0) {result=std::move(pose);}else {result=BlendPoses(model.Skeleton,result,pose,static_cast<float>(weights[i]/next));}total=next;}
+    for (std::size_t i=0;i<weights.size();++i) {if (weights[i]<=0) {continue;}const auto& clip=model.Animations[tree.Description().Samples[i].Clip];auto pose=SampleAnimation(rig,&clip,phase*clip.Duration);const auto next=total+weights[i];if (total==0) {result=std::move(pose);}else {result=BlendPoses(rig,result,pose,static_cast<float>(weights[i]/next));}total=next;}
     return result;
 }
 }
 PoseBuffer EvaluateBlendTree(const ModelAsset& model,const BlendTreeAsset& tree,float x,float y,double phase) {
-    Require(std::isfinite(phase) && phase>=0 && phase<=1,"Normalized tree phase must be in [0,1].");ValidateBlendTree(model,tree);return detail::SampleBlendTree(model,tree,EvaluateBlendWeights(tree,x,y),phase);
+    Require(std::isfinite(phase) && phase>=0 && phase<=1,"Normalized tree phase must be in [0,1].");ValidateBlendTree(model,tree);return detail::SampleBlendTree(model,detail::ValidateRig(model.Skeleton),tree,EvaluateBlendWeights(tree,x,y),phase);
 }
 void AnimationPlayer::PlayBlendTree(BlendTreeHandle tree,bool restart) {
     Require(model_ && tree,"Bind a model and supply a Blend Tree before playing.");ValidateBlendTree(*model_,*tree);

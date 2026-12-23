@@ -5,9 +5,11 @@
 #include <minvex/EditorDocument.h>
 #include <minvex/Terrain.h>
 
+#include <cstdlib>
 #include <limits>
 #include <numbers>
 #include <numeric>
+#include <string_view>
 
 namespace {
 
@@ -1834,56 +1836,80 @@ void LongGarmentPatterns() {
         scene.RemoveObject(worn);
     }
 }
+
+void RejectsInvalidMeasurements() {
+    lv::HumanMeasurements invalid;
+    invalid.HeightCm = std::numeric_limits<float>::quiet_NaN();
+    test::Rejects([&] { lv::MakeHumanModel(lv::HumanPreset::Male, invalid); }, "nonfinite measurements are rejected");
+}
+
+struct Case { const char* Name; void (*Run)(); };
+// Independent simulations. CTest runs interleaved shards of this list in parallel.
+constexpr Case Cases[] = {
+    {"Geometry(Male)", [] { Geometry(lv::HumanPreset::Male); }},
+    {"Geometry(Female)", [] { Geometry(lv::HumanPreset::Female); }},
+    {"Document()", [] { Document(); }},
+    {"WardrobeCatalog()", [] { WardrobeCatalog(); }},
+    {"AuthoredWardrobe()", [] { AuthoredWardrobe(); }},
+    {"ImportedGarmentProportions()", [] { ImportedGarmentProportions(); }},
+    {"LongGarmentPatterns()", [] { LongGarmentPatterns(); }},
+    {"FittedShirtAndSkirt()", [] { FittedShirtAndSkirt(); }},
+    {"StructuredCollars()", [] { StructuredCollars(); }},
+    {"ClothArmIKOrder()", [] { ClothArmIKOrder(); }},
+    {"SeatedSkirtWaistband()", [] { SeatedSkirtWaistband(); }},
+    {"SkirtIgnoresHands()", [] { SkirtIgnoresHands(); }},
+    {"HandbagMovesSkirt()", [] { HandbagMovesSkirt(); }},
+    {"HandbagGripAndRelease()", [] { HandbagGripAndRelease(); }},
+    {"ImportedWearerFit()", [] { ImportedWearerFit(); }},
+    {"SeatedHeelContact(true)", [] { SeatedHeelContact(true); }},
+    {"SeatedHeelContact(false)", [] { SeatedHeelContact(false); }},
+    {"AbdomenEase()", [] { AbdomenEase(); }},
+    {"StaticLowerClearance(Female)", [] { StaticLowerClearance(lv::HumanPreset::Female); }},
+    {"StaticLowerClearance(Male)", [] { StaticLowerClearance(lv::HumanPreset::Male); }},
+    {"LowerBodyEase(Female)", [] { LowerBodyEase(lv::HumanPreset::Female); }},
+    {"LowerBodyEase(Male)", [] { LowerBodyEase(lv::HumanPreset::Male); }},
+    {"LowerBodyEase(Female,{.ThighCm=46,.CalfCm=30})", [] { LowerBodyEase(lv::HumanPreset::Female,{.ThighCm=46,.CalfCm=30}); }},
+    {"LowerBodyEase(Male,{.ThighCm=62,.CalfCm=42})", [] { LowerBodyEase(lv::HumanPreset::Male,{.ThighCm=62,.CalfCm=42}); }},
+    {"HoodieSettling(Male,true)", [] { HoodieSettling(lv::HumanPreset::Male,true); }},
+    {"HoodieSettling(Female,false)", [] { HoodieSettling(lv::HumanPreset::Female,false); }},
+    {"HoodieSettling(Male,true,true)", [] { HoodieSettling(lv::HumanPreset::Male,true,true); }},
+    {"GarmentContacts()", [] { GarmentContacts(); }},
+    {"DenseContactQueries()", [] { DenseContactQueries(); }},
+    {"RenderContactAtSeam()", [] { RenderContactAtSeam(); }},
+    {"ArmIKWithClothing()", [] { ArmIKWithClothing(); }},
+    {"MovingGarmentWithDistantBox()", [] { MovingGarmentWithDistantBox(); }},
+    {"BentLegContact(WideLegJeans)", [] { BentLegContact(lv::GarmentStyle::WideLegJeans); }},
+    {"BentLegContact(WideLegJeans,'baggy-wide-leg-jeans.glb')", [] { BentLegContact(lv::GarmentStyle::WideLegJeans,"baggy-wide-leg-jeans.glb"); }},
+    {"BentLegContact(WideLegJeans,'jogger-sweatpants.glb')", [] { BentLegContact(lv::GarmentStyle::WideLegJeans,"jogger-sweatpants.glb"); }},
+    {"BentLegContact(PleatedSkirt)", [] { BentLegContact(lv::GarmentStyle::PleatedSkirt); }},
+    {"GarmentLayers()", [] { GarmentLayers(); }},
+    {"FitAndPersistence()", [] { FitAndPersistence(); }},
+    {"IndependentOutfitCloth()", [] { IndependentOutfitCloth(); }},
+    {"RefitPreservesClothPins()", [] { RefitPreservesClothPins(); }},
+    {"RejectsInvalidMeasurements()", RejectsInvalidMeasurements},
+};
 } // namespace
 
-int main() {
-    try {
-        Geometry(lv::HumanPreset::Male);
-        Geometry(lv::HumanPreset::Female);
-        Document();
-        WardrobeCatalog();
-        AuthoredWardrobe();
-        ImportedGarmentProportions();
-        LongGarmentPatterns();
-        FittedShirtAndSkirt();
-        StructuredCollars();
-        ClothArmIKOrder();
-        SeatedSkirtWaistband();
-        SkirtIgnoresHands();
-        HandbagMovesSkirt();
-        HandbagGripAndRelease();
-        ImportedWearerFit();
-        SeatedHeelContact(true);
-        SeatedHeelContact(false);
-        AbdomenEase();
-        StaticLowerClearance(lv::HumanPreset::Female);
-        StaticLowerClearance(lv::HumanPreset::Male);
-        LowerBodyEase(lv::HumanPreset::Female);
-        LowerBodyEase(lv::HumanPreset::Male);
-        LowerBodyEase(lv::HumanPreset::Female,{.ThighCm=46,.CalfCm=30});
-        LowerBodyEase(lv::HumanPreset::Male,{.ThighCm=62,.CalfCm=42});
-        HoodieSettling(lv::HumanPreset::Male,true);
-        HoodieSettling(lv::HumanPreset::Female,false);
-        HoodieSettling(lv::HumanPreset::Male,true,true);
-        GarmentContacts();
-        DenseContactQueries();
-        RenderContactAtSeam();
-        ArmIKWithClothing();
-        MovingGarmentWithDistantBox();
-        BentLegContact(lv::GarmentStyle::WideLegJeans);
-        BentLegContact(lv::GarmentStyle::WideLegJeans,"baggy-wide-leg-jeans.glb");
-        BentLegContact(lv::GarmentStyle::WideLegJeans,"jogger-sweatpants.glb");
-        BentLegContact(lv::GarmentStyle::PleatedSkirt);
-        GarmentLayers();
-        FitAndPersistence();
-        IndependentOutfitCloth();
-        RefitPreservesClothPins();
-        lv::HumanMeasurements invalid;
-        invalid.HeightCm = std::numeric_limits<float>::quiet_NaN();
-        test::Rejects([&] { lv::MakeHumanModel(lv::HumanPreset::Male, invalid); }, "nonfinite measurements are rejected");
-    } catch (const std::exception& e) {
-        std::fprintf(stderr, "%s\n", e.what());
-        test::Check(false, "unexpected human model error");
+// Without arguments, run everything. "--shard I N" runs every Nth case from I.
+int main(int argc, char** argv) {
+    std::size_t first = 0, step = 1;
+    if (argc == 4 && std::string_view(argv[1]) == "--shard") {
+        first = std::strtoul(argv[2], nullptr, 10);
+        step = std::strtoul(argv[3], nullptr, 10);
+    }
+    if (argc != 1 && (argc != 4 || step == 0 || first >= step || first >= std::size(Cases))) {
+        std::fprintf(stderr, "Usage: minvex_human_tests [--shard INDEX COUNT]\n");
+        return 2;
+    }
+    for (auto i = first; i < std::size(Cases); i += step) {
+        const auto start = std::chrono::steady_clock::now();
+        try { Cases[i].Run(); }
+        catch (const std::exception& e) {
+            std::fprintf(stderr, "%s: %s\n", Cases[i].Name, e.what());
+            test::Check(false, "unexpected human model error");
+        }
+        const std::chrono::duration<double> elapsed = std::chrono::steady_clock::now() - start;
+        std::printf("%8.2f s  %s\n", elapsed.count(), Cases[i].Name);
     }
     return test::Finish();
 }

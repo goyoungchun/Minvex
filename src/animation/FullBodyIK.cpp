@@ -1,5 +1,6 @@
 #include <minvex/Asset.h>
 #include <minvex/Skeleton.h>
+#include "AnimationEvaluation.h"
 
 #include <algorithm>
 #include <cmath>
@@ -129,8 +130,12 @@ void AnimationPlayer::SetFullBodyIK(const FullBodyIK& rig) {
     fullBodyIK_=std::make_shared<const FullBodyIK>(rig);
 }
 
-FullBodyIKResult SolveFullBodyIK(const SkeletonAsset& sk,const PoseBuffer& input,const FullBodyIK& rig) {
-    auto pose=ComposePose(sk,input);
+FullBodyIKResult SolveFullBodyIK(const SkeletonAsset& skeleton,const PoseBuffer& input,const FullBodyIK& rig) {
+    return detail::SolveFullBodyIK(detail::ValidateRig(skeleton),input,rig);
+}
+FullBodyIKResult detail::SolveFullBodyIK(Rig bound,const PoseBuffer& input,const FullBodyIK& rig) {
+    const auto& sk=bound.Skeleton;
+    auto pose=ComposePose(bound,input);
     Validate(sk,rig);
     FullBodyIKResult result{input};
     auto current=input;
@@ -140,7 +145,7 @@ FullBodyIKResult SolveFullBodyIK(const SkeletonAsset& sk,const PoseBuffer& input
     std::vector<Gradient> gradients;
     double bestCost=std::numeric_limits<double>::infinity();
     for (unsigned pass=0;pass<=rig.Iterations;++pass) {
-        if (pass) { pose=ComposePose(sk,current); }
+        if (pass) { pose=ComposePose(bound,current); }
         const auto point=[&](JointId id){return pose.Global[id].TransformPoint({});};
         std::ranges::fill(turns,Vec3{});
         std::ranges::fill(counts,0u);

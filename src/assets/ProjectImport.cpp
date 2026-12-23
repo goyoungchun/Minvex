@@ -1,11 +1,9 @@
 #include "ImportCommon.h"
+#include "../core/FileRetry.h"
 #include <atomic>
 #include <chrono>
 #include <algorithm>
 #include <sstream>
-#if defined(_WIN32)
-#include <thread>
-#endif
 
 namespace lv {
 namespace {
@@ -15,20 +13,9 @@ bool Within(const std::filesystem::path& parent,const std::filesystem::path& fil
 }
 void Publish(const std::filesystem::path& staging,const std::filesystem::path& destination) {
     if (std::filesystem::exists(destination)) {throw ImportError(ImportErrorCode::Io,"Refusing to overwrite an existing imported package.");}
-#if defined(_WIN32)
     std::error_code error;
-    for (unsigned attempt=0;attempt<6;++attempt) {
-        std::filesystem::rename(staging,destination,error);if (!error) {return;}
-        // Antivirus/indexer opens can briefly deny a directory rename after copying.
-        // Permanent permission errors still surface within 310 ms; never delete the destination.
-        std::error_code probe;
-        if (attempt == 5 || (error.value()!=5 && error.value()!=32 && error.value()!=33) || std::filesystem::exists(destination,probe)) {break;}
-        std::this_thread::sleep_for(std::chrono::milliseconds(10u<<attempt));
-    }
-    throw std::filesystem::filesystem_error("Cannot publish imported package",staging,destination,error);
-#else
-    std::filesystem::rename(staging,destination);
-#endif
+    detail::RetryFileAccess([&] {std::filesystem::rename(staging,destination,error);return error.value();});
+    if (error) {throw std::filesystem::filesystem_error("Cannot publish imported package",staging,destination,error);}
 }
 struct Staging {
     std::filesystem::path Parent,Path;

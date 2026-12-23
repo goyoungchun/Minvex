@@ -131,7 +131,7 @@ void TestFailuresAndLimits() {
     failure(Replace(Replace(Read(Fixture("Sparse.gltf")), "\"asset\":", "\"skins\":[{\"joints\":[0]}],\"asset\":"), "\"mesh\": 0", "\"mesh\":0,\"skin\":0"), lv::ImportErrorCode::InvalidData, "skinned mesh requires joint attributes");
     failure(Replace(json, "\"asset\":", "\"extensionsRequired\":[\"KHR_draco_mesh_compression\"],\"asset\":"), lv::ImportErrorCode::UnsupportedFeature, "unsupported required extension is explicit");
     failure(Replace(json, "\"attributes\":", "\"mode\":1,\"attributes\":"), lv::ImportErrorCode::UnsupportedFeature, "line primitives are explicitly unsupported");
-    failure(Replace(json, "\"index\": 0", "\"index\":0,\"texCoord\":1"), lv::ImportErrorCode::UnsupportedFeature, "unsupported texture coordinate set is explicit");
+    failure(Replace(json, "\"index\": 0", "\"index\":0,\"texCoord\":1"), lv::ImportErrorCode::InvalidData, "missing texture coordinate set is explicit");
     auto glb = Read(Fixture("SharedBox.glb"));
     glb.resize(20);
     Write(temp.File("short.glb"), glb);
@@ -202,6 +202,9 @@ void TestCompatibility() {
     Rejects([&] {lv::ValidateModel(*invalid);},"common validation catches a foreign material before GPU upload");
     const auto fbx=registry.LoadModel(Fixture("Compatibility.fbx"));const auto rig=lv::InspectModel(*fbx);
     Check(fbx->Format == lv::AssetFormat::Fbx && rig.Skins == 1 && rig.Bones == 2 && rig.Animations == 1 && rig.Indices == 6,"FBX mesh, hierarchy, two-bone skin and animation layer import");
+    Check(fbx->Meshes[0].Primitives[0].Geometry.Vertices.size() == 4,"FBX triangles share the identical corners of a quad");
+    const auto progressive=registry.LoadModel(Fixture("MorphProgressive.fbx"));
+    Check(progressive->Meshes[0].Primitives[0].Geometry.Vertices.size() == progressive->Meshes[0].Primitives[0].Geometry.Indices.size(),"morphed FBX meshes keep the vertex count stored in saved scenes");
     Check(fbx->Materials[0].BaseColorTexture && fbx->Dependencies.size() == 2,"FBX external PNG texture is decoded and tracked as a dependency");
     Check(Near(fbx->ModelBounds.Min.X,1.5f) && Near(fbx->ModelBounds.Max.X,2.5f) && Near(fbx->ModelBounds.Max.Y,.5f),"FBX bind matrices preserve transformed mesh placement");
     lv::AnimationPlayer animation;animation.Bind(fbx);animation.Play(0);
@@ -285,10 +288,11 @@ void TestMorphInputs() {
     json=nlohmann::json::parse(Read(Fixture("MorphRibbon.gltf")));json["animations"]=nlohmann::json::array({json["animations"][4]});Write(temp.File("MorphSampleLimit.gltf"),json.dump());lv::ImportSettings limited;limited.MaxAnimationSamples=5;ImportRejects([&]{assets.LoadModel(temp.File("MorphSampleLimit.gltf"),limited);},lv::ImportErrorCode::ResourceLimit,"morph scalar sample budget reports ResourceLimit");
     auto model=std::make_shared<lv::ModelAsset>(*original);model->Meshes[0].Primitives[0].MorphTargets[0].NormalDeltas={{0,0,1}};Rejects([&]{lv::ValidateModel(*model);},"mismatched morph channel length rejected");
 }
+void TestGltfExtensions();
 int main(int argc,char** argv) {
     try {
         if (argc>1 && std::string_view(argv[1]) == "--compatibility") {TestCompatibility();return Finish();}
-        TestImports();TestWebpTextures();TestFailuresAndLimits();TestLargeIndices();TestCompatibility();TestPbr();TestMorphInputs();
+        TestImports();TestWebpTextures();TestFailuresAndLimits();TestLargeIndices();TestCompatibility();TestPbr();TestMorphInputs();TestGltfExtensions();
         {
             TemporaryDirectory temp;const auto file=temp.File("reimport.gltf");const auto source=Read(Fixture("SharedBox.gltf"));Write(file,source);
             lv::AssetRegistry registry;const auto old=registry.LoadModel(file);Write(file,source+"\n");const auto fresh=registry.ReimportModel(old->Id);

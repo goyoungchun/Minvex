@@ -66,8 +66,9 @@ std::shared_ptr<ModelAsset> ImportObj(const std::filesystem::path& path,const Im
                 if (!settings.GenerateMissingNormals) {ImportInvalid("OBJ has no normals; enable GenerateMissingNormals.");}
                 const auto& a=triangle[0].Position;const auto& b=triangle[1].Position;const auto& c=triangle[2].Position;
                 const float x1=b[0]-a[0],y1=b[1]-a[1],z1=b[2]-a[2],x2=c[0]-a[0],y2=c[1]-a[1],z2=c[2]-a[2];const float nx=y1*z2-z1*y2,ny=z1*x2-x1*z2,nz=x1*y2-y1*x2;const auto length=std::hypot(nx,ny,nz);
-                if (!std::isfinite(length) || length<=0) {ImportInvalid("Degenerate OBJ triangle cannot generate a normal.");}
-                for (auto& vertex:triangle) {vertex.Normal={nx/length,ny/length,nz/length};}
+                if (!std::isfinite(length)) {ImportInvalid("Nonfinite OBJ triangle cannot generate a normal.");}
+                // A zero-area triangle has no direction and draws nothing. Any unit normal keeps the mesh valid.
+                for (auto& vertex:triangle) {if (length==0) {vertex.Normal={0,0,1};}else {vertex.Normal={nx/length,ny/length,nz/length};}}
             }
             for (std::size_t corner=0;corner<3;++corner) {
                 const auto index=shape.mesh.indices[offset+corner];const Key key{index.vertex_index,index.normal_index,index.texcoord_index};

@@ -330,7 +330,8 @@ void ImportValidation() {
     rejects(j,lv::ImportErrorCode::InvalidData,"malformed cubic clip rejected");
     j = original; j["animations"] = Json::array({original["animations"][0]}); j["animations"][0]["channels"].erase(1); j["animations"][0]["samplers"].erase(1);
     j["animations"][0]["samplers"][0]["interpolation"] = "CUBICSPLINE"; j["accessors"][6]["count"] = 1; j["accessors"][6]["max"] = {0};
-    rejects(j,lv::ImportErrorCode::UnsupportedFeature,"valid CUBICSPLINE is rejected explicitly, not silently sampled as linear");
+    Write(temp.File("cubic.gltf"),j.dump()); lv::AssetRegistry cubic;
+    Check(cubic.LoadModel(temp.File("cubic.gltf"))->Animations[0].Tracks[0].Interpolation == lv::AnimationInterpolation::CubicSpline,"valid CUBICSPLINE keeps its interpolation");
     j = original; j["animations"][0]["channels"].push_back(j["animations"][0]["channels"][0]); rejects(j,lv::ImportErrorCode::InvalidData,"duplicate animation target/path rejected");
     j = original; j["accessors"][2]["normalized"] = true; rejects(j,lv::ImportErrorCode::InvalidData,"normalized JOINTS rejected");
     lv::ImportSettings limited; limited.MaxResourceBytes = 1024; lv::AssetRegistry registry;

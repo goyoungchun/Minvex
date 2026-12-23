@@ -1,6 +1,7 @@
 #include <minvex/EditorDocument.h>
 #include <minvex/Terrain.h>
 #include "TestHarness.h"
+#include "../../src/core/FileRetry.h"
 #include "EditorPreferences.h"
 #include "CameraController.h"
 #if MINVEX_TEST_EDITOR_BOX_PREVIEW
@@ -13,6 +14,11 @@
 using namespace test;
 using Json = nlohmann::json;
 namespace {
+void Move(const std::filesystem::path& from,const std::filesystem::path& to) {
+    std::error_code error;
+    lv::detail::RetryFileAccess([&] {std::filesystem::rename(from,to,error);return error.value();});
+    if (error) {throw std::filesystem::filesystem_error("Cannot move the test project",from,to,error);}
+}
 void RoundTrip() {
     TemporaryDirectory temp;
     const auto original = temp.Path/"original";
@@ -54,7 +60,7 @@ void RoundTrip() {
     Check(json["objects"][1]["rotation"].size() == 4,"quaternion serialized without Euler loss");
     Check(bool(doc.Select(instance.Value())) && !doc.IsDirty(),"selection does not dirty document");
     const auto moved = temp.Path/"moved";
-    std::filesystem::rename(original,moved);
+    Move(original,moved);
     lv::EditorDocument reopened; Check(bool(reopened.Open(moved/scenePath.filename())),"relative archive survives moving project directory");
     Check(reopened.GetScene().Size() == 3 && reopened.Assets().size() == 2 && !reopened.IsDirty(),"full Scene and unused library round trip");
     const auto ids = reopened.GetScene().ObjectIds();
@@ -237,7 +243,7 @@ void CompatibilityDocument() {
     Check(bool(reopened.Open(file)) && reopened.Assets().front()->Settings.ImportAnimations && !reopened.Assets().front()->Animations.empty(),"legacy Scene v3 restores default import options");
     const auto project=temp.File("project"),moved=temp.File("moved");std::filesystem::create_directories(project/"scenes");
     const auto copied=lv::CopyModelToProject(preview.Value(),project/"assets");doc.New();Check(bool(doc.CommitImport(copied,true)) && bool(doc.Save(project/"scenes"/"Model.mvxscene.json")),"project copied OBJ saves as relative Scene references");
-    std::filesystem::rename(project,moved);
+    Move(project,moved);
     Check(bool(reopened.Open(moved/"scenes"/"Model.mvxscene.json")) && reopened.GetScene().Size() == 1 && reopened.Assets().front()->Materials[0].BaseColorTexture,"moved project resolves OBJ, MTL and texture references independently");
 }
 }

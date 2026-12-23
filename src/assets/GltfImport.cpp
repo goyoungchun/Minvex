@@ -5,6 +5,7 @@
 #include <src/webp/decode.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -20,8 +21,23 @@ namespace {
 [[noreturn]] void Unsupported(const std::string& message) { throw ImportError(ImportErrorCode::UnsupportedFeature, message); }
 [[noreturn]] void Limit(const std::string& message) { throw ImportError(ImportErrorCode::ResourceLimit, message); }
 
+// All textures of one material sample a single vertex UV, so its set and transform are applied on import.
+struct UvMapping {
+    int Set = 0;
+    double OffsetX = 0, OffsetY = 0, Rotation = 0, ScaleX = 1, ScaleY = 1;
+    bool operator==(const UvMapping&) const = default;
+    bool Transformed() const { return *this != UvMapping{Set}; }
+    std::array<float,2> Apply(std::array<float,2> uv) const {
+        // KHR_texture_transform: scale, rotate counter-clockwise in V-down space, then offset.
+        const double c = std::cos(Rotation), s = std::sin(Rotation), x = uv[0]*ScaleX, y = uv[1]*ScaleY;
+        return {static_cast<float>(c*x+s*y+OffsetX), static_cast<float>(c*y-s*x+OffsetY)};
+    }
+};
+
 struct Context {
     ModelAsset& Model;
+    std::vector<UvMapping> MaterialUv; // By source material; empty without ImportMaterials.
+    bool Quantized = false; // KHR_mesh_quantization
     std::size_t ResourceBytes = 0;
     std::size_t Vertices = 0;
     std::size_t Indices = 0;
@@ -75,13 +91,19 @@ std::vector<std::uint8_t> ReadUri(Context& context, std::string_view uri) {
         context.Reserve(size);
         std::vector<std::uint8_t> bytes;
         bytes.reserve(size);
-        constexpr std::string_view alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        static constexpr auto values = [] {
+            std::array<std::int8_t,256> table{};
+            table.fill(-1);
+            constexpr std::string_view alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            for (std::size_t i = 0; i < alphabet.size(); ++i) { table[static_cast<unsigned char>(alphabet[i])] = static_cast<std::int8_t>(i); }
+            return table;
+        }();
         for (std::size_t i = 0; i < encoded.size(); i += 4) {
             std::uint32_t word = 0;
             for (std::size_t k = 0; k < 4; ++k) {
                 const char c = encoded[i + k];
-                const auto value = alphabet.find(c);
-                if (value == std::string_view::npos && !(c == '=' && i + k >= encoded.size() - padding)) {
+                const auto value = values[static_cast<unsigned char>(c)];
+                if (value < 0 && !(c == '=' && i + k >= encoded.size() - padding)) {
                     Invalid("Invalid base64 resource character or padding.");
                 }
                 word = (word << 6) | (c == '=' ? 0 : static_cast<std::uint32_t>(value));
@@ -120,7 +142,7 @@ bool Fits(std::size_t offset, std::size_t count, std::size_t stride, std::size_t
 void ValidateStorage(const cgltf_data& data, const ImportSettings& settings) {
     for (std::size_t i = 0; i < data.buffer_views_count; ++i) {
         const auto& view = data.buffer_views[i];
-        if (view.has_meshopt_compression) { Unsupported("Meshopt-compressed buffers are not supported in Phase 2."); }
+        if (view.has_meshopt_compression) { Unsupported("Meshopt-compressed buffers are not supported."); }
         if (!view.buffer || !view.buffer->data || view.offset > view.buffer->size || view.size > view.buffer->size - view.offset) {
             Invalid("Buffer view lies outside its loaded buffer.");
         }
@@ -172,14 +194,28 @@ const cgltf_accessor* Attribute(const cgltf_primitive& primitive, cgltf_attribut
     return result;
 }
 
-MeshData ImportGeometry(Context& context, const cgltf_primitive& primitive,std::vector<MorphTarget>& morphs) {
-    if (primitive.type != cgltf_primitive_type_triangles) { Unsupported("Phase 2 supports TRIANGLES primitives only."); }
+bool Signed(const cgltf_accessor& a) { return a.component_type == cgltf_component_type_r_8 || a.component_type == cgltf_component_type_r_16; }
+bool Unsigned(const cgltf_accessor& a) { return a.component_type == cgltf_component_type_r_8u || a.component_type == cgltf_component_type_r_16u; }
+bool Float(const cgltf_accessor& a) { return a.component_type == cgltf_component_type_r_32f && !a.normalized; }
+bool FloatOrNormalized(const cgltf_accessor& a) { return Float(a) || ((Signed(a) || Unsigned(a)) && a.normalized); }
+
+bool ReadFloats(const cgltf_accessor& accessor, std::size_t index, float* values, std::size_t count) {
+    if (!cgltf_accessor_read_float(&accessor, index, values, count)) { return false; }
+    // Signed normalized integers map their lowest value to -1 as well.
+    if (accessor.normalized) { for (std::size_t i = 0; i < count; ++i) { values[i] = std::max(values[i], -1.0f); } }
+    return true;
+}
+
+MeshData ImportGeometry(Context& context, const cgltf_primitive& primitive,const cgltf_material* materials,std::vector<MorphTarget>& morphs) {
+    if (primitive.type != cgltf_primitive_type_triangles) { Unsupported("Only TRIANGLES primitives are supported."); }
     if (primitive.has_draco_mesh_compression) {Unsupported("Draco compression is not supported.");}if (primitive.targets_count>context.Model.Settings.MaxMorphTargets) {Limit("Morph target count exceeds MaxMorphTargets (at most 8).");}
     const auto* position = Attribute(primitive, cgltf_attribute_type_position);
     const auto* normal = Attribute(primitive, cgltf_attribute_type_normal);
     const auto* tangent = Attribute(primitive, cgltf_attribute_type_tangent);
     const auto* color = Attribute(primitive, cgltf_attribute_type_color);
-    const auto* uv = Attribute(primitive, cgltf_attribute_type_texcoord);
+    const auto material = primitive.material ? static_cast<std::size_t>(primitive.material - materials) : context.MaterialUv.size();
+    const auto mapping = material < context.MaterialUv.size() ? context.MaterialUv[material] : UvMapping{};
+    const auto* uv = Attribute(primitive, cgltf_attribute_type_texcoord, mapping.Set);
     const auto* joints = Attribute(primitive,cgltf_attribute_type_joints);
     const auto* weights = Attribute(primitive,cgltf_attribute_type_weights);
     for (std::size_t i=0;i<primitive.attributes_count;++i) {
@@ -191,19 +227,19 @@ MeshData ImportGeometry(Context& context, const cgltf_primitive& primitive,std::
         (joints->component_type != cgltf_component_type_r_8u && joints->component_type != cgltf_component_type_r_16u))) { Invalid("JOINTS_0 requires unsigned byte/short VEC4."); }
     if (weights && (weights->type != cgltf_type_vec4 || !((weights->component_type == cgltf_component_type_r_32f && !weights->normalized) ||
         ((weights->component_type == cgltf_component_type_r_8u || weights->component_type == cgltf_component_type_r_16u) && weights->normalized)))) { Invalid("WEIGHTS_0 requires floats or normalized unsigned byte/short VEC4."); }
-    if (!position || position->type != cgltf_type_vec3 || position->component_type != cgltf_component_type_r_32f) {
-        Invalid("Primitive requires a float VEC3 POSITION accessor.");
+    const auto direction = [&](const cgltf_accessor& a) { return Float(a) || (context.Quantized && Signed(a) && a.normalized); };
+    if (!position || position->type != cgltf_type_vec3 || !(Float(*position) || (context.Quantized && (Signed(*position) || Unsigned(*position))))) {
+        Invalid("Primitive requires a float VEC3 POSITION accessor, or KHR_mesh_quantization integers.");
     }
     const auto count = position->count;
-    if (position->normalized || (normal && normal->normalized)) { Invalid("Float position/normal accessors cannot be normalized."); }
     if (count > context.Model.Settings.MaxVertices - context.Vertices) { Limit("Model exceeds MaxVertices."); }
-    if (normal && (normal->type != cgltf_type_vec3 || normal->component_type != cgltf_component_type_r_32f)) { Invalid("NORMAL must be a float VEC3."); }
-    if (tangent && (tangent->type != cgltf_type_vec4 || tangent->component_type != cgltf_component_type_r_32f || tangent->normalized || tangent->count != count)) {Invalid("TANGENT requires a matching float VEC4 accessor.");}
+    if (normal && (normal->type != cgltf_type_vec3 || !direction(*normal))) { Invalid("NORMAL must be a float VEC3, or KHR_mesh_quantization integers."); }
+    if (tangent && (tangent->type != cgltf_type_vec4 || !direction(*tangent) || tangent->count != count)) {Invalid("TANGENT requires a matching float VEC4 accessor.");}
     if (color && color->type != cgltf_type_vec3 && color->type != cgltf_type_vec4) { Invalid("COLOR_0 must be VEC3 or VEC4."); }
-    if (uv && uv->type != cgltf_type_vec2) { Invalid("TEXCOORD_0 must be VEC2."); }
+    if (uv && uv->type != cgltf_type_vec2) { Invalid("TEXCOORD must be VEC2."); }
     for (const auto* accessor : {color, uv}) {
-        if (accessor && !((accessor->component_type == cgltf_component_type_r_32f && !accessor->normalized) ||
-            ((accessor->component_type == cgltf_component_type_r_8u || accessor->component_type == cgltf_component_type_r_16u) && accessor->normalized))) {
+        if (accessor && !(Float(*accessor) || (Unsigned(*accessor) && accessor->normalized) ||
+            (accessor == uv && context.Quantized && (Signed(*accessor) || Unsigned(*accessor))))) {
             Invalid("Color/UV accessors require floats or normalized unsigned bytes/shorts.");
         }
     }
@@ -215,7 +251,7 @@ MeshData ImportGeometry(Context& context, const cgltf_primitive& primitive,std::
     for (std::size_t i = 0; i < count; ++i) {
         auto& vertex = mesh.Vertices[i];
         if (tangent) {
-            if (!cgltf_accessor_read_float(tangent,i,vertex.Tangent.data(),4)) {Invalid("Cannot decode TANGENT.");}
+            if (!ReadFloats(*tangent,i,vertex.Tangent.data(),4)) {Invalid("Cannot decode TANGENT.");}
             const auto length=std::hypot(double(vertex.Tangent[0]),double(vertex.Tangent[1]),double(vertex.Tangent[2]));
             if (!std::isfinite(length) || length == 0 || (vertex.Tangent[3] != 1 && vertex.Tangent[3] != -1)) {Invalid("TANGENT must have a nonzero direction and handedness +/-1.");}
             for (int k=0;k<3;++k) {vertex.Tangent[k]=static_cast<float>(vertex.Tangent[k]/length);}
@@ -234,10 +270,11 @@ MeshData ImportGeometry(Context& context, const cgltf_primitive& primitive,std::
             for (auto& weight : vertex.Weights) { weight = static_cast<float>(weight/sum); }
         }
         vertex.Color = {1, 1, 1, 1};
-        if (!cgltf_accessor_read_float(position, i, vertex.Position.data(), 3) ||
-            (normal && !cgltf_accessor_read_float(normal, i, vertex.Normal.data(), 3)) ||
+        if (!ReadFloats(*position, i, vertex.Position.data(), 3) ||
+            (normal && !ReadFloats(*normal, i, vertex.Normal.data(), 3)) ||
             (color && !cgltf_accessor_read_float(color, i, vertex.Color.data(), cgltf_num_components(color->type))) ||
-            (uv && !cgltf_accessor_read_float(uv, i, vertex.TexCoord.data(), 2))) { Invalid("Could not decode mesh attributes."); }
+            (uv && !ReadFloats(*uv, i, vertex.TexCoord.data(), 2))) { Invalid("Could not decode mesh attributes."); }
+        if (uv && mapping.Transformed()) { vertex.TexCoord = mapping.Apply(vertex.TexCoord); }
         if (normal) {
             const double length = std::hypot(double(vertex.Normal[0]), double(vertex.Normal[1]), double(vertex.Normal[2]));
             if (!std::isfinite(length) || length == 0) { Invalid("Mesh has an invalid normal."); }
@@ -261,15 +298,15 @@ MeshData ImportGeometry(Context& context, const cgltf_primitive& primitive,std::
         }
     } else { std::iota(mesh.Indices.begin(), mesh.Indices.end(), 0u); }
     if (primitive.material && (primitive.material->pbr_metallic_roughness.base_color_texture.texture || primitive.material->normal_texture.texture || primitive.material->pbr_metallic_roughness.metallic_roughness_texture.texture) && !uv) {
-        Invalid("Textured primitive requires TEXCOORD_0.");
+        Invalid("Textured primitive requires TEXCOORD_" + std::to_string(mapping.Set) + ".");
     }
     for (std::size_t i=0;i<primitive.targets_count;++i) {
         const auto& source=primitive.targets[i];MorphTarget target;target.Name="Target "+std::to_string(i);if (!source.attributes_count) {Invalid("Morph target has no attributes.");}
         for (std::size_t k=0;k<source.attributes_count;++k) {const auto& attribute=source.attributes[k];const auto* accessor=attribute.data;std::vector<Vec3>* values=nullptr;
             if (attribute.index!=0) {Unsupported("Morph attribute sets other than zero are not supported.");}
             if (attribute.type==cgltf_attribute_type_position) {values=&target.PositionDeltas;}else if (attribute.type==cgltf_attribute_type_normal && normal) {values=&target.NormalDeltas;}else if (attribute.type==cgltf_attribute_type_tangent && tangent) {values=&target.TangentDeltas;}else {Invalid("Morph attribute requires a matching POSITION/NORMAL/TANGENT base channel.");}
-            if (!values->empty() || !accessor || accessor->count!=count || accessor->type!=cgltf_type_vec3 || accessor->component_type!=cgltf_component_type_r_32f || accessor->normalized) {Invalid("Morph deltas require matching float VEC3 accessors.");}
-            context.Reserve(count*sizeof(Vec3));values->resize(count);for (std::size_t v=0;v<count;++v) {float delta[3];if (!cgltf_accessor_read_float(accessor,v,delta,3)) {Invalid("Cannot decode morph delta.");}for (auto x:delta) {if (!std::isfinite(x)) {Invalid("Nonfinite morph delta.");}}(*values)[v]={delta[0],delta[1],delta[2]};}
+            if (!values->empty() || !accessor || accessor->count!=count || accessor->type!=cgltf_type_vec3 || !(direction(*accessor) || (context.Quantized && values==&target.PositionDeltas && Signed(*accessor)))) {Invalid("Morph deltas require matching float VEC3 accessors, or KHR_mesh_quantization integers.");}
+            context.Reserve(count*sizeof(Vec3));values->resize(count);for (std::size_t v=0;v<count;++v) {float delta[3];if (!ReadFloats(*accessor,v,delta,3)) {Invalid("Cannot decode morph delta.");}for (auto x:delta) {if (!std::isfinite(x)) {Invalid("Nonfinite morph delta.");}}(*values)[v]={delta[0],delta[1],delta[2]};}
         }morphs.push_back(std::move(target));
     }
     if (!normal) {
@@ -287,8 +324,10 @@ MeshData ImportGeometry(Context& context, const cgltf_primitive& primitive,std::
             const double y = double(ab.Z)*ac.X - double(ab.X)*ac.Z;
             const double z = double(ab.X)*ac.Y - double(ab.Y)*ac.X;
             const double length = std::hypot(x, y, z);
-            if (!std::isfinite(length) || length == 0) { Invalid("Cannot generate a normal for a degenerate triangle."); }
-            a.Normal = b.Normal = c.Normal = {static_cast<float>(x/length), static_cast<float>(y/length), static_cast<float>(z/length)};
+            if (!std::isfinite(length)) { Invalid("Cannot generate a normal for a nonfinite triangle."); }
+            // A zero-area triangle has no direction and draws nothing. Any unit normal keeps the mesh valid.
+            a.Normal = b.Normal = c.Normal = length == 0 ? std::array<float,3>{0, 0, 1} :
+                std::array<float,3>{static_cast<float>(x/length), static_cast<float>(y/length), static_cast<float>(z/length)};
             flat.insert(flat.end(), {a, b, c});
         }
         for (auto& target:morphs) {for (auto* values:{&target.PositionDeltas,&target.NormalDeltas,&target.TangentDeltas}) {if (values->empty()) {continue;}context.Reserve(indexCount*sizeof(Vec3));std::vector<Vec3> expanded;expanded.reserve(indexCount);for (auto index:mesh.Indices) {expanded.push_back((*values)[index]);}*values=std::move(expanded);}}
@@ -339,10 +378,16 @@ void ImportMaterials(Context& context, const cgltf_data& data) {
         material.EmissiveFactor = {source.emissive_factor[0], source.emissive_factor[1], source.emissive_factor[2]};
         if (source.has_emissive_strength) { material.EmissiveStrength = source.emissive_strength.emissive_strength; }
         if (source.occlusion_texture.texture) { material.OcclusionStrength = source.occlusion_texture.scale; }
+        std::optional<UvMapping> uv;
         const auto importTexture = [&](const cgltf_texture_view& view, std::optional<std::size_t>& slot, const char* optionalMap = nullptr) {
             if (!view.texture) { return; }
-            if (view.texcoord != 0 || view.has_transform) {
-                constexpr auto reason = "Material textures require TEXCOORD_0 without KHR_texture_transform.";
+            UvMapping mapping{view.texcoord};
+            if (view.has_transform) {
+                const auto& t = view.transform;
+                mapping = {t.has_texcoord ? t.texcoord : view.texcoord, t.offset[0], t.offset[1], t.rotation, t.scale[0], t.scale[1]};
+            }
+            if (uv && *uv != mapping) {
+                constexpr auto reason = "All textures of a material must share one TEXCOORD set and KHR_texture_transform.";
                 if (!optionalMap) { Unsupported(reason); }
                 model.Warnings.push_back(std::string("Ignored ") + optionalMap + " texture. " + reason);
                 return;
@@ -356,6 +401,7 @@ void ImportMaterials(Context& context, const cgltf_data& data) {
                 model.Warnings.push_back(std::string("Ignored ") + optionalMap + " texture. " + reason);
                 return;
             }
+            uv = mapping;
             const auto imageIndex = cgltf_image_index(&data, selectedImage);
             const auto textureIndex = cgltf_texture_index(&data, view.texture);
             auto& texture = model.Textures[textureIndex];
@@ -438,6 +484,7 @@ void ImportMaterials(Context& context, const cgltf_data& data) {
         importTexture(source.emissive_texture, material.EmissiveTexture, "emissive");
         importTexture(source.occlusion_texture, material.OcclusionTexture, "occlusion");
         model.Materials.push_back(std::move(material));
+        context.MaterialUv.push_back(uv.value_or(UvMapping{}));
     }
     model.Materials.push_back({}); // Default material, used when a primitive omits it.
     model.Materials.back().Shading=ShadingModel::Pbr;
@@ -520,6 +567,15 @@ void ImportNodes(Context& context, const cgltf_data& data) {
 
 }
 
+AnimationInterpolation Interpolation(cgltf_interpolation_type type) {
+    switch (type) {
+    case cgltf_interpolation_type_linear: return AnimationInterpolation::Linear;
+    case cgltf_interpolation_type_step: return AnimationInterpolation::Step;
+    case cgltf_interpolation_type_cubic_spline: return AnimationInterpolation::CubicSpline;
+    default: Unsupported("Unknown animation interpolation.");
+    }
+}
+
 void ImportRig(Context& context, const cgltf_data& data) {
     auto& model = context.Model;
     if (data.skins_count > 256 || data.animations_count > 256) { Limit("At most 256 skins/clips per model are supported."); }
@@ -563,14 +619,25 @@ void ImportRig(Context& context, const cgltf_data& data) {
             const auto& channel = source.channels[k]; const auto* sampler = channel.sampler;
             if (!channel.target_node) { Invalid("Animation channel has no target node."); }
             if (!sampler || !sampler->input || !sampler->output) { Invalid("Animation channel has an incomplete sampler."); }
-            if (sampler->interpolation != cgltf_interpolation_type_linear && sampler->interpolation != cgltf_interpolation_type_step) { Unsupported("CUBICSPLINE animation interpolation is deferred; use STEP or LINEAR."); }
+            const auto interpolation = Interpolation(sampler->interpolation);
+            // CUBICSPLINE stores an in-tangent, a value and an out-tangent for every key.
+            const bool cubic = interpolation == AnimationInterpolation::CubicSpline;
+            const std::size_t parts = cubic ? 3 : 1;
             if (channel.target_path == cgltf_animation_path_type_weights) {
                 const auto node=static_cast<JointId>(cgltf_node_index(&data,channel.target_node));if (!model.Nodes[node].MeshIndex) {Invalid("Morph animation requires a mesh node.");}const auto width=model.Meshes.at(*model.Nodes[node].MeshIndex).MorphWeights.size();const auto& input=*sampler->input;const auto& output=*sampler->output;
-                if (!width || input.type!=cgltf_type_scalar || input.component_type!=cgltf_component_type_r_32f || input.normalized || !input.count || output.type!=cgltf_type_scalar || output.component_type!=cgltf_component_type_r_32f || output.normalized) {Invalid("Morph animation requires float times and flattened scalar weights.");}
-                if (input.count>model.Settings.MaxAnimationSamples/width) {Limit("Morph animation exceeds MaxAnimationSamples.");}if (output.count!=input.count*width) {Invalid("Morph scalar weight sample count differs from target count.");}
-                context.Reserve(input.count*(width+1)*sizeof(float));MorphTrack track;track.Node=node;track.TargetCount=width;track.Interpolation=sampler->interpolation==cgltf_interpolation_type_step ? AnimationInterpolation::Step:AnimationInterpolation::Linear;track.Times.resize(input.count);track.Values.resize(output.count);
+                if (!width || input.type!=cgltf_type_scalar || input.component_type!=cgltf_component_type_r_32f || input.normalized || !input.count || output.type!=cgltf_type_scalar || !FloatOrNormalized(output)) {Invalid("Morph animation requires float times and flattened float or normalized scalar weights.");}
+                if (input.count>model.Settings.MaxAnimationSamples/width) {Limit("Morph animation exceeds MaxAnimationSamples.");}if (output.count!=input.count*width*parts) {Invalid("Morph scalar weight sample count differs from target count.");}
+                context.Reserve(input.count*(width*parts+1)*sizeof(float));MorphTrack track;track.Node=node;track.TargetCount=width;track.Interpolation=interpolation;track.Times.resize(input.count);track.Values.resize(input.count*width);if (cubic) {track.InTangents.resize(track.Values.size());track.OutTangents.resize(track.Values.size());}
                 for (std::size_t key=0;key<input.count;++key) {if (!cgltf_accessor_read_float(&input,key,&track.Times[key],1)) {Invalid("Cannot decode morph times.");}}
-                for (std::size_t key=0;key<output.count;++key) {if (!cgltf_accessor_read_float(&output,key,&track.Values[key],1)) {Invalid("Cannot decode morph weights.");}}
+                for (std::size_t n=0;n<output.count;++n) {
+                    const auto key=n/(width*parts),part=n/width%parts,slot=key*width+n%width;
+                    float value=0;
+                    if (!ReadFloats(output,n,&value,1)) {Invalid("Cannot decode morph weights.");}
+                    if (!cubic || part==1) {track.Values[slot]=value;}
+                    // The first in-tangent and last out-tangent have no segment.
+                    else if (part==0 && key>0) {track.InTangents[slot]=value;}
+                    else if (part==2 && key+1<input.count) {track.OutTangents[slot]=value;}
+                }
                 clip.Duration=std::max(clip.Duration,double(track.Times.back()));clip.MorphTracks.push_back(std::move(track));continue;
             }
             if (channel.target_node->has_matrix) { Invalid("glTF animated nodes must use TRS, not matrix."); }
@@ -582,14 +649,21 @@ void ImportRig(Context& context, const cgltf_data& data) {
             case cgltf_animation_path_type_scale: track.Path = AnimationPath::Scale; break;
             default: Unsupported("Unknown animation channel path.");
             }
-            track.Interpolation = sampler->interpolation == cgltf_interpolation_type_step ? AnimationInterpolation::Step : AnimationInterpolation::Linear;
+            track.Interpolation = interpolation;
             const auto& input = *sampler->input; const auto& output = *sampler->output;
             if (input.type != cgltf_type_scalar || input.component_type != cgltf_component_type_r_32f || input.normalized || !input.count ||
-                output.count != input.count || output.type != (track.Path == AnimationPath::Rotation ? cgltf_type_vec4 : cgltf_type_vec3) || output.component_type != cgltf_component_type_r_32f || output.normalized) { Invalid("Animation requires float scalar times and matching float VEC3/VEC4 values."); }
-            context.Reserve(input.count*(sizeof(float)+sizeof(std::array<float,4>)));
+                output.count/parts != input.count || output.count%parts || output.type != (track.Path == AnimationPath::Rotation ? cgltf_type_vec4 : cgltf_type_vec3) ||
+                !(track.Path == AnimationPath::Rotation ? FloatOrNormalized(output) : Float(output))) { Invalid("Animation requires float scalar times and matching float VEC3 or float/normalized VEC4 values."); }
+            context.Reserve(input.count*(sizeof(float)+parts*sizeof(std::array<float,4>)));
             track.Times.resize(input.count); track.Values.resize(input.count);
+            if (cubic) { track.InTangents.resize(input.count); track.OutTangents.resize(input.count); }
+            const auto width = cgltf_num_components(output.type);
             for (std::size_t key=0;key<input.count;++key) {
-                if (!cgltf_accessor_read_float(&input,key,&track.Times[key],1) || !cgltf_accessor_read_float(&output,key,track.Values[key].data(),cgltf_num_components(output.type))) { Invalid("Cannot read animation samples."); }
+                if (!cgltf_accessor_read_float(&input,key,&track.Times[key],1) ||
+                    !ReadFloats(output,key*parts+(cubic ? 1 : 0),track.Values[key].data(),width) ||
+                    // The first in-tangent and last out-tangent have no segment.
+                    (cubic && key > 0 && !ReadFloats(output,key*parts,track.InTangents[key].data(),width)) ||
+                    (cubic && key+1 < input.count && !ReadFloats(output,key*parts+2,track.OutTangents[key].data(),width))) { Invalid("Cannot read animation samples."); }
             }
             clip.Duration = std::max(clip.Duration,double(track.Times.back()));
             clip.Tracks.push_back(std::move(track));
@@ -622,9 +696,12 @@ std::shared_ptr<ModelAsset> ImportGltf(const std::filesystem::path& path, const 
     for (std::size_t i = 0; i < data->extensions_required_count; ++i) {
         const std::string_view extension = data->extensions_required[i];
         if (extension != "KHR_materials_unlit" && extension != "KHR_materials_emissive_strength" &&
-            extension != "EXT_texture_webp") {
+            extension != "EXT_texture_webp" && extension != "KHR_texture_transform" && extension != "KHR_mesh_quantization") {
             Unsupported(std::string("Unsupported required extension: ") + data->extensions_required[i]);
         }
+    }
+    for (std::size_t i = 0; i < data->extensions_used_count; ++i) {
+        context.Quantized |= std::string_view(data->extensions_used[i]) == "KHR_mesh_quantization";
     }
     if (data->nodes_count > settings.MaxNodes) { Limit("Model exceeds MaxNodes."); }
     std::vector<std::vector<std::uint8_t>> buffers(data->buffers_count);
@@ -648,7 +725,7 @@ std::shared_ptr<ModelAsset> ImportGltf(const std::filesystem::path& path, const 
         if (sourceMesh.name) { mesh.Name = sourceMesh.name; }
         for (std::size_t k = 0; k < sourceMesh.primitives_count; ++k) {
             const auto& primitive = sourceMesh.primitives[k];
-            MeshPrimitive converted;converted.Geometry=ImportGeometry(context,primitive,converted.MorphTargets);converted.MaterialIndex=settings.ImportMaterials ? (primitive.material ? cgltf_material_index(data.get(),primitive.material):data->materials_count):0;converted.HasSkinning=Attribute(primitive,cgltf_attribute_type_joints)!=nullptr;
+            MeshPrimitive converted;converted.Geometry=ImportGeometry(context,primitive,data->materials,converted.MorphTargets);converted.MaterialIndex=settings.ImportMaterials ? (primitive.material ? cgltf_material_index(data.get(),primitive.material):data->materials_count):0;converted.HasSkinning=Attribute(primitive,cgltf_attribute_type_joints)!=nullptr;
             if (sourceMesh.target_names_count && sourceMesh.target_names_count!=converted.MorphTargets.size()) {Invalid("Morph target names/count mismatch.");}for (std::size_t t=0;t<sourceMesh.target_names_count;++t) {converted.MorphTargets[t].Name=sourceMesh.target_names[t];}mesh.Primitives.push_back(std::move(converted));
         }
         if (mesh.Primitives.empty()) { Invalid("Mesh has no primitives."); }

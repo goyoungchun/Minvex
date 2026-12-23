@@ -1,4 +1,4 @@
-#include <minvex/Animation.h>
+#include "AnimationEvaluation.h"
 
 #include <algorithm>
 #include <cmath>
@@ -118,9 +118,12 @@ void Solve(const SkeletonAsset& skeleton,PoseBuffer& pose,const TwoBoneIKTarget&
 } // namespace
 
 PoseBuffer SolveTwoBoneIK(const SkeletonAsset& skeleton,const PoseBuffer& pose,std::span<const TwoBoneIKTarget> targets) {
-    ValidatePoseBuffer(skeleton,pose);
+    return detail::SolveTwoBoneIK(detail::ValidateRig(skeleton),pose,targets);
+}
+PoseBuffer detail::SolveTwoBoneIK(Rig rig,const PoseBuffer& pose,std::span<const TwoBoneIKTarget> targets) {
+    ValidatePoseBuffer(rig,pose);
     auto result=pose;
-    for (const auto& goal:targets) { Solve(skeleton,result,goal); }
+    for (const auto& goal:targets) { Solve(rig.Skeleton,result,goal); }
     return result;
 }
 } // namespace lv

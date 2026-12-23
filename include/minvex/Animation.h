@@ -48,19 +48,21 @@ struct PoseAsset {
     std::vector<PoseJoint> Joints; // Full or partial; missing joints keep the base pose.
 };
 enum class AnimationPath { Translation, Rotation, Scale };
-enum class AnimationInterpolation { Step, Linear };
+enum class AnimationInterpolation { Step, Linear, CubicSpline };
 struct AnimationTrack {
     JointId Joint = NoJoint;
     AnimationPath Path = AnimationPath::Translation;
     AnimationInterpolation Interpolation = AnimationInterpolation::Linear;
     std::vector<float> Times;
     std::vector<std::array<float,4>> Values;
+    std::vector<std::array<float,4>> InTangents, OutTangents; // CubicSpline only: one per key, in value units per second.
 };
 struct MorphTrack {
     JointId Node = NoJoint;
     std::size_t TargetCount = 0;
     AnimationInterpolation Interpolation = AnimationInterpolation::Linear;
     std::vector<float> Times, Values; // Sample-major scalar weights, Times.size()*TargetCount.
+    std::vector<float> InTangents, OutTangents; // CubicSpline only: same layout as Values, per second.
 };
 struct MorphPose { JointId Node = NoJoint; std::vector<float> Weights; };
 inline constexpr std::size_t MaxAnimationEvents = 1024, MaxAnimationEventQueue = 1024;
@@ -217,6 +219,7 @@ AdditivePose MakeAdditivePose(const SkeletonAsset& skeleton, const PoseBuffer& s
 PoseBuffer ApplyAdditivePose(const SkeletonAsset& skeleton, const PoseBuffer& base, const AdditivePose& delta,
     float weight, std::span<const float> jointMask = {});
 
+namespace detail { struct Rig; }
 // CPU-only, copyable instance state, strong immutable ModelHandle ownership.
 // No shared mutable pose or playback state between Scene model instances.
 class AnimationPlayer {
@@ -312,6 +315,7 @@ private:
     void QueueEvents(std::vector<AnimationEventOccurrence> events);
     std::vector<float> EvaluateMorphClip(JointId node, std::optional<std::size_t> clip, double time) const;
     std::vector<float> EvaluateMorphBase(JointId node) const;
+    detail::Rig BoundRig() const;
     PoseBuffer EvaluateClip(std::optional<std::size_t> clip,double time) const;
     PoseBuffer EvaluateBase() const;
     void ValidateBlend(const AnimationBlendState& state) const;

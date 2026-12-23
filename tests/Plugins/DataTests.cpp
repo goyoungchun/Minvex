@@ -43,6 +43,10 @@ void CsvNumbers(const std::filesystem::path& csv) {
         CHECK(!bad && bad.Error().Code == ErrorCode::InvalidData && bad.Error().SourcePath == csv);
         CHECK(bad.Error().Message.find("CSV line 3") != std::string::npos);
     }
+    auto upper = csv;
+    upper.replace_extension(".CSV");
+    Write(upper, "time,x\n0,42\n");
+    CHECK(LoadDataRecording(upper) && LoadDataRecording(upper).Value().front().Values.at("x") == 42);
     Write(csv, "time,x\n1e-,42\n");
     const auto badTime = LoadDataRecording(csv);
     CHECK(!badTime && badTime.Error().Message.find("CSV line 2") != std::string::npos);

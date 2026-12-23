@@ -39,8 +39,9 @@ void ValidateClip(const SkeletonAsset& skeleton,const AnimationClip& clip,const 
 }
 }
 
-void ValidateAdditivePose(const SkeletonAsset& skeleton,const AdditivePose& pose) {
-    ValidateSkeleton(skeleton);Require(pose.SkeletonSignature==SkeletonSignature(skeleton),"Additive pose belongs to a different skeleton.");
+namespace {
+void ValidateDelta(detail::Rig rig,const AdditivePose& pose) {
+    const auto& skeleton=rig.Skeleton;Require(pose.SkeletonSignature==rig.Signature,"Additive pose belongs to a different skeleton.");
     Require(pose.LocalDeltas.size()==skeleton.Joints.size() && pose.Channels.size()==skeleton.Joints.size(),"Additive pose requires dense delta/channel arrays.");
     for (std::size_t i=0;i<skeleton.Joints.size();++i) {const auto channels=pose.Channels[i];Require((static_cast<unsigned>(channels)&~7u)==0 && (skeleton.Joints[i].Editable || channels==PoseChannels::None),"Invalid additive channel or read-only node.");const auto& d=pose.LocalDeltas[i];
         if (Has(channels,PoseChannels::Translation)) {for (auto v:{d.Position.X,d.Position.Y,d.Position.Z}) {Require(std::isfinite(v),"Nonfinite additive translation.");}}
@@ -48,16 +49,25 @@ void ValidateAdditivePose(const SkeletonAsset& skeleton,const AdditivePose& pose
         if (Has(channels,PoseChannels::Scale)) {for (auto v:{d.Scale.X,d.Scale.Y,d.Scale.Z}) {Require(std::isfinite(v) && v>0,"Additive scale ratios must be finite and positive.");}}
     }
 }
-AdditivePose MakeAdditivePose(const SkeletonAsset& skeleton,const PoseBuffer& sample,const PoseBuffer& reference) {
-    ValidatePoseBuffer(skeleton,sample);ValidatePoseBuffer(skeleton,reference);AdditivePose result;result.SkeletonSignature=sample.SkeletonSignature;result.Channels=sample.Channels;result.LocalDeltas.resize(skeleton.Joints.size());
+AdditivePose MakeDelta(detail::Rig rig,const PoseBuffer& sample,const PoseBuffer& reference) {
+    const auto& skeleton=rig.Skeleton;detail::ValidatePoseBuffer(rig,sample);detail::ValidatePoseBuffer(rig,reference);AdditivePose result;result.SkeletonSignature=sample.SkeletonSignature;result.Channels=sample.Channels;result.LocalDeltas.resize(skeleton.Joints.size());
     for (std::size_t i=0;i<skeleton.Joints.size();++i) {const auto channels=sample.Channels[i];if (channels==PoseChannels::None) {continue;}const auto s=Resolve(skeleton.Joints[i],sample.LocalTransforms[i],channels),r=Resolve(skeleton.Joints[i],reference.LocalTransforms[i],reference.Channels[i]);auto& delta=result.LocalDeltas[i];
         if (Has(channels,PoseChannels::Translation)) {delta.Position=Difference(s.Position,r.Position);}
         if (Has(channels,PoseChannels::Rotation)) {auto inverse=Unit(r.Rotation);inverse={-inverse.X,-inverse.Y,-inverse.Z,inverse.W};delta.Rotation=Multiply(inverse,Unit(s.Rotation));}
         if (Has(channels,PoseChannels::Scale)) {delta.Scale=Ratio(s.Scale,r.Scale);}
     }return result;
 }
+}
+
+void ValidateAdditivePose(const SkeletonAsset& skeleton,const AdditivePose& pose) { ValidateDelta(detail::ValidateRig(skeleton),pose); }
+AdditivePose MakeAdditivePose(const SkeletonAsset& skeleton,const PoseBuffer& sample,const PoseBuffer& reference) {
+    return MakeDelta(detail::ValidateRig(skeleton),sample,reference);
+}
 PoseBuffer ApplyAdditivePose(const SkeletonAsset& skeleton,const PoseBuffer& base,const AdditivePose& delta,float weight,std::span<const float> jointMask) {
-    Weight(weight);Mask(jointMask,skeleton.Joints.size());ValidatePoseBuffer(skeleton,base);ValidateAdditivePose(skeleton,delta);if (weight==0) {return base;}auto result=base;
+    return detail::ApplyAdditivePose(detail::ValidateRig(skeleton),base,delta,weight,jointMask);
+}
+PoseBuffer detail::ApplyAdditivePose(Rig rig,const PoseBuffer& base,const AdditivePose& delta,float weight,std::span<const float> jointMask) {
+    const auto& skeleton=rig.Skeleton;Weight(weight);Mask(jointMask,skeleton.Joints.size());ValidatePoseBuffer(rig,base);ValidateDelta(rig,delta);if (weight==0) {return base;}auto result=base;
     for (std::size_t i=0;i<skeleton.Joints.size();++i) {const auto w=weight*(jointMask.empty() ? 1:jointMask[i]);const auto channels=delta.Channels[i];if (w==0 || channels==PoseChannels::None) {continue;}
         auto& local=result.LocalTransforms[i];local=Resolve(skeleton.Joints[i],local,base.Channels[i]);const auto& d=delta.LocalDeltas[i];
         if (Has(channels,PoseChannels::Translation)) {local.Position={Float(double(local.Position.X)+double(w)*d.Position.X),Float(double(local.Position.Y)+double(w)*d.Position.Y),Float(double(local.Position.Z)+double(w)*d.Position.Z)};}
@@ -78,6 +88,6 @@ void AnimationPlayer::SetAdditiveWeight(float weight) {Require(additive_.has_val
 void AnimationPlayer::SetAdditiveMask(std::span<const float> jointMask) {Require(additive_.has_value(),"Select an additive animation first.");Mask(jointMask,model_->Skeleton.Joints.size());std::vector<float> next(jointMask.begin(),jointMask.end());additive_->JointMask=std::move(next);}
 void AnimationPlayer::SeekAdditive(double seconds) {Require(additive_ && std::isfinite(seconds) && seconds>=0,"Additive seek requires finite nonnegative seconds.");additive_->Time=std::min(seconds,model_->Animations[additive_->Clip].Duration);}
 AdditivePose AnimationPlayer::EvaluateAdditive() const {
-    Require(additive_.has_value(),"Select an additive animation first.");const auto& layer=*additive_;const auto sample=detail::SampleAnimation(model_->Skeleton,&model_->Animations[layer.Clip],layer.Time);return MakeAdditivePose(model_->Skeleton,sample,ReferenceBuffer(model_->Skeleton,layer.Reference));
+    Require(additive_.has_value(),"Select an additive animation first.");const auto& layer=*additive_;const auto rig=BoundRig();const auto sample=detail::SampleAnimation(rig,&model_->Animations[layer.Clip],layer.Time);return MakeDelta(rig,sample,detail::ApplyPoseOverrides(rig,detail::SampleAnimation(rig,nullptr,0),layer.Reference));
 }
 }

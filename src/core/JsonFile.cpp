@@ -1,4 +1,5 @@
 #include "JsonFile.h"
+#include "FileRetry.h"
 #include <atomic>
 #include <chrono>
 #include <fstream>
@@ -50,7 +51,10 @@ void WriteTextFile(std::string_view bytes,const std::filesystem::path& path,std:
         if (!stream.write(bytes.data(),static_cast<std::streamsize>(bytes.size()))) {throw std::runtime_error("Cannot write temporary archive file.");}
         stream.close();if (!stream) {throw std::runtime_error("Cannot close temporary archive file.");}
 #if defined(_WIN32)
-        if (!MoveFileExW(temporary.c_str(),destination.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)) {throw std::runtime_error("Cannot replace archive file (Windows error "+std::to_string(GetLastError())+").");}
+        const int error=RetryFileAccess([&] {
+            return MoveFileExW(temporary.c_str(),destination.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH) ? 0 : static_cast<int>(GetLastError());
+        });
+        if (error) {throw std::runtime_error("Cannot replace archive file (Windows error "+std::to_string(error)+").");}
 #else
         std::filesystem::rename(temporary,destination);
 #endif

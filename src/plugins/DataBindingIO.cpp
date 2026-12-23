@@ -168,8 +168,10 @@ Result<DataSample> ParseDataSample(std::string_view json) {
 Result<DataRecording> LoadDataRecording(const std::filesystem::path& path) {
     return detail::document::File<DataRecording>(path, [&] {
         DataRecording samples;
-        if (path.extension() == ".csv") samples = ReadCsv(path);
-        else if (path.extension() == ".json") samples = ReadJsonSamples(detail::ReadJsonFile(path, MaxDataFileBytes));
+        auto extension = path.extension().u8string();
+        for (auto& c : extension) if (c >= u8'A' && c <= u8'Z') c += u8'a' - u8'A';
+        if (extension == u8".csv") samples = ReadCsv(path);
+        else if (extension == u8".json") samples = ReadJsonSamples(detail::ReadJsonFile(path, MaxDataFileBytes));
         else throw std::invalid_argument("Expected .csv or .json.");
         detail::ValidateRecording(samples);
         return Result<DataRecording>::Success(std::move(samples));

@@ -6,7 +6,7 @@ if(POLICY CMP0141)
 endif()
 project(MinvexSchemaContracts LANGUAGES CXX)
 
-find_package(Minvex 2.2.2 CONFIG REQUIRED COMPONENTS data_binding behavior interaction timeline exchange field project_profile)
+find_package(Minvex 2.2.3 CONFIG REQUIRED COMPONENTS data_binding behavior interaction timeline exchange field project_profile)
 include("${Minvex_DIR}/MinvexMSVCDependencies.cmake" OPTIONAL)
 find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
 

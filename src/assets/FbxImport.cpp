@@ -5,6 +5,10 @@
 #include <map>
 #include <limits>
 #include <set>
+#include <cstring>
+#include <string_view>
+#include <type_traits>
+#include <unordered_map>
 
 namespace lv::detail {
 namespace {
@@ -37,6 +41,24 @@ std::optional<std::size_t> Texture(ImportContext& context,const ufbx_material_ma
     auto index=context.Texture(name,{static_cast<const std::uint8_t*>(texture->content.data),texture->content.size});
     if (index) {auto& target=context.Model.Textures[*index];target.WrapU=texture->wrap_u == UFBX_WRAP_CLAMP ? TextureWrap::ClampToEdge:TextureWrap::Repeat;target.WrapV=texture->wrap_v == UFBX_WRAP_CLAMP ? TextureWrap::ClampToEdge:TextureWrap::Repeat;}
     cache.emplace(texture,index);return index;
+}
+}
+namespace {
+// FBX stores attributes per polygon corner. Share bitwise identical vertices, as the other formats do,
+// so that the GPU transforms them once and LOD generation sees connected triangles.
+void ShareVertices(MeshData& mesh) {
+    static_assert(std::is_trivially_copyable_v<Vertex> && sizeof(Vertex)%alignof(Vertex)==0);
+    const auto bytes=[&](std::size_t i) {return std::string_view(reinterpret_cast<const char*>(&mesh.Vertices[i]),sizeof(Vertex));};
+    std::unordered_map<std::string_view,std::uint32_t> known;known.reserve(mesh.Vertices.size());
+    std::vector<Vertex> shared;
+    for (auto& index:mesh.Indices) {
+        const auto [found,added]=known.try_emplace(bytes(index),static_cast<std::uint32_t>(shared.size()));
+        if (added) {shared.push_back(mesh.Vertices[index]);}
+        index=found->second;
+    }
+    shared.shrink_to_fit();
+    known.clear(); // Its keys point into the old vertices.
+    mesh.Vertices=std::move(shared);
 }
 }
 std::shared_ptr<ModelAsset> ImportFbx(const std::filesystem::path& path,const ImportSettings& settings) {
@@ -132,6 +154,8 @@ primitive.HasSkinning=skinIndex.has_value();primitive.MaterialIndex=fallback;
                     primitive.Geometry.Indices.push_back(static_cast<std::uint32_t>(primitive.Geometry.Vertices.size()));primitive.Geometry.Vertices.push_back(v);
                 }
             }
+            // Saved morph state identifies its mesh by vertex count, so morphed meshes keep one vertex per corner.
+            if (primitive.MorphTargets.empty()) {ShareVertices(primitive.Geometry);}
             mesh.Primitives.push_back(std::move(primitive));
         }
         if (!mesh.Primitives.empty()) {const auto meshIndex=model->Meshes.size();mesh.MorphWeights=defaults;model->Meshes.push_back(std::move(mesh));morphChannels.push_back(channels);auto& target=model->Nodes[node->typed_id];target.MeshIndex=meshIndex;target.SkinIndex=skinIndex;model->Parts.push_back({meshIndex,Matrix(node->node_to_world),node->typed_id,skinIndex});}

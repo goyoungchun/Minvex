@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cfloat>
 #include <cmath>
 #include <unordered_set>
 
@@ -61,7 +62,11 @@ std::uint64_t SkeletonSignature(const SkeletonAsset& skeleton) {
     return hash;
 }
 void ValidatePose(const SkeletonAsset& skeleton, const PoseAsset& pose) {
-    Require(pose.SkeletonSignature == SkeletonSignature(skeleton),"Pose belongs to a different skeleton/reference hierarchy.");
+    detail::ValidatePose({skeleton, SkeletonSignature(skeleton)}, pose);
+}
+void detail::ValidatePose(Rig rig, const PoseAsset& pose) {
+    const auto& skeleton = rig.Skeleton;
+    Require(pose.SkeletonSignature == rig.Signature,"Pose belongs to a different skeleton/reference hierarchy.");
     Require(pose.Joints.size() <= skeleton.Joints.size(),"Pose contains too many joints.");
     std::unordered_set<JointId> seen;
     for (const auto& joint : pose.Joints) {
@@ -76,6 +81,13 @@ PoseAsset ReferencePose(const SkeletonAsset& skeleton) {
     for (std::size_t i=0;i<skeleton.Joints.size();++i) { if (skeleton.Joints[i].Editable) { pose.Joints.push_back({static_cast<JointId>(i),skeleton.Joints[i].ReferenceLocal}); } }
     return pose;
 }
+namespace {
+detail::CubicSegment MorphSegment(const MorphTrack& track,std::size_t key,std::size_t target) {
+    const double span=double(track.Times[key+1])-track.Times[key];
+    const auto from=key*track.TargetCount+target,to=from+track.TargetCount;
+    return {track.Values[from],span*track.OutTangents[from],track.Values[to],span*track.InTangents[to]};
+}
+}
 void ValidateAnimation(const SkeletonAsset& skeleton, const AnimationClip& clip) {
     ValidateAnimationEvents(clip.Duration,clip.Events);
     Require(std::isfinite(clip.Duration) && clip.Duration >= 0 && clip.Tracks.size() <= skeleton.Joints.size()*3,"Invalid animation duration/track count.");
@@ -83,14 +95,28 @@ void ValidateAnimation(const SkeletonAsset& skeleton, const AnimationClip& clip)
     for (const auto& track : clip.Tracks) {
         Require(track.Joint < skeleton.Joints.size() && skeleton.Joints[track.Joint].Editable,"Animation targets an invalid/read-only joint.");
         Require(track.Path == AnimationPath::Translation || track.Path == AnimationPath::Rotation || track.Path == AnimationPath::Scale,"Invalid animation path.");
-        Require(track.Interpolation == AnimationInterpolation::Step || track.Interpolation == AnimationInterpolation::Linear,"Invalid animation interpolation.");
+        const bool cubic = track.Interpolation == AnimationInterpolation::CubicSpline;
+        Require(cubic || track.Interpolation == AnimationInterpolation::Step || track.Interpolation == AnimationInterpolation::Linear,"Invalid animation interpolation.");
         Require(seen.insert(std::uint64_t(track.Joint)*3+static_cast<unsigned>(track.Path)).second,"Animation has duplicate target/path tracks.");
         Require(!track.Times.empty() && track.Times.size() == track.Values.size(),"Animation key counts differ or are empty.");
+        const auto tangents = cubic ? track.Values.size() : 0;
+        Require(track.InTangents.size() == tangents && track.OutTangents.size() == tangents,"Only cubic tracks have tangents, one pair per key.");
         for (std::size_t i=0;i<track.Times.size();++i) {
             Require(std::isfinite(track.Times[i]) && track.Times[i] >= 0 && (i == 0 || track.Times[i] > track.Times[i-1]) && track.Times[i] <= clip.Duration,"Animation times must be finite, nonnegative, increasing and within duration.");
             const auto& value = track.Values[i];
             for (float component : value) { Require(std::isfinite(component),"Animation value is nonfinite."); }
             if (track.Path == AnimationPath::Rotation) { (void)Normalize({value[0],value[1],value[2],value[3]}); }
+            if (cubic) {
+                for (int k=0;k<4;++k) {
+                    Require(std::isfinite(track.InTangents[i][k]) && std::isfinite(track.OutTangents[i][k]),"Animation tangent is nonfinite.");
+                    if (!i || k == 3 || track.Path == AnimationPath::Rotation) { continue; }
+                    const double span = double(track.Times[i])-track.Times[i-1];
+                    const auto [low,high] = detail::CubicSegment{track.Values[i-1][k],span*track.OutTangents[i-1][k],value[k],span*track.InTangents[i][k]}.Range();
+                    Require(low >= -FLT_MAX && high <= FLT_MAX,"Cubic animation curve exceeds the float range.");
+                    // An overshooting curve can reach zero between keys of the same sign.
+                    Require(track.Path != AnimationPath::Scale || (low > 0 && low > high*1e-6) || (high < 0 && high < low*1e-6),"Cubic scale track crosses a singular zero scale.");
+                }
+            }
             if (track.Path == AnimationPath::Scale) {
                 for (int k=0;k<3;++k) {
                     Require(value[k] != 0,"Animation scale must be nonzero.");
@@ -102,8 +128,16 @@ void ValidateAnimation(const SkeletonAsset& skeleton, const AnimationClip& clip)
     std::unordered_set<JointId> morphNodes;
     for (const auto& track:clip.MorphTracks) {
         Require(track.Node<skeleton.Joints.size() && morphNodes.insert(track.Node).second && track.TargetCount>0 && track.TargetCount<=MaxMorphTargets,"Invalid/duplicate morph channel.");
-        Require((track.Interpolation==AnimationInterpolation::Linear || track.Interpolation==AnimationInterpolation::Step) && !track.Times.empty() && track.Times.size()<=SIZE_MAX/track.TargetCount && track.Values.size()==track.Times.size()*track.TargetCount,"Invalid morph sample layout.");
+        Require((track.Interpolation==AnimationInterpolation::Linear || track.Interpolation==AnimationInterpolation::Step || track.Interpolation==AnimationInterpolation::CubicSpline) && !track.Times.empty() && track.Times.size()<=SIZE_MAX/track.TargetCount && track.Values.size()==track.Times.size()*track.TargetCount,"Invalid morph sample layout.");
         for (std::size_t i=0;i<track.Times.size();++i) {Require(std::isfinite(track.Times[i]) && track.Times[i]>=0 && track.Times[i]<=clip.Duration && (!i || track.Times[i]>track.Times[i-1]),"Invalid morph key times.");}for (auto weight:track.Values) {Require(std::isfinite(weight) && std::abs(weight)<=100,"Invalid animated morph weight.");}
+        const auto tangents=track.Interpolation==AnimationInterpolation::CubicSpline ? track.Values.size():0;
+        Require(track.InTangents.size()==tangents && track.OutTangents.size()==tangents,"Only cubic morph tracks have tangents, one pair per weight.");
+        for (std::size_t i=0;i<tangents;++i) {
+            Require(std::isfinite(track.InTangents[i]) && std::isfinite(track.OutTangents[i]),"Morph tangent is nonfinite.");
+            if (i<track.TargetCount) { continue; }
+            const auto [low,high]=MorphSegment(track,i/track.TargetCount-1,i%track.TargetCount).Range();
+            Require(low>=-100 && high<=100,"Cubic morph curve exceeds the weight range [-100,100].");
+        }
     }
 }
 std::uint64_t MorphSignature(const ModelAsset& model) {
@@ -114,7 +148,13 @@ std::uint64_t MorphSignature(const ModelAsset& model) {
 }
 std::vector<float> AnimationPlayer::EvaluateMorphClip(JointId node,std::optional<std::size_t> clip,double time) const {
     Require(model_ && node<model_->Nodes.size() && model_->Nodes[node].MeshIndex,"Morph evaluation requires a mesh node.");const auto& source=model_->Nodes[node];auto weights=source.MorphWeights.empty() ? model_->Meshes.at(*source.MeshIndex).MorphWeights:source.MorphWeights;
-    if (clip) {for (const auto& track:model_->Animations[*clip].MorphTracks) {if (track.Node!=node) {continue;}const auto upper=std::upper_bound(track.Times.begin(),track.Times.end(),time);const auto left=upper==track.Times.begin() ? 0:static_cast<std::size_t>(upper-track.Times.begin()-1),right=std::min(left+1,track.Times.size()-1);const auto t=track.Interpolation==AnimationInterpolation::Step || left==right || time<=track.Times.front() ? 0.0f:static_cast<float>((time-track.Times[left])/(track.Times[right]-track.Times[left]));for (std::size_t i=0;i<weights.size();++i) {weights[i]=std::lerp(track.Values[left*track.TargetCount+i],track.Values[right*track.TargetCount+i],t);}}}
+    if (clip) {for (const auto& track:model_->Animations[*clip].MorphTracks) {if (track.Node!=node) {continue;}const auto upper=std::upper_bound(track.Times.begin(),track.Times.end(),time);const auto left=upper==track.Times.begin() ? 0:static_cast<std::size_t>(upper-track.Times.begin()-1),right=std::min(left+1,track.Times.size()-1);const auto t=track.Interpolation==AnimationInterpolation::Step || left==right || time<=track.Times.front() ? 0.0f:static_cast<float>((time-track.Times[left])/(track.Times[right]-track.Times[left]));
+        const bool cubic=track.Interpolation==AnimationInterpolation::CubicSpline && t>0;
+        for (std::size_t i=0;i<weights.size();++i) {
+            weights[i]=cubic ? static_cast<float>(MorphSegment(track,left,i).At(t)) :
+                std::lerp(track.Values[left*track.TargetCount+i],track.Values[right*track.TargetCount+i],t);
+        }
+    }}
     return weights;
 }
 std::vector<float> AnimationPlayer::EvaluateMorphBase(JointId node) const {
@@ -274,23 +314,25 @@ void AnimationPlayer::ClearJointOverride(JointId joint) {
 }
 void AnimationPlayer::ClearOverrides() noexcept { overrides_.Joints.clear(); }
 void AnimationPlayer::ResetPose() noexcept { clip_.reset();tree_.reset();additive_.reset(); time_ = 0; state_ = PlaybackState::Stopped;blend_.reset();ClearOverrides();ClearMorphOverrides();ClearIKTargets();ClearFullBodyIK(); }
+// Bind validates the immutable model and stores its signature in overrides_.
+detail::Rig AnimationPlayer::BoundRig() const { return {model_->Skeleton,overrides_.SkeletonSignature}; }
 PoseBuffer AnimationPlayer::EvaluateClip(std::optional<std::size_t> clip,double time) const {
     Require(bool(model_),"Bind a model before evaluating its pose.");
-    return detail::SampleAnimation(model_->Skeleton,clip ? &model_->Animations[*clip]:nullptr,time);
+    return detail::SampleAnimation(BoundRig(),clip ? &model_->Animations[*clip]:nullptr,time);
 }
 PoseBuffer AnimationPlayer::EvaluateBase() const {
-    if (tree_) {return detail::SampleBlendTree(*model_,*tree_->Tree,BlendWeights(),tree_->Phase);}
+    if (tree_) {return detail::SampleBlendTree(*model_,BoundRig(),*tree_->Tree,BlendWeights(),tree_->Phase);}
     auto local=EvaluateClip(clip_,time_);if (!blend_) {return local;}
-    auto source=EvaluateClip(blend_->SourceClip,blend_->SourceTime);if (!blend_->SourceClip) {source=ApplyPoseOverrides(model_->Skeleton,source,blend_->SourcePose);}
-    return BlendPoses(model_->Skeleton,source,local,BlendWeight());
+    auto source=EvaluateClip(blend_->SourceClip,blend_->SourceTime);if (!blend_->SourceClip) {source=detail::ApplyPoseOverrides(BoundRig(),source,blend_->SourcePose);}
+    return detail::BlendPoses(BoundRig(),source,local,BlendWeight());
 }
 PoseBuffer AnimationPlayer::EvaluatePoseBeforeIK() const {
-    auto base=EvaluateBase();if (additive_ && additive_->Weight>0) {base=ApplyAdditivePose(model_->Skeleton,base,EvaluateAdditive(),additive_->Weight,additive_->JointMask);}return overrides_.Joints.empty() ? base:ApplyPoseOverrides(model_->Skeleton,base,overrides_);
+    auto base=EvaluateBase();if (additive_ && additive_->Weight>0) {base=detail::ApplyAdditivePose(BoundRig(),base,EvaluateAdditive(),additive_->Weight,additive_->JointMask);}return overrides_.Joints.empty() ? base:detail::ApplyPoseOverrides(BoundRig(),base,overrides_);
 }
 PoseBuffer AnimationPlayer::EvaluatePose() const {
     auto pose=EvaluatePoseBeforeIK();
-    if (!ikTargets_.empty()) { pose=SolveTwoBoneIK(model_->Skeleton,pose,ikTargets_); }
-    if (fullBodyIK_) { return SolveFullBodyIK(model_->Skeleton,pose,*fullBodyIK_).Pose; }
+    if (!ikTargets_.empty()) { pose=detail::SolveTwoBoneIK(BoundRig(),pose,ikTargets_); }
+    if (fullBodyIK_) { return detail::SolveFullBodyIK(BoundRig(),pose,*fullBodyIK_).Pose; }
     return pose;
 }
 void AnimationPlayer::SetIKTargets(std::span<const TwoBoneIKTarget> targets) {
@@ -305,7 +347,7 @@ PoseAsset AnimationPlayer::CapturePose(std::string name) const {
     return pose;
 }
 EvaluatedPose AnimationPlayer::Evaluate() const {
-    const auto pose=EvaluatePose();return ComposePose(model_->Skeleton,pose);
+    const auto pose=EvaluatePose();return detail::ComposePose(BoundRig(),pose);
 }
 Bounds AnimationPlayer::GetBounds() const {
     Require(bool(model_),"Bind a model before computing its bounds.");
